@@ -21,3 +21,6 @@
   position: absolute; right: 5px; top: 5px; width: 6px; height: 6px; border-radius: 50%;
   background: var(--cyan); box-shadow: 0 0 6px var(--cyan);
 }
+
+/* The hand-back page's "Continue to Nandi" link (Login.jsx, opened by the desktop app). */
+.login-page__link { color: var(--cyan); text-decoration: underline; }

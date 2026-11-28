@@ -23,7 +23,8 @@ const GIS_TIMEOUT_MS = 10000
 export default function Login({ onLogin, handoff = null }) {
   const [status, setStatus] = useState('loading')   // loading | ready | unavailable
   const [error, setError] = useState('')
-  const [handedOff, setHandedOff] = useState(false)
+  // Where the desktop app waits for the token (handoff mode), once signed in.
+  const [handBack, setHandBack] = useState('')
   const buttonRef = useRef(null)
 
   useEffect(() => {
@@ -60,8 +61,12 @@ export default function Login({ onLogin, handoff = null }) {
         }
 
         if (handoff) {
-          setHandedOff(true)
-          window.location.replace(desktopLoginUrl(handoff, data.access_token))
+          // Straight back to the app. A browser that blocks the automatic jump
+          // from https to 127.0.0.1 (local-network rules, shields) still follows
+          // a click, so the same address is offered as a link.
+          const url = desktopLoginUrl(handoff, data.access_token)
+          setHandBack(url)
+          window.location.replace(url)
           return
         }
 
@@ -118,7 +123,12 @@ export default function Login({ onLogin, handoff = null }) {
       <p className="login-page__subtitle">
         {handoff ? 'Sign in to Nandi for your desktop' : 'Your Personal AI Assistant'}
       </p>
-      {handedOff && <p className="login-page__hint">Signed in. Going back to the Nandi app…</p>}
+      {handBack && (
+        <p className="login-page__hint">
+          Signed in. Going back to the Nandi app…<br />
+          Not back in the app? <a href={handBack} className="login-page__link">Continue to Nandi</a>
+        </p>
+      )}
 
       <div className="login-page__btn-wrap" ref={buttonRef} id="g-signin-btn" />
 
