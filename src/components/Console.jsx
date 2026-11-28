@@ -4,6 +4,7 @@ import Transcript from './Transcript.jsx'
 import ActivityCard from './ActivityCard.jsx'
 import FilesPanel from './FilesPanel.jsx'
 import TasksPanel from './TasksPanel.jsx'
+import RoutinesPanel from './RoutinesPanel.jsx'
 import useCameras from '../hooks/useCameras.js'
 import { getMediaConfig } from '../lib/mediaHub.js'
 
@@ -14,13 +15,15 @@ const TABS = [
   { key: 'devices', label: 'Devices' },
   { key: 'files', label: 'Files' },
   { key: 'tasks', label: 'Tasks' },
+  { key: 'routines', label: 'Routines' },
 ]
 const DOMAIN_LABEL = { android: 'Phone', ubuntu_control: 'PC' }
 
 /**
  * The console at the bottom, like VS Code's terminal. Folded, it is one line
  * showing the latest log; open, it has tabs for the transcript, the brain's
- * logs, running jobs, connected devices, Nandi's files and scheduled tasks. Drag its top edge to resize.
+ * logs, running jobs, connected devices, Nandi's files, scheduled tasks and the
+ * routines you have taught Nandi. Drag its top edge to resize.
  *
  * Every pane stays mounted while folded, so the log socket keeps collecting.
  */
@@ -28,7 +31,7 @@ export default function Console({
   open, onToggle, tab, onTab,
   messages, activities, onStopActivity, onOpenAnswer,
   showLogs, connected,
-  capDevices, vision, tasksVersion = 0,
+  capDevices, vision, tasksVersion = 0, routinesVersion = 0,
 }) {
   const [latestLog, setLatestLog] = useState('')
   const cams = useCameras(open && tab === 'devices')
@@ -95,6 +98,7 @@ export default function Console({
         </div>
         <div hidden={tab !== 'files'}><FilesPanel active={open && tab === 'files'} /></div>
         <div hidden={tab !== 'tasks'}><TasksPanel active={open && tab === 'tasks'} version={tasksVersion} /></div>
+        <div hidden={tab !== 'routines'}><RoutinesPanel active={open && tab === 'routines'} version={routinesVersion} /></div>
         <div hidden={tab !== 'devices'} className="console__pane">
           <table className="devices">
             <tbody>
