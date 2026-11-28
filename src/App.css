@@ -1489,6 +1489,27 @@ kbd {
 .tasks__runs li { padding: 4px 0; border-bottom: 1px solid var(--border); }
 .tasks__output { white-space: pre-wrap; color: var(--text-secondary); max-height: 120px; overflow: auto; margin-top: 2px; }
 
+/* ── Routines (console tab): writing one by hand ──
+   The form lives inside a table row, so it sets its own width rather than
+   inheriting the cell's. `instructions` is the field this tab exists for, so
+   the textareas get the room. */
+.routine-form { display: flex; flex-direction: column; gap: 8px; max-width: 680px; padding: 8px 0 12px; }
+.routine-form label { display: flex; flex-direction: column; gap: 3px; color: var(--text-secondary); font-size: 12px; }
+.routine-form label.tasks__toggle { flex-direction: row; align-items: center; }
+.routine-form input,
+.routine-form textarea,
+.routine-form select {
+  font: inherit; color: var(--text-primary); background: var(--panel);
+  border: 1px solid var(--border-light); border-radius: 4px; padding: 6px 8px;
+}
+.routine-form input::placeholder, .routine-form textarea::placeholder { color: var(--text-muted); }
+.routine-form textarea { resize: vertical; min-height: 60px; white-space: pre-wrap; font-size: 13px; }
+.routine-form input:focus-visible, .routine-form textarea:focus-visible, .routine-form select:focus-visible {
+  outline: 1px solid var(--cyan); outline-offset: 0; border-color: var(--cyan);
+}
+.routine-form label.tasks__toggle input { padding: 0; }
+.routine-form__row { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-end; }
+
 /* ════════════════════════ AUDIO ════════════════════════════
    Voice mode, audio cards, live audio and the voice settings. Built from the
    theme tokens above, so light, dark and every accent apply. */

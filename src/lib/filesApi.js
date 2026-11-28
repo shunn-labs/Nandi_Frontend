@@ -166,3 +166,30 @@ export async function taskRuns(id, limit = 10) {
   const data = await request(`/api/tasks/${id}/runs?limit=${limit}`)
   return Array.isArray(data?.runs) ? data.runs : []
 }
+
+// ── Routines (Brain: manager/routines.py, api/routines.py) ───────────────
+// A routine is a procedure the user taught Nandi once and now triggers by
+// saying it ("pack up", "activate working mode"). The scheduler decides *when*
+// something runs; a routine holds *what* is done and how they want it done.
+
+/** → [{ routine_id, name, aliases, when_to_use, instructions, plan, run_mode, confirm, enabled, ... }] */
+export async function listRoutines({ includeDisabled = true } = {}) {
+  const data = await request(`/api/routines?include_disabled=${includeDisabled ? 1 : 0}`)
+  return Array.isArray(data?.routines) ? data.routines : []
+}
+
+/** Create one. Body: { name, when_to_use, instructions, aliases, steps, run_mode, confirm }. */
+export const createRoutine = (body) => request('/api/routines', { method: 'POST', body })
+
+/** Change any subset of the same fields, plus { enabled }. */
+export const updateRoutine = (id, body) => request(`/api/routines/${id}`, { method: 'PATCH', body })
+
+export const deleteRoutine = (id) => request(`/api/routines/${id}`, { method: 'DELETE' })
+
+/** Carry it out now. Resolves when it has finished: → { status, output, errors }. */
+export const runRoutine = (id) => request(`/api/routines/${id}/run`, { method: 'POST' })
+
+export async function routineRuns(id, limit = 10) {
+  const data = await request(`/api/routines/${id}/runs?limit=${limit}`)
+  return Array.isArray(data?.runs) ? data.runs : []
+}
