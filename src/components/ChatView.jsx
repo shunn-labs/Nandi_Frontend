@@ -157,6 +157,7 @@ export default function ChatView({ onLogout }) {
   const [consoleOpen, setConsoleOpen] = useState(false)
   const [consoleTab, setConsoleTab] = useState('transcript')
   const [tasksVersion, setTasksVersion] = useState(0)   // bumped by tasks_changed: the Tasks tab reloads
+  const [routinesVersion, setRoutinesVersion] = useState(0)  // likewise for routines_changed
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [ambient, setAmbient] = useState(false)
   const [ambientDelay, setAmbientDelayState] = useState(getAmbientDelay)
@@ -555,6 +556,12 @@ export default function ChatView({ onLogout }) {
         }
         break
       }
+      case 'routines_changed':
+        // A routine was saved by voice, run, switched off or deleted. The
+        // Routines tab follows; nothing is announced, because the reply the
+        // user is already reading says what happened.
+        setRoutinesVersion(v => v + 1)
+        break
       case 'close_cards':
         closeCards(asText(f.what), Array.isArray(f.file_ids) ? f.file_ids.map(asText).filter(Boolean) : [])
         break
@@ -927,6 +934,7 @@ export default function ChatView({ onLogout }) {
     { label: 'Logs', hint: 'L', onSelect: () => openConsole('logs') },
     { label: 'Files', onSelect: () => openConsole('files') },
     { label: 'Scheduled tasks', onSelect: () => openConsole('tasks') },
+    { label: 'Routines', onSelect: () => openConsole('routines') },
     { label: voiceOpen ? 'End voice mode' : 'Voice mode', hint: 'Ctrl H', onSelect: voiceOpen ? closeVoice : openVoice },
     { label: 'Live audio', onSelect: openStreams },
     { label: vision.cameraOn ? 'Stop sharing camera' : 'Share camera', onSelect: vision.toggleCamera },
@@ -1167,7 +1175,7 @@ export default function ChatView({ onLogout }) {
         tab={consoleTab} onTab={setConsoleTab}
         messages={messages} activities={activities} onStopActivity={handleStopTask} onOpenAnswer={reopenAnswer}
         showLogs={showLogs} connected={connected} capDevices={capDevices}
-        vision={consoleVision} tasksVersion={tasksVersion}
+        vision={consoleVision} tasksVersion={tasksVersion} routinesVersion={routinesVersion}
       />
 
       {settingsOpen && (

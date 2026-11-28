@@ -13,6 +13,7 @@
 //    notification(s)          a reminder or scheduled-task result; on register,
 //                             the unread ones that arrived while away
 //    tasks_changed            a scheduled task was created, changed or ran
+//    routines_changed         a routine was saved, run, switched off or deleted
 //  Subscribe with onUiFrame(); answer with sendDisplay().
 //
 //  Hardened against:
@@ -51,6 +52,7 @@ let lastError = ''
 const UI_ACTIONS = new Set([
   'prompt', 'prompt_closed', 'prompt_invalid', 'activity', 'activity_stop_ack',
   'devices', 'event', 'ui_snapshot', 'notification', 'notifications', 'tasks_changed',
+  'routines_changed',
   'close_cards',   // "remove this image" — the brain's screen__close tool (ChatView resolves it)
 ])
 const uiListeners = new Set()
