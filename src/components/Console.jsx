@@ -17,6 +17,8 @@ const TABS = [
   { key: 'tasks', label: 'Tasks' },
   { key: 'routines', label: 'Routines' },
 ]
+// The server's log and the owner's devices and cameras.
+const OWNER_TABS = new Set(['logs', 'devices'])
 const DOMAIN_LABEL = { android: 'Phone', ubuntu_control: 'PC' }
 
 /**
@@ -28,12 +30,14 @@ const DOMAIN_LABEL = { android: 'Phone', ubuntu_control: 'PC' }
  * Every pane stays mounted while folded, so the log socket keeps collecting.
  */
 export default function Console({
-  open, onToggle, tab, onTab,
+  open, onToggle, tab: asked, onTab, isOwner,
   messages, activities, onStopActivity, onOpenAnswer,
   showLogs, connected,
   capDevices, vision, tasksVersion = 0, routinesVersion = 0,
 }) {
   const [latestLog, setLatestLog] = useState('')
+  const tab = !isOwner && OWNER_TABS.has(asked) ? 'transcript' : asked
+  const tabs = TABS.filter(t => isOwner || !OWNER_TABS.has(t.key))
   const cams = useCameras(open && tab === 'devices')
   // With the media hub usable, a camera on JPEG / WebRTC is on an old path (worth
   // flagging); without it, JPEG is simply how cameras are sent.
@@ -71,7 +75,7 @@ export default function Console({
         </button>
         {open ? (
           <div className="console__tabs" role="tablist">
-            {TABS.map(t => (
+            {tabs.map(t => (
               <button key={t.key} role="tab" aria-selected={tab === t.key}
                 className={`console__tab${tab === t.key ? ' console__tab--on' : ''}`} onClick={() => onTab(t.key)}>
                 {t.label}
@@ -79,7 +83,8 @@ export default function Console({
             ))}
           </div>
         ) : (
-          <button className="console__latest" onClick={() => { onTab('logs'); onToggle() }} title="Open logs (L)">{latestLog}</button>
+          <button className="console__latest" onClick={() => { onTab(isOwner ? 'logs' : 'transcript'); onToggle() }}
+            title={isOwner ? 'Open logs (L)' : 'Open console'}>{isOwner ? latestLog : ''}</button>
         )}
         <span className={`console__status${connected ? '' : ' console__status--off'}`}>
           <i />{connected ? 'connected' : 'offline'}
@@ -89,7 +94,7 @@ export default function Console({
       <div className="console__body" style={{ height }}>
         <div hidden={tab !== 'transcript'}><Transcript messages={messages} onOpen={onOpenAnswer} /></div>
         <div hidden={tab !== 'logs'}>
-          {showLogs ? <LogPanel onLatest={setLatestLog} />
+          {!isOwner ? null : showLogs ? <LogPanel onLatest={setLatestLog} />
             : <div className="console__pane console__empty">Logs are switched off in Settings.</div>}
         </div>
         <div hidden={tab !== 'activity'} className="console__pane console__cards">
@@ -99,7 +104,7 @@ export default function Console({
         <div hidden={tab !== 'files'}><FilesPanel active={open && tab === 'files'} /></div>
         <div hidden={tab !== 'tasks'}><TasksPanel active={open && tab === 'tasks'} version={tasksVersion} /></div>
         <div hidden={tab !== 'routines'}><RoutinesPanel active={open && tab === 'routines'} version={routinesVersion} /></div>
-        <div hidden={tab !== 'devices'} className="console__pane">
+        {isOwner && <div hidden={tab !== 'devices'} className="console__pane">
           <table className="devices">
             <tbody>
               <tr>
@@ -160,7 +165,7 @@ export default function Console({
             </table>
           )}
           <StreamOpener onOpen={vision.openStream} />
-        </div>
+        </div>}
       </div>
     </section>
   )

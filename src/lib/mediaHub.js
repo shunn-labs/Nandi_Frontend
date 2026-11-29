@@ -20,29 +20,19 @@
 //                   into a <video> element
 // ═══════════════════════════════════════════════════════════
 
-import { getVisionApiBase } from './endpoints.js'
+import { getVisionApiBase, authHeaders } from './endpoints.js'
 
 const CONFIG_TTL_MS = 30000
 const MAX_RECONNECT_DELAY = 15000
 const ICE_GATHER_MAX_MS = 2000
 const STALL_MS = 5000                 // no video for this long -> reconnect
 const CONNECT_TIMEOUT_MS = 8000       // first publish: media must flow within this
-const MEDIA_KEY_STORAGE = 'nandi_media_key'
 
 let configCache = null                // { at, value }
 
 function backoff(attempt) {
   const base = Math.min(1000 * 2 ** Math.max(0, attempt - 1), MAX_RECONNECT_DELAY)
   return Math.round(base * (0.7 + Math.random() * 0.6))
-}
-
-/** Optional key for a hub that requires one (MEDIA_CLIENT_KEY on the server). */
-function mediaKey() {
-  try {
-    return localStorage.getItem(MEDIA_KEY_STORAGE) || import.meta.env.VITE_VISION_MEDIA_KEY || ''
-  } catch {
-    return import.meta.env.VITE_VISION_MEDIA_KEY || ''
-  }
 }
 
 /** The vision server's media settings; { usable: false } when it can't be reached. */
@@ -61,7 +51,7 @@ export async function getMediaConfig(force = false) {
 export async function resolveStream(streamId) {
   try {
     const r = await fetch(`${getVisionApiBase()}/api/media/resolve/${encodeURIComponent(streamId)}`,
-      { cache: 'no-store' })
+      { cache: 'no-store', headers: authHeaders() })
     if (r.ok) return await r.json()
   } catch { /* fall through */ }
   return { transport: 'ws', whep: '' }
@@ -116,9 +106,7 @@ async function exchange(url, pc, { startKbps = 0 } = {}) {
   const offer = await pc.createOffer()
   await pc.setLocalDescription(offer)
   await waitIceGathering(pc)
-  const headers = { 'Content-Type': 'application/sdp' }
-  const key = mediaKey()
-  if (key) headers.Authorization = `Bearer ${key}`
+  const headers = { 'Content-Type': 'application/sdp', ...authHeaders() }
   let r
   try {
     r = await fetch(url, { method: 'POST', headers, body: pc.localDescription.sdp })
@@ -162,8 +150,7 @@ function connected(pc, timeoutMs) {
 function hangUp(location, pc) {
   const shut = () => { try { pc?.close() } catch { /* already closed */ } }
   if (!location) { shut(); return }
-  const key = mediaKey()
-  const req = fetch(location, { method: 'DELETE', headers: key ? { Authorization: `Bearer ${key}` } : {} })
+  const req = fetch(location, { method: 'DELETE', headers: authHeaders() })
     .catch(() => {})
   Promise.race([req, new Promise(r => setTimeout(r, 1000))]).then(shut)
 }

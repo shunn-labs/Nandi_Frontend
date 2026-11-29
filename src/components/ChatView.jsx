@@ -7,6 +7,7 @@ import Captions from './Captions.jsx'
 import Toasts from './Toasts.jsx'
 import ChatInput from './ChatInput.jsx'
 import Console from './Console.jsx'
+import useIsOwner from '../hooks/useIsOwner.js'
 import CommandPalette from './CommandPalette.jsx'
 import SettingsPanel from './SettingsPanel.jsx'
 import AudioStreamsPanel from './AudioStreamsPanel.jsx'
@@ -158,6 +159,7 @@ export default function ChatView({ onLogout }) {
   const [connected, setConnected] = useState(false)
   // What each capability has connected now ({android: [{id, name, ...}]}), from the brain.
   const [capDevices, setCapDevices] = useState({})
+  const isOwner = useIsOwner()
 
   // ── Settings ───────────────────────────────────────────
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -358,7 +360,6 @@ export default function ChatView({ onLogout }) {
     // An expired or invalid token used to produce an endless reconnect loop.
     // Send the user back to login instead.
     onAuthFailure(() => {
-      localStorage.removeItem('user_token')
       onLogout()
     })
 
@@ -1094,7 +1095,7 @@ export default function ChatView({ onLogout }) {
   const menuItems = [
     { label: 'Settings', onSelect: () => setSettingsOpen(true) },
     { label: consoleOpen ? 'Close console' : 'Open console', hint: 'Ctrl `', onSelect: () => setConsoleOpen(o => !o) },
-    { label: 'Logs', hint: 'L', onSelect: () => openConsole('logs') },
+    isOwner && { label: 'Logs', hint: 'L', onSelect: () => openConsole('logs') },
     { label: 'Files', onSelect: () => openConsole('files') },
     { label: 'Scheduled tasks', onSelect: () => openConsole('tasks') },
     { label: 'Routines', onSelect: () => openConsole('routines') },
@@ -1109,7 +1110,7 @@ export default function ChatView({ onLogout }) {
     { label: 'Clear the screen', hint: 'Esc Esc', onSelect: clearStage },
     { label: 'Ambient mode', onSelect: () => setAmbient(true) },
     { label: 'All commands', hint: 'Ctrl K', onSelect: () => setPaletteOpen(true) },
-  ]
+  ].filter(item => item !== false)   // false: not for this user
 
   const commands = [
     { label: 'Ask Nandi', hint: '/', onSelect: () => chatInputRef.current?.focus() },
@@ -1122,9 +1123,9 @@ export default function ChatView({ onLogout }) {
     { label: micShare.on ? 'Stop sharing this microphone' : 'Share this microphone', onSelect: () => toggleMicShare(!micShare.on) },
     { label: 'Open settings', onSelect: () => setSettingsOpen(true) },
     { label: 'Open transcript', hint: 'console', onSelect: () => openConsole('transcript') },
-    { label: 'Open logs', hint: 'L', onSelect: () => openConsole('logs') },
+    isOwner && { label: 'Open logs', hint: 'L', onSelect: () => openConsole('logs') },
     { label: 'Open activity', hint: 'console', onSelect: () => openConsole('activity') },
-    { label: 'Open devices', hint: 'console', onSelect: () => openConsole('devices') },
+    isOwner && { label: 'Open devices', hint: 'console', onSelect: () => openConsole('devices') },
     { label: 'Open files', hint: 'console', onSelect: () => openConsole('files') },
     { label: 'Open scheduled tasks', hint: 'console', onSelect: () => openConsole('tasks') },
     { label: consoleOpen ? 'Close console' : 'Open console', hint: 'Ctrl `', onSelect: () => setConsoleOpen(o => !o) },
@@ -1142,7 +1143,7 @@ export default function ChatView({ onLogout }) {
       label: `Accent: ${t.name}${key === theme ? ' (current)' : ''}`, hint: 'T', onSelect: () => setTheme(key),
     })),
     { label: 'Sign out', onSelect: onLogout },
-  ]
+  ].filter(item => item !== false)   // false: not for this user
 
   // ── Keyboard ───────────────────────────────────────────
   // Read through a ref so the listener is attached once.
@@ -1349,7 +1350,7 @@ export default function ChatView({ onLogout }) {
 
       <Console
         open={consoleOpen} onToggle={() => setConsoleOpen(o => !o)}
-        tab={consoleTab} onTab={setConsoleTab}
+        tab={consoleTab} onTab={setConsoleTab} isOwner={isOwner}
         messages={messages} activities={activities} onStopActivity={handleStopTask} onOpenAnswer={reopenAnswer}
         showLogs={showLogs} connected={connected} capDevices={capDevices}
         vision={consoleVision} tasksVersion={tasksVersion} routinesVersion={routinesVersion}
