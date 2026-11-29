@@ -1128,6 +1128,7 @@ export default function ChatView({ onLogout }) {
     isOwner && { label: 'Open devices', hint: 'console', onSelect: () => openConsole('devices') },
     { label: 'Open files', hint: 'console', onSelect: () => openConsole('files') },
     { label: 'Open scheduled tasks', hint: 'console', onSelect: () => openConsole('tasks') },
+    { label: 'My account and devices', hint: 'console', onSelect: () => openConsole('account') },
     { label: consoleOpen ? 'Close console' : 'Open console', hint: 'Ctrl `', onSelect: () => setConsoleOpen(o => !o) },
     { label: vision.cameraOn ? 'Stop sharing camera' : 'Share camera', onSelect: vision.toggleCamera },
     { label: ttsEnabled ? 'Captions only' : 'Turn voice on', onSelect: () => setTts(!ttsEnabled) },

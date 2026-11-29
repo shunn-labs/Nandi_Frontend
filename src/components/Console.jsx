@@ -5,6 +5,7 @@ import ActivityCard from './ActivityCard.jsx'
 import FilesPanel from './FilesPanel.jsx'
 import TasksPanel from './TasksPanel.jsx'
 import RoutinesPanel from './RoutinesPanel.jsx'
+import AccountPanel from './AccountPanel.jsx'
 import useCameras from '../hooks/useCameras.js'
 import { getMediaConfig } from '../lib/mediaHub.js'
 
@@ -16,6 +17,7 @@ const TABS = [
   { key: 'files', label: 'Files' },
   { key: 'tasks', label: 'Tasks' },
   { key: 'routines', label: 'Routines' },
+  { key: 'account', label: 'Account' },
 ]
 // The server's log and the owner's devices and cameras.
 const OWNER_TABS = new Set(['logs', 'devices'])
@@ -104,6 +106,7 @@ export default function Console({
         <div hidden={tab !== 'files'}><FilesPanel active={open && tab === 'files'} /></div>
         <div hidden={tab !== 'tasks'}><TasksPanel active={open && tab === 'tasks'} version={tasksVersion} /></div>
         <div hidden={tab !== 'routines'}><RoutinesPanel active={open && tab === 'routines'} version={routinesVersion} /></div>
+        <div hidden={tab !== 'account'}><AccountPanel active={open && tab === 'account'} /></div>
         {isOwner && <div hidden={tab !== 'devices'} className="console__pane">
           <table className="devices">
             <tbody>
