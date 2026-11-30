@@ -2,10 +2,9 @@ import { useEffect, useState } from 'react'
 import { API_BASE, authHeaders } from '../lib/endpoints.js'
 
 /**
- * Whether the signed-in user is the owner (GET /api/me): only they have the
- * server's logs and, for now, devices and cameras. It decides what is shown;
- * the servers enforce it. False until known; a brain without the route (an
- * older one) shows everything, as before.
+ * Whether the signed-in user is the owner (GET /api/me): for now only they have
+ * cameras. It decides what is shown; the servers enforce it. False until known;
+ * a brain without the route (an older one) shows everything, as before.
  */
 export default function useIsOwner() {
   const [isOwner, setIsOwner] = useState(false)

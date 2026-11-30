@@ -19,8 +19,6 @@ const TABS = [
   { key: 'routines', label: 'Routines' },
   { key: 'account', label: 'Account' },
 ]
-// The server's log and the owner's devices and cameras.
-const OWNER_TABS = new Set(['logs', 'devices'])
 const DOMAIN_LABEL = { android: 'Phone', ubuntu_control: 'PC' }
 
 /**
@@ -32,24 +30,23 @@ const DOMAIN_LABEL = { android: 'Phone', ubuntu_control: 'PC' }
  * Every pane stays mounted while folded, so the log socket keeps collecting.
  */
 export default function Console({
-  open, onToggle, tab: asked, onTab, isOwner,
+  open, onToggle, tab, onTab, isOwner,
   messages, activities, onStopActivity, onOpenAnswer,
   showLogs, connected,
   capDevices, vision, tasksVersion = 0, routinesVersion = 0,
 }) {
   const [latestLog, setLatestLog] = useState('')
-  const tab = !isOwner && OWNER_TABS.has(asked) ? 'transcript' : asked
-  const tabs = TABS.filter(t => isOwner || !OWNER_TABS.has(t.key))
-  const cams = useCameras(open && tab === 'devices')
+  // Cameras and the vision link are the owner's until each user can connect their own.
+  const cams = useCameras(isOwner && open && tab === 'devices')
   // With the media hub usable, a camera on JPEG / WebRTC is on an old path (worth
   // flagging); without it, JPEG is simply how cameras are sent.
   const [hubUsable, setHubUsable] = useState(false)
   useEffect(() => {
-    if (!(open && tab === 'devices')) return undefined
+    if (!(isOwner && open && tab === 'devices')) return undefined
     let live = true
     getMediaConfig().then((c) => { if (live) setHubUsable(Boolean(c.usable)) })
     return () => { live = false }
-  }, [open, tab, cams.cameras])
+  }, [isOwner, open, tab, cams.cameras])
   const [height, setHeight] = useState(220)
   const drag = useRef(null)
 
@@ -77,7 +74,7 @@ export default function Console({
         </button>
         {open ? (
           <div className="console__tabs" role="tablist">
-            {tabs.map(t => (
+            {TABS.map(t => (
               <button key={t.key} role="tab" aria-selected={tab === t.key}
                 className={`console__tab${tab === t.key ? ' console__tab--on' : ''}`} onClick={() => onTab(t.key)}>
                 {t.label}
@@ -85,8 +82,8 @@ export default function Console({
             ))}
           </div>
         ) : (
-          <button className="console__latest" onClick={() => { onTab(isOwner ? 'logs' : 'transcript'); onToggle() }}
-            title={isOwner ? 'Open logs (L)' : 'Open console'}>{isOwner ? latestLog : ''}</button>
+          <button className="console__latest" onClick={() => { onTab('logs'); onToggle() }}
+            title="Open logs (L)">{latestLog}</button>
         )}
         <span className={`console__status${connected ? '' : ' console__status--off'}`}>
           <i />{connected ? 'connected' : 'offline'}
@@ -96,7 +93,7 @@ export default function Console({
       <div className="console__body" style={{ height }}>
         <div hidden={tab !== 'transcript'}><Transcript messages={messages} onOpen={onOpenAnswer} /></div>
         <div hidden={tab !== 'logs'}>
-          {!isOwner ? null : showLogs ? <LogPanel onLatest={setLatestLog} />
+          {showLogs ? <LogPanel onLatest={setLatestLog} />
             : <div className="console__pane console__empty">Logs are switched off in Settings.</div>}
         </div>
         <div hidden={tab !== 'activity'} className="console__pane console__cards">
@@ -107,68 +104,77 @@ export default function Console({
         <div hidden={tab !== 'tasks'}><TasksPanel active={open && tab === 'tasks'} version={tasksVersion} /></div>
         <div hidden={tab !== 'routines'}><RoutinesPanel active={open && tab === 'routines'} version={routinesVersion} /></div>
         <div hidden={tab !== 'account'}><AccountPanel active={open && tab === 'account'} /></div>
-        {isOwner && <div hidden={tab !== 'devices'} className="console__pane">
+        <div hidden={tab !== 'devices'} className="console__pane">
+          {!isOwner && deviceRows.length === 0 && (
+            <div className="console__empty">
+              None of your devices are connected. Pairing codes are in the Account tab.
+            </div>
+          )}
           <table className="devices">
             <tbody>
-              <tr>
-                <td>Vision link</td>
-                <td className={vision.ctrlConnected ? 'devices__on' : 'devices__off'}>{vision.ctrlConnected ? 'connected' : 'not connected'}</td>
-                <td>{vision.ctrlError ? `Refused: ${vision.ctrlError}` : 'camera frames and streams from Nandi'}</td>
-              </tr>
-              <tr>
-                <td>This device's camera</td>
-                <td className={vision.cameraOn ? 'devices__on' : 'devices__off'}>{vision.cameraOn ? 'sharing' : 'off'}</td>
-                <td>
-                  <button className="devices__btn" onClick={vision.toggleCamera}>{vision.cameraOn ? 'Stop sharing' : 'Share camera'}</button>
-                  {vision.cameraOn && vision.cameraPath && (
-                    <span className={`devices__note${vision.cameraPath.failed ? ' devices__warn' : ''}`}>
-                      {ownCameraText(vision.cameraPath)}
-                    </span>
-                  )}
-                </td>
-              </tr>
+              {isOwner && <>
+                <tr>
+                  <td>Vision link</td>
+                  <td className={vision.ctrlConnected ? 'devices__on' : 'devices__off'}>{vision.ctrlConnected ? 'connected' : 'not connected'}</td>
+                  <td>{vision.ctrlError ? `Refused: ${vision.ctrlError}` : 'camera frames and streams from Nandi'}</td>
+                </tr>
+                <tr>
+                  <td>This device's camera</td>
+                  <td className={vision.cameraOn ? 'devices__on' : 'devices__off'}>{vision.cameraOn ? 'sharing' : 'off'}</td>
+                  <td>
+                    <button className="devices__btn" onClick={vision.toggleCamera}>{vision.cameraOn ? 'Stop sharing' : 'Share camera'}</button>
+                    {vision.cameraOn && vision.cameraPath && (
+                      <span className={`devices__note${vision.cameraPath.failed ? ' devices__warn' : ''}`}>
+                        {ownCameraText(vision.cameraPath)}
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              </>}
               {deviceRows.map(d => (
                 <tr key={d.key}><td>{d.name}</td><td className="devices__on">{d.kind} online</td><td>{d.detail}</td></tr>
               ))}
             </tbody>
           </table>
 
-          <div className="cams__head">
-            Cameras
-            <button className="logs__clear" onClick={cams.refresh}>Refresh</button>
-          </div>
-          {cams.error && <div className="cams__error">{cams.error}</div>}
-          {!cams.error && cams.cameras.length === 0 && <div className="console__empty">No cameras known yet.</div>}
-          {cams.cameras.length > 0 && (
-            <table className="devices cams">
-              <tbody>
-                {cams.cameras.map(c => {
-                  const showing = vision.boxes.some(b => b.streamId === c.id)
-                  return (
-                    <tr key={c.id}>
-                      <td>{c.name || c.id}</td>
-                      <td><code className="cams__id" title="Stream ID">{c.id}</code></td>
-                      <td className={c.live ? 'devices__on' : 'devices__off'}>
-                        {c.live ? 'live' : c.last_seen_s_ago != null ? `seen ${ago(c.last_seen_s_ago)} ago` : 'offline'}
-                      </td>
-                      <td className={hubUsable && c.live && c.transport && c.transport !== 'hub' ? 'devices__warn' : 'devices__off'}
-                        title={TRANSPORT_HELP[c.transport] || ''}>
-                        {c.live ? transportText(c, hubUsable) : ''}
-                      </td>
-                      <td>
-                        <button className="devices__btn" onClick={() => vision.openStream(c.id, c.name)}
-                          title={c.live ? 'Show this camera' : 'Opens and waits until the camera starts sending'}>
-                          {showing ? 'Show' : 'Open'}
-                        </button>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          )}
-          <StreamOpener onOpen={vision.openStream} />
-        </div>}
+          {isOwner && <>
+            <div className="cams__head">
+              Cameras
+              <button className="logs__clear" onClick={cams.refresh}>Refresh</button>
+            </div>
+            {cams.error && <div className="cams__error">{cams.error}</div>}
+            {!cams.error && cams.cameras.length === 0 && <div className="console__empty">No cameras known yet.</div>}
+            {cams.cameras.length > 0 && (
+              <table className="devices cams">
+                <tbody>
+                  {cams.cameras.map(c => {
+                    const showing = vision.boxes.some(b => b.streamId === c.id)
+                    return (
+                      <tr key={c.id}>
+                        <td>{c.name || c.id}</td>
+                        <td><code className="cams__id" title="Stream ID">{c.id}</code></td>
+                        <td className={c.live ? 'devices__on' : 'devices__off'}>
+                          {c.live ? 'live' : c.last_seen_s_ago != null ? `seen ${ago(c.last_seen_s_ago)} ago` : 'offline'}
+                        </td>
+                        <td className={hubUsable && c.live && c.transport && c.transport !== 'hub' ? 'devices__warn' : 'devices__off'}
+                          title={TRANSPORT_HELP[c.transport] || ''}>
+                          {c.live ? transportText(c, hubUsable) : ''}
+                        </td>
+                        <td>
+                          <button className="devices__btn" onClick={() => vision.openStream(c.id, c.name)}
+                            title={c.live ? 'Show this camera' : 'Opens and waits until the camera starts sending'}>
+                            {showing ? 'Show' : 'Open'}
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            )}
+            <StreamOpener onOpen={vision.openStream} />
+          </>}
+        </div>
       </div>
     </section>
   )

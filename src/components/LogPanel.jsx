@@ -163,7 +163,7 @@ export default function LogPanel({ onLatest }) {
     <div className="console__pane" ref={bodyRef} onScroll={onScroll}>
       <div className="logs__head">
         <span className={`logs__dot${connected ? '' : ' logs__dot--off'}`} />
-        {connected ? 'Streaming brain logs' : 'Log stream not connected'}
+        {connected ? 'Streaming your Nandi logs' : 'Log stream not connected'}
         <button className="logs__clear" onClick={() => setLogs([])}>Clear</button>
       </div>
       {logs.length === 0 ? (
