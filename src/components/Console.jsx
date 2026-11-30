@@ -36,17 +36,19 @@ export default function Console({
   capDevices, vision, tasksVersion = 0, routinesVersion = 0,
 }) {
   const [latestLog, setLatestLog] = useState('')
-  // Cameras and the vision link are the owner's until each user can connect their own.
-  const cams = useCameras(isOwner && open && tab === 'devices')
+  // Everyone has their own cameras. A vision server that only knows the owner refuses
+  // the others, who then see no camera controls.
+  const cams = useCameras(open && tab === 'devices')
+  const hasCameras = isOwner || (cams.loaded && !cams.refused)
   // With the media hub usable, a camera on JPEG / WebRTC is on an old path (worth
   // flagging); without it, JPEG is simply how cameras are sent.
   const [hubUsable, setHubUsable] = useState(false)
   useEffect(() => {
-    if (!(isOwner && open && tab === 'devices')) return undefined
+    if (!(hasCameras && open && tab === 'devices')) return undefined
     let live = true
     getMediaConfig().then((c) => { if (live) setHubUsable(Boolean(c.usable)) })
     return () => { live = false }
-  }, [isOwner, open, tab, cams.cameras])
+  }, [hasCameras, open, tab, cams.cameras])
   const [height, setHeight] = useState(220)
   const drag = useRef(null)
 
@@ -105,14 +107,14 @@ export default function Console({
         <div hidden={tab !== 'routines'}><RoutinesPanel active={open && tab === 'routines'} version={routinesVersion} /></div>
         <div hidden={tab !== 'account'}><AccountPanel active={open && tab === 'account'} /></div>
         <div hidden={tab !== 'devices'} className="console__pane">
-          {!isOwner && deviceRows.length === 0 && (
+          {!isOwner && !hasCameras && deviceRows.length === 0 && (
             <div className="console__empty">
               None of your devices are connected. Pairing codes are in the Account tab.
             </div>
           )}
           <table className="devices">
             <tbody>
-              {isOwner && <>
+              {hasCameras && <>
                 <tr>
                   <td>Vision link</td>
                   <td className={vision.ctrlConnected ? 'devices__on' : 'devices__off'}>{vision.ctrlConnected ? 'connected' : 'not connected'}</td>
@@ -137,7 +139,7 @@ export default function Console({
             </tbody>
           </table>
 
-          {isOwner && <>
+          {hasCameras && <>
             <div className="cams__head">
               Cameras
               <button className="logs__clear" onClick={cams.refresh}>Refresh</button>
