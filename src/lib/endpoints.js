@@ -79,6 +79,25 @@ export function getVisionWsBase() {
   return getVisionSignalUrl().replace(/\/ws\/signal\/?$/, '')
 }
 
+/** The login token, "" when signed out. The vision server asks for it. */
+export function getAuthToken() {
+  try { return localStorage.getItem('user_token') || '' } catch { return '' }
+}
+
+/** `url` with the login token, for a WebSocket (it cannot send headers). Add it
+ *  only when opening the socket, so the token never reaches a log line. */
+export function withToken(url) {
+  const token = getAuthToken()
+  if (!token) return url
+  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+}
+
+/** Headers for a request to the vision server or its media hub. */
+export function authHeaders() {
+  const token = getAuthToken()
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
 /** Where this browser's camera frames go (visionFrames.js producer). */
 export function getVisionFramesUrl(streamId) {
   return `${getVisionWsBase()}/ws/frames/${encodeURIComponent(streamId)}`

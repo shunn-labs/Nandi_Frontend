@@ -4,6 +4,7 @@ import DeviceSetup from './components/DeviceSetup.jsx'
 import ChatView from './components/ChatView.jsx'
 import UpdateBanner from './components/UpdateBanner.jsx'
 import { getDeviceName } from './lib/clientId.js'
+import { adoptAccount, signOut } from './lib/session.js'
 import { disconnect, resetConnection } from './lib/wsAdapter.js'
 import { disconnect as disconnectVisionControl } from './lib/visionControl.js'
 import { isDesktop, desktopLoginRequest, desktopReady, reportDesktopState } from './lib/desktop.js'
@@ -32,6 +33,7 @@ export default function App() {
   useEffect(() => {
     // Check existing auth + device on mount
     const token = localStorage.getItem('user_token')
+    if (token) adoptAccount()
     const savedDevice = getDeviceId()
     if (token) setIsLoggedIn(true)
     if (savedDevice) setDeviceId(savedDevice)
@@ -42,11 +44,15 @@ export default function App() {
     // Clear the "stop reconnecting" flag set by a previous auth failure,
     // otherwise the socket stays permanently down after re-login.
     resetConnection()
+    // Someone else on this browser: the last account's device name and server
+    // addresses go before anything is sent with the new login.
+    adoptAccount()
+    setDeviceId(getDeviceId())
     setIsLoggedIn(true)
   }, [])
 
   const handleLogout = useCallback(() => {
-    localStorage.removeItem('user_token')
+    signOut()
     disconnect()
     // The vision-control socket registered with the same token. Left open it
     // would keep receiving this account's frames after sign-out; the next

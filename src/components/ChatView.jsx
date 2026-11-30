@@ -7,6 +7,7 @@ import Captions from './Captions.jsx'
 import Toasts from './Toasts.jsx'
 import ChatInput from './ChatInput.jsx'
 import Console from './Console.jsx'
+import useIsOwner from '../hooks/useIsOwner.js'
 import CommandPalette from './CommandPalette.jsx'
 import SettingsPanel from './SettingsPanel.jsx'
 import AudioStreamsPanel from './AudioStreamsPanel.jsx'
@@ -158,6 +159,7 @@ export default function ChatView({ onLogout }) {
   const [connected, setConnected] = useState(false)
   // What each capability has connected now ({android: [{id, name, ...}]}), from the brain.
   const [capDevices, setCapDevices] = useState({})
+  const isOwner = useIsOwner()
 
   // ── Settings ───────────────────────────────────────────
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -358,7 +360,6 @@ export default function ChatView({ onLogout }) {
     // An expired or invalid token used to produce an endless reconnect loop.
     // Send the user back to login instead.
     onAuthFailure(() => {
-      localStorage.removeItem('user_token')
       onLogout()
     })
 
@@ -1127,6 +1128,7 @@ export default function ChatView({ onLogout }) {
     { label: 'Open devices', hint: 'console', onSelect: () => openConsole('devices') },
     { label: 'Open files', hint: 'console', onSelect: () => openConsole('files') },
     { label: 'Open scheduled tasks', hint: 'console', onSelect: () => openConsole('tasks') },
+    { label: 'My account and devices', hint: 'console', onSelect: () => openConsole('account') },
     { label: consoleOpen ? 'Close console' : 'Open console', hint: 'Ctrl `', onSelect: () => setConsoleOpen(o => !o) },
     { label: vision.cameraOn ? 'Stop sharing camera' : 'Share camera', onSelect: vision.toggleCamera },
     { label: ttsEnabled ? 'Captions only' : 'Turn voice on', onSelect: () => setTts(!ttsEnabled) },
@@ -1349,7 +1351,7 @@ export default function ChatView({ onLogout }) {
 
       <Console
         open={consoleOpen} onToggle={() => setConsoleOpen(o => !o)}
-        tab={consoleTab} onTab={setConsoleTab}
+        tab={consoleTab} onTab={setConsoleTab} isOwner={isOwner}
         messages={messages} activities={activities} onStopActivity={handleStopTask} onOpenAnswer={reopenAnswer}
         showLogs={showLogs} connected={connected} capDevices={capDevices}
         vision={consoleVision} tasksVersion={tasksVersion} routinesVersion={routinesVersion}
