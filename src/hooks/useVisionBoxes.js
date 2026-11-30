@@ -8,6 +8,7 @@ import {
 } from '../lib/visionControl.js'
 import { startFrameProducer } from '../lib/visionFrames.js'
 import { getMediaConfig, publishCamera } from '../lib/mediaHub.js'
+import { cameraStreamId } from '../lib/cameraId.js'
 import { absoluteUrl } from '../lib/filesApi.js'
 
 let boxCounter = 0
@@ -214,8 +215,8 @@ export default function useVisionBoxes() {
   const startCamera = useCallback(async () => {
     if (producerRef.current) return
     setCameraError('')
-    const streamId = `${getMyClientId()}_camera`
     try {
+      const streamId = await cameraStreamId(getMyClientId())
       const opts = {
         streamId,
         facingMode: 'environment',
