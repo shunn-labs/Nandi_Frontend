@@ -20,7 +20,7 @@ import ActivityCard, { applyActivity } from './ActivityCard.jsx'
 import useVisionBoxes from '../hooks/useVisionBoxes.js'
 import useStageItems, { isImageBox, isLiveBox } from '../hooks/useStageItems.js'
 import { loadRecentConversation } from '../lib/conversationApi.js'
-import { getAmbientDelay, setAmbientDelay } from '../lib/uiPrefs.js'
+import { getAmbientDelay, setAmbientDelay, normalizeUiControl } from '../lib/uiPrefs.js'
 import {
   ensureConnection,
   onAuthFailure,
@@ -32,7 +32,7 @@ import { speak } from '../lib/ttsPlayer.js'
 import { stopSpeech, isSpeechBusy, onClipTalking } from '../lib/speechBus.js'
 import { VOICE_WAKE_EVENT } from '../lib/voicePrefs.js'
 import { playChime } from '../lib/chime.js'
-import { onUiFrame, sendDisplay } from '../lib/visionControl.js'
+import { onUiFrame, sendDisplay } from '../lib/clientControl.js'
 import { markNotificationsRead } from '../lib/filesApi.js'
 import { scheduleText, waitingText } from '../lib/taskText.js'
 import { THEMES, SCHEMES, applyTheme, applyScheme, loadTheme, loadScheme } from '../lib/themes.js'
@@ -237,6 +237,11 @@ export default function ChatView({ onLogout }) {
   const micShareRef = useRef(null)
 
   const vision = useVisionBoxes()
+  // The brain driving this screen's own UI (navigate / ui_set frames on the
+  // control channel). A ref: the channel listener below is subscribed once and
+  // must always run the current setters; the function is assigned further down,
+  // once those setters exist.
+  const uiControlRef = useRef(null)
   const chatInputRef = useRef(null)
   const stageRef = useRef(null)
   const mainRef = useRef(null)
@@ -614,6 +619,16 @@ export default function ChatView({ onLogout }) {
       case 'close_cards':
         closeCards(asText(f.what), Array.isArray(f.file_ids) ? f.file_ids.map(asText).filter(Boolean) : [])
         break
+      case 'navigate':
+      case 'ui_set': {
+        // The brain drives this screen: its screen__control tool ("open my
+        // tasks", "dark mode"), or a script on POST /api/clients/{id}/control.
+        // A view or setting this build does not know is ignored, not an error.
+        const ctl = normalizeUiControl(f)
+        if (ctl) uiControlRef.current?.(ctl)
+        else console.warn('[client-ctrl] ignored UI frame', f)
+        break
+      }
       case 'event': {
         const ev = eventMessage(f)
         setMessages(prev => insertCard(prev, ev))
@@ -1070,6 +1085,28 @@ export default function ChatView({ onLogout }) {
 
   // ── Commands (menu and palette) ────────────────────────
   const openConsole = useCallback((tab) => { setConsoleTab(tab); setConsoleOpen(true) }, [])
+
+  // What a navigate / ui_set frame from the brain does here (see uiControlRef).
+  uiControlRef.current = ({ action, view, target, value }) => {
+    if (action === 'navigate') {
+      setAmbient(false)
+      if (view === 'chat') { setConsoleOpen(false); setSettingsOpen(false); setStreamsOpen(false); return }
+      if (view === 'settings') { setSettingsOpen(true); return }
+      if (view === 'voice') { openVoice(); return }
+      if (view === 'streams') { setStreamsOpen(true); return }
+      openConsole(view)
+      return
+    }
+    switch (target) {
+      case 'theme': if (THEMES[value]) setTheme(value); break
+      case 'scheme': if (SCHEMES[value]) setScheme(value); break
+      case 'tts': setTts(value); break
+      case 'ambient': setAmbient(value); break
+      case 'camera': if (value) vision.startCamera(); else vision.stopCamera(); break
+      case 'logs': handleShowLogsChange(value); break
+      default:
+    }
+  }
   // Dictation; not during voice mode, which already has the microphone.
   const toggleMic = useCallback(() => {
     if (!voiceEngagedRef.current) chatInputRef.current?.toggleMic()

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  startVisionControl,
+  startClientControl,
   onVisionCommand,
-  isVisionControlConnected,
-  getVisionControlError,
+  isClientControlConnected,
+  getClientControlError,
   getMyClientId,
-} from '../lib/visionControl.js'
+} from '../lib/clientControl.js'
 import { startFrameProducer } from '../lib/visionFrames.js'
 import { getMediaConfig, publishCamera } from '../lib/mediaHub.js'
 import { absoluteUrl } from '../lib/filesApi.js'
@@ -45,7 +45,7 @@ const NANDI_VOICE_LABEL = 'Nandi'
 /**
  * The media boxes on screen: frames, streams, files and audio the brain shows
  * on this device (show_frame / show_stream / show_file / play_audio /
- * show_audio_stream / close / close_all on the vision-control socket),
+ * show_audio_stream / close / close_all on the client-control socket),
  * streams and live audio opened by id, and this device's own camera.
  *
  * A box: { id, type: 'frame' | 'stream' | 'camera' | 'file' | 'audio' | 'audio_stream', label, at, ...media }
@@ -65,7 +65,7 @@ const NANDI_VOICE_LABEL = 'Nandi'
 export default function useVisionBoxes() {
   const [boxes, setBoxes] = useState([])
   const [ctrlConnected, setCtrlConnected] = useState(false)
-  // Why the server refused this browser's vision-control registration, if it did.
+  // Why the server refused this browser's client-control registration, if it did.
   const [ctrlError, setCtrlError] = useState('')
   const [cameraError, setCameraError] = useState('')
   const [cameraOn, setCameraOn] = useState(false)
@@ -79,12 +79,12 @@ export default function useVisionBoxes() {
   boxesRef.current = boxes
   const askFocus = (id) => setFocusRequest(r => ({ id, n: (r?.n || 0) + 1 }))
 
-  // ── Vision-control socket ──────────────────────────────
+  // ── Client-control socket ──────────────────────────────
   useEffect(() => {
-    startVisionControl()
+    startClientControl()
     const pollId = setInterval(() => {
-      setCtrlConnected(isVisionControlConnected())
-      setCtrlError(getVisionControlError())
+      setCtrlConnected(isClientControlConnected())
+      setCtrlError(getClientControlError())
     }, 1000)
 
     onVisionCommand((msg) => {

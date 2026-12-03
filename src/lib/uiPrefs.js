@@ -30,3 +30,43 @@ export function setAmbientDelay(seconds) {
   try { localStorage.setItem(AMBIENT_KEY, String(n)) } catch { /* kept for this session only */ }
   return n
 }
+
+// ── The brain driving this screen (navigate / ui_set frames) ──────────────
+// What the brain may ask this app to do besides showing media: open a part of
+// it, or change a setting. Mirrors UI_VIEWS / UI_TARGETS in the brain
+// (manager/client_hub.py). Anything else is ignored, so a newer brain never
+// breaks an older screen.
+export const UI_VIEWS = new Set([
+  'chat', 'transcript', 'logs', 'activity', 'devices', 'files', 'tasks', 'routines',
+  'settings', 'voice', 'streams',
+])
+const UI_NAMES = new Set(['theme', 'scheme'])          // take a name
+const UI_SWITCHES = new Set(['tts', 'ambient', 'camera', 'logs'])   // on / off
+
+function asSwitch(value) {
+  if (typeof value === 'boolean') return value
+  const word = String(value ?? '').trim().toLowerCase()
+  return ['1', 'true', 'on', 'yes', 'start', 'show', 'enable', 'enabled'].includes(word)
+}
+
+/**
+ * A navigate / ui_set frame from the brain, checked and normalised:
+ * { action: 'navigate', view } or { action: 'ui_set', target, value } — or null
+ * for anything this screen does not understand.
+ */
+export function normalizeUiControl(frame) {
+  if (!frame || typeof frame !== 'object') return null
+  if (frame.action === 'navigate') {
+    const view = String(frame.view || '').trim().toLowerCase()
+    return UI_VIEWS.has(view) ? { action: 'navigate', view } : null
+  }
+  if (frame.action === 'ui_set') {
+    const target = String(frame.target || '').trim().toLowerCase()
+    if (UI_NAMES.has(target)) {
+      const value = String(frame.value || '').trim().toLowerCase()
+      return value ? { action: 'ui_set', target, value } : null
+    }
+    if (UI_SWITCHES.has(target)) return { action: 'ui_set', target, value: asSwitch(frame.value) }
+  }
+  return null
+}

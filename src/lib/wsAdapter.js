@@ -2,7 +2,7 @@
 //  wsAdapter.js  –  WebSocket chat + REST upload for Nandi
 // ═══════════════════════════════════════════════════════════
 
-// Shared with visionControl.js so both sockets identify this browser the same
+// Shared with clientControl.js so both sockets identify this browser the same
 // way — see src/lib/clientId.js for why that matters to the planner.
 import { getClientId, getDeviceName } from './clientId.js'
 import { API_BASE, CHAT_WS, HEALTH_URL } from './endpoints.js'
