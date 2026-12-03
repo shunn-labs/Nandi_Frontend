@@ -14,6 +14,34 @@ const PROMPT_STATUS = {
   allowed: 'allowed', denied: 'denied', answered: 'answered', expired: 'expired',
 }
 
+// How the v3 brain answered, under each answer: a badge when it did not finish,
+// then the lane, the model, the steps and what the message cost.
+const OUTCOME = {
+  step_limit: 'step limit', budget: 'budget limit', stopped: 'stopped', timeout: 'time limit',
+  error: 'error',
+}
+const LANE = { reflex: 'instant', chat: 'chat', act: 'tools', deep: 'deep' }
+
+function money(cost) {
+  if (cost >= 0.01) return '$' + cost.toFixed(2)
+  return cost > 0 ? '$' + cost.toFixed(4) : 'free'
+}
+
+function RunLine({ run }) {
+  const badge = OUTCOME[run.outcome]
+  const parts = [LANE[run.lane] || run.lane]
+  if (run.model) parts.push(run.model.replace(/^claude-/, ''))
+  if (run.turns > 1) parts.push(run.turns + ' steps')
+  parts.push(money(run.cost))
+  if (run.ms) parts.push((run.ms / 1000).toFixed(1) + 's')
+  return (
+    <span className="tr__run" title="How Nandi answered this message, and what it cost">
+      {badge && <span className={'tr__badge tr__badge--' + run.outcome}>{badge}</span>}
+      {parts.join(' · ')}
+    </span>
+  )
+}
+
 function Line({ m, onOpen }) {
   if (m.role === 'user') {
     return (
@@ -44,10 +72,12 @@ function Line({ m, onOpen }) {
             <button type="button" className="tr__open" onClick={() => onOpen(m)}
               title="Show this answer on the screen again">Open</button>
           )}
-          {m.thinking ? <i className="msg__thinking">{m.progress || 'Thinking…'}</i>
+          {m.thinking && m.live ? <div className="msg__live"><Markdown>{m.live}</Markdown></div>
+            : m.thinking ? <i className="msg__thinking">{m.progress || 'Thinking…'}</i>
             : m.isError && !m.fromServer ? <span className="msg__error-text">{m.text}</span>
             : <div className={m.isError ? 'msg__error-text' : undefined}><Markdown>{m.text}</Markdown></div>}
           {m.errors?.length > 0 && <ProblemList errors={m.errors} />}
+          {m.run && <RunLine run={m.run} />}
         </span>
       </>
     )

@@ -115,12 +115,14 @@ export default function useStageItems({ boxes, aspects, messages, hidden }) {
           title: m.plan ? 'Plan' : cardLabel(m), source: open ? 'needs your answer' : 'done', aspect: undefined, data: m,
           closeMs: open ? undefined : DONE_PROMPT_MS, closeFrom: open ? undefined : seenDone.get(m.id), closeAfterSpeech: false,
         })
-      } else if (m.role === 'activity' && m.source === 'job') {
-        // A job's live window. Other activities stay in the console's
-        // Activity tab and the pill by the core.
+      } else if (m.role === 'activity' && (m.source === 'job' || m.source === 'brain')) {
+        // A job's live window, and the brain's own for longer work (the v3
+        // engine's tool steps, with Stop). Other activities stay in the
+        // console's Activity tab and the pill by the core.
         const running = m.state !== 'done'
         add({
-          id: m.id, at: m.ts, type: 'job', kind: 'panel', alert: false, title: 'Job', aspect: undefined, data: m,
+          id: m.id, at: m.ts, type: 'job', kind: 'panel', alert: false,
+          title: m.source === 'brain' ? 'Working' : 'Job', aspect: undefined, data: m,
           source: !running ? 'finished' : m.total > 0 ? `working · ${m.progress || 0} of ${m.total}` : 'working',
           closeMs: running ? undefined : DONE_JOB_MS, closeFrom: running ? undefined : (m.doneAt || undefined),
           closeAfterSpeech: false,
