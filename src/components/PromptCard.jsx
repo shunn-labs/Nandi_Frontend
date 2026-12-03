@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react'
 /**
  * Something needs your answer — from any capability, through the brain (an MCP server's
  * elicitation, or a brain feature): a confirmation ("Tap Send in WhatsApp?") or a small form
- * ("Which Ravi?"). Arrives on the display channel (lib/visionControl.js) as {action: 'prompt'}.
+ * ("Which Ravi?"). Arrives on the display channel (lib/clientControl.js) as {action: 'prompt'}.
  *
  * msg: { role: 'prompt', id, kind: 'confirm'|'form', source, title, message, detail, device,
  *        fields: [{name, type, title, description, enum, enum_names, required, default}],

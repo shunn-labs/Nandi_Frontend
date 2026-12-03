@@ -4,7 +4,7 @@ import './ActivityCard.css'
 /**
  * A job running somewhere — a phone task, any capability that reports progress — live, through
  * the brain: its steps as they happen, how it ended, and Stop while it runs. Arrives on the display
- * channel as {action: 'activity'} with the job's full state each time (lib/visionControl.js).
+ * channel as {action: 'activity'} with the job's full state each time (lib/clientControl.js).
  * Shown in the console's Activity tab; a Nandi job's card (source 'job') is also on the stage
  * while it runs and for a minute after (ChatView).
  *
