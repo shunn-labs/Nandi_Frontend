@@ -213,11 +213,6 @@ export function sendMessage(text, attachments = []) {
     device_name: getDeviceName(),
     request_id: requestId,
     attachments,
-    // The answer as it is written: `delta` frames carry what is shown, `speech_delta`
-    // frames what is said (ignored here: the final frame's `speech` is read out). The
-    // final frame stays the same: `response` what to show, `speech` what to say.
-    stream: true,
-    speech: true,
   }
 
   if (ws && ws.readyState === WebSocket.OPEN) {
