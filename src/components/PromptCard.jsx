@@ -9,10 +9,6 @@ import React, { useEffect, useState } from 'react'
  *        fields: [{name, type, title, description, enum, enum_names, required, default}],
  *        suggestions, expiresAt, status: 'open'|'sent'|<outcome> }
  *
- * In a form, a field with a short list of options is a row of buttons (pick one), and an
- * `array` field with options is a row of checkboxes (pick several) — the brain's question
- * cards (several questions in one card, plus a free-text box) use both.
- *
  * onAnswer(id, action: 'accept'|'decline', content)
  */
 export default function PromptCard({ msg, onAnswer }) {
@@ -29,7 +25,7 @@ export default function PromptCard({ msg, onAnswer }) {
     e.preventDefault()
     answer('accept', values)
   }
-  const missing = fields.some((f) => f.required && isEmpty(values[f.name]))
+  const missing = fields.some((f) => f.required && (values[f.name] === '' || values[f.name] == null))
 
   return (
     <div className={`prompt-card prompt-card--${msg.kind} ${live ? '' : 'prompt-card--done'}`}>
@@ -139,48 +135,13 @@ export function usePromptClock(msg, countdown = true) {
 
 function initialValues(fields) {
   const out = {}
-  for (const f of fields || []) {
-    out[f.name] = f.default ?? (f.type === 'boolean' ? false : f.type === 'array' ? [] : '')
-  }
+  for (const f of fields || []) out[f.name] = f.default ?? (f.type === 'boolean' ? false : '')
   return out
 }
-
-const isEmpty = (v) => v === '' || v == null || (Array.isArray(v) && v.length === 0)
-const MAX_BUTTONS = 6
 
 function fieldInput(f, value, set) {
   if (f.type === 'boolean') {
     return <input type="checkbox" checked={!!value} onChange={(e) => set(e.target.checked)} />
-  }
-  const options = f.enum || []
-  if (f.type === 'array' && options.length) {
-    // Pick several: one checkbox per option.
-    const picked = Array.isArray(value) ? value : []
-    const toggle = (o) => set(picked.includes(o) ? picked.filter((x) => x !== o) : [...picked, o])
-    return (
-      <span className="prompt-card__checks">
-        {options.map((o, i) => (
-          <label key={o} className="prompt-card__check">
-            <input type="checkbox" checked={picked.includes(o)} onChange={() => toggle(o)} />
-            {f.enum_names?.[i] || o}
-          </label>
-        ))}
-      </span>
-    )
-  }
-  if (options.length && options.length <= MAX_BUTTONS) {
-    // Pick one: a row of buttons; pressing the chosen one again clears it.
-    return (
-      <span className="prompt-card__actions prompt-card__actions--wrap">
-        {options.map((o, i) => (
-          <button key={o} type="button" aria-pressed={value === o}
-            className={'prompt-card__btn' + (value === o ? ' prompt-card__btn--picked' : '')}
-            onClick={() => set(value === o ? '' : o)}>
-            {f.enum_names?.[i] || o}
-          </button>
-        ))}
-      </span>
-    )
   }
   if (f.enum && f.enum.length) {
     return (

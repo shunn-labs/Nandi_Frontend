@@ -283,8 +283,6 @@ export default function ChatView({ onLogout }) {
   // One timeout per outstanding request: requestId → timeout id. The map keeps
   // send order, so its last key is the newest placeholder still waiting.
   const replyTimersRef = useRef(new Map())
-  // The answer streaming in, per request: { id: message_id, text } (delta frames).
-  const liveRef = useRef(new Map())
 
   const clearReplyTimer = useCallback((requestId) => {
     const timers = replyTimersRef.current
@@ -393,30 +391,8 @@ export default function ChatView({ onLogout }) {
         return
       }
 
-      // The answer as it is being written. Each model message has its own
-      // message_id; the answer is the last one, so a new id starts the text over
-      // (a short "Let me check" before the tools ran is replaced by the answer).
-      if (data.type === 'delta') {
-        if (!timers.has(requestId)) return
-        armReplyTimer(requestId)
-        const piece = asText(data.text)
-        if (!piece) return
-        const before = liveRef.current.get(requestId)
-        const live = (before && before.id === data.message_id ? before.text : '') + piece
-        liveRef.current.set(requestId, { id: data.message_id, text: live })
-        setMessages(prev => {
-          const i = findPending(prev, requestId)
-          if (i < 0) return prev
-          const next = [...prev]
-          next[i] = { ...prev[i], live }
-          return next
-        })
-        setCaption(c => ({ key: c?.key ?? Date.now(), echo: c?.echo, text: stripEmotionTag(live),
-                           short: false, isError: false }))
-        return
-      }
-
-      // Any other typed frame is not an answer (`speech_delta` included). Untyped ones come from older servers, and
+      // Any other typed frame is not an answer (stream deltas — `delta`,
+      // `speech_delta` — included). Untyped ones come from older servers, and
       // are an answer only if they carry a response or an error.
       if (data.type && data.type !== 'response') return
       // Two outputs: `response` is what is shown (it may be long — a story, a
@@ -432,7 +408,6 @@ export default function ChatView({ onLogout }) {
       if (!data.type && !text && !data.error) return
 
       clearReplyTimer(requestId)
-      liveRef.current.delete(requestId)
 
       const errors = Array.isArray(data.errors) ? data.errors.map(toProblem) : []
       const replyText = text || asText(data.error) ||
@@ -449,13 +424,6 @@ export default function ChatView({ onLogout }) {
         fromServer: true,
         errors,
         panel,
-        // How the v3 brain answered: lane, outcome (done | step_limit | budget |
-        // stopped | timeout | error), model, cost. Absent from older brains.
-        run: data.lane ? {
-          lane: asText(data.lane), outcome: asText(data.outcome) || 'done', model: asText(data.model),
-          cost: Number(data.cost_usd) || 0, turns: Number(data.num_turns) || 0,
-          ms: Number(data.duration_ms) || 0,
-        } : undefined,
       }
 
       setMessages(prev => {
