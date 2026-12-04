@@ -9,6 +9,7 @@ import {
 import { startFrameProducer } from '../lib/visionFrames.js'
 import { getMediaConfig, publishCamera } from '../lib/mediaHub.js'
 import { absoluteUrl } from '../lib/filesApi.js'
+import { getCameraFacing } from '../lib/uiPrefs.js'
 
 let boxCounter = 0
 const nextBoxId = () => `vbox_${++boxCounter}_${Date.now()}`
@@ -75,6 +76,7 @@ export default function useVisionBoxes() {
   const [cameraPath, setCameraPath] = useState(null)
   const [focusRequest, setFocusRequest] = useState(null)
   const producerRef = useRef(null)
+  const startingRef = useRef(false)
   const boxesRef = useRef(boxes)
   boxesRef.current = boxes
   const askFocus = (id) => setFocusRequest(r => ({ id, n: (r?.n || 0) + 1 }))
@@ -212,13 +214,16 @@ export default function useVisionBoxes() {
   }, [])
 
   const startCamera = useCallback(async () => {
-    if (producerRef.current) return
+    // One camera producer at a time: a double tap, or the brain's ui_set arriving while
+    // the first start is still waiting, must not open the camera twice (the phone allows one).
+    if (producerRef.current || startingRef.current) return
+    startingRef.current = true
     setCameraError('')
     const streamId = `${getMyClientId()}_camera`
     try {
       const opts = {
         streamId,
-        facingMode: 'environment',
+        facingMode: getCameraFacing(),           // the side used last on this device
         callbacks: { onLog: (text, type) => console.log(`[producer] ${text}`, type) },
       }
       // The media hub (WebRTC, the camera's own quality) when the vision server
@@ -254,6 +259,8 @@ export default function useVisionBoxes() {
       setCameraError(denied ? 'Camera blocked. Allow camera access for this site, then try again.'
         : err?.name === 'NotFoundError' ? 'No camera found on this device.'
         : `Camera failed: ${err?.message || 'unknown error'}`)
+    } finally {
+      startingRef.current = false
     }
   }, [])
 

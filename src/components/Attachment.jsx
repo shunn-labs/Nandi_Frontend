@@ -8,6 +8,32 @@ import React, {
 } from 'react'
 import { uploadFile } from '../lib/wsAdapter.js'
 
+// The brain refuses uploads above NANDI_MAX_UPLOAD_MB (100 by default) with a 413;
+// saying so before uploading saves a long wait on a phone.
+const MAX_UPLOAD_MB = 100
+
+// Files from the clipboard: a screenshot arrives as "image.png" (every time),
+// so give each a name of its own.
+export function namePasted(files) {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '_').slice(0, 15)
+  return files.map((f, n) => {
+    if (f.name && f.name !== 'image.png' && f.name !== 'blob') return f
+    const ext = (f.type.split('/')[1] || 'bin').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '')
+    return new File([f], `pasted_${stamp}${n ? `_${n}` : ''}.${ext}`, { type: f.type })
+  })
+}
+
+// The files in a paste or drop event (empty for plain text).
+export function filesOf(transfer) {
+  if (!transfer) return []
+  const direct = Array.from(transfer.files || [])
+  if (direct.length) return direct
+  return Array.from(transfer.items || [])
+    .filter(i => i.kind === 'file')
+    .map(i => i.getAsFile())
+    .filter(Boolean)
+}
+
 let _counter = 0
 const nextId = () => `att_${++_counter}`
 
@@ -49,6 +75,7 @@ const Attachment = forwardRef(function Attachment({ onChange }, ref) {
       })
     },
     hasItems: () => items.length > 0,
+    addFiles: (files) => addFiles(files),
   }))
 
   const uploadItem = useCallback(async (id, file) => {
@@ -81,19 +108,24 @@ const Attachment = forwardRef(function Attachment({ onChange }, ref) {
   }, [])
 
   const addFiles = useCallback((fileList) => {
-    const newItems = Array.from(fileList).map(file => ({
-      id: nextId(),
-      file,
-      filename: file.name,
-      size: file.size,
-      content_type: file.type || 'application/octet-stream',
-      status: 'uploading',
-      progress: 0,
-      preview: file.type?.startsWith('image/') ? URL.createObjectURL(file) : null,
-      file_id: null,
-    }))
+    const newItems = Array.from(fileList || []).map(file => {
+      const tooBig = file.size > MAX_UPLOAD_MB * 1024 * 1024
+      return {
+        id: nextId(),
+        file,
+        filename: file.name,
+        size: file.size,
+        content_type: file.type || 'application/octet-stream',
+        status: tooBig ? 'error' : 'uploading',
+        error: tooBig ? `Too big: Nandi takes files up to ${MAX_UPLOAD_MB} MB` : undefined,
+        progress: 0,
+        preview: file.type?.startsWith('image/') ? URL.createObjectURL(file) : null,
+        file_id: null,
+      }
+    })
+    if (!newItems.length) return
     setItems(prev => [...prev, ...newItems])
-    newItems.forEach(item => uploadItem(item.id, item.file))
+    newItems.filter(i => i.status === 'uploading').forEach(item => uploadItem(item.id, item.file))
   }, [uploadItem])
 
   // Listen for globally dropped files (from ChatView's drag-and-drop)
@@ -132,7 +164,9 @@ const Attachment = forwardRef(function Attachment({ onChange }, ref) {
               className="att-chip"
               title={item.status === 'error' ? item.error : item.filename}
             >
-              <span className="att-chip__icon">{fileIcon(item.content_type)}</span>
+              {item.preview
+                ? <img className="att-chip__thumb" src={item.preview} alt="" />
+                : <span className="att-chip__icon">{fileIcon(item.content_type)}</span>}
               <span className="att-chip__name">{truncate(item.filename)}</span>
               {item.status === 'uploading' && (
                 <div className="att-chip__progress" style={{ width: `${item.progress}%` }} />

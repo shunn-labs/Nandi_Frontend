@@ -426,6 +426,7 @@ body {
 }
 
 .att-chip__icon { font-size: 1.1rem; }
+.att-chip__thumb { width: 28px; height: 28px; object-fit: cover; border-radius: 4px; flex: none; }
 
 .att-chip__name {
   max-width: 130px;

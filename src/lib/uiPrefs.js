@@ -31,6 +31,21 @@ export function setAmbientDelay(seconds) {
   return n
 }
 
+// ── Which camera "Share camera" opens: the side used last on this device ──
+const FACING_KEY = 'nandi_camera_facing'
+
+export function getCameraFacing() {
+  try {
+    return localStorage.getItem(FACING_KEY) === 'user' ? 'user' : 'environment'
+  } catch {
+    return 'environment'
+  }
+}
+
+export function setCameraFacing(facing) {
+  try { localStorage.setItem(FACING_KEY, facing === 'user' ? 'user' : 'environment') } catch { /* this session only */ }
+}
+
 // ── The brain driving this screen (navigate / ui_set frames) ──────────────
 // What the brain may ask this app to do besides showing media: open a part of
 // it, or change a setting. Mirrors UI_VIEWS / UI_TARGETS in the brain

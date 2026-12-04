@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect, forwardRef, useImperativeHandle } from 'react'
-import Attachment from './Attachment.jsx'
+import Attachment, { filesOf, namePasted } from './Attachment.jsx'
 import MicWave from './MicWave.jsx'
 import { IconPaperclip, IconMic, IconSend, IconVoice } from './Icons.jsx'
 import { startRecording, stopRecording, cancelRecording } from '../lib/audioRecorder.js'
@@ -224,6 +224,14 @@ const ChatInput = forwardRef(function ChatInput({
           value={text}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
+          onPaste={(e) => {
+            // A pasted screenshot or copied file becomes an attachment, like a drop;
+            // plain text pastes as usual.
+            const files = filesOf(e.clipboardData)
+            if (!files.length) return
+            e.preventDefault()
+            attachRef.current?.addFiles(namePasted(files))
+          }}
           rows={1}
           hidden={phase !== 'idle'}
         />
