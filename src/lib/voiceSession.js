@@ -41,17 +41,13 @@
 import { PipecatClient } from '@pipecat-ai/client-js'
 import { SmallWebRTCTransport } from '@pipecat-ai/small-webrtc-transport'
 import { AUDIO_OFFER_URL } from './endpoints.js'
-import { audioHost } from './audioApi.js'
+import { audioHost, audioIceServers } from './audioApi.js'
 import { getClientId, getDeviceName } from './clientId.js'
 import { stripEmotionTag } from './emotionTag.js'
 import { permissionState } from './mediaPermission.js'
 
-// Same public STUN as the camera streams. Without any ICE server the browser
-// offers only host candidates, which is not enough behind most NATs.
-const ICE_SERVERS = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-]
+// ICE servers (STUN, plus a TURN relay on 443 when the audio server has one) come from
+// audioIceServers() right before each connection; see audioApi.js.
 
 // Starting the mic includes loading the transport's device manager, so this
 // is generous; past it the user gets a reason instead of an endless spinner.
@@ -239,9 +235,11 @@ export class VoiceSession {
     try {
       await ensureMicPermission()
       if (gen !== this.gen) return
+      const iceServers = await audioIceServers()
+      if (gen !== this.gen) return
 
       const client = new PipecatClient({
-        transport: new SmallWebRTCTransport({ iceServers: ICE_SERVERS }),
+        transport: new SmallWebRTCTransport({ iceServers }),
         enableMic: true,
         enableCam: false,
         callbacks: this._callbacks(gen),

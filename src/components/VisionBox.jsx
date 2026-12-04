@@ -4,6 +4,7 @@ import { playStream, resolveStream } from '../lib/mediaHub.js'
 import { downloadFile } from '../lib/filesApi.js'
 import AudioBox from './AudioBox.jsx'
 import FileViewer from './FileViewer.jsx'
+import { setCameraFacing } from '../lib/uiPrefs.js'
 
 /**
  * VisionBox — the picture inside a vision panel on the stage. The panel around
@@ -211,7 +212,8 @@ function MediaBox({ box, onCapture, onAspect }) {
   const handleSwitchCamera = async () => {
     if (!box.producer) return
     try {
-      await box.producer.switchCamera()
+      const facing = await box.producer.switchCamera()
+      if (facing) setCameraFacing(facing)       // the next "Share camera" opens this side
     } catch (err) {
       alert(`Camera switch failed: ${err.message}`)
     }

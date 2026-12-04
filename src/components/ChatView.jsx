@@ -48,6 +48,7 @@ import {
 } from '../lib/desktop.js'
 import { PHASE } from '../lib/voicePhase.js'
 import DesktopPopup from './desktop/DesktopPopup.jsx'
+import { filesOf, namePasted } from './Attachment.jsx'
 
 // Voice mode pulls in the Pipecat client and its WebRTC transport — the
 // biggest dependency in the app — so it is only fetched the first time
@@ -1295,15 +1296,27 @@ export default function ChatView({ onLogout }) {
         window.dispatchEvent(new CustomEvent('nandi-drop-files', { detail: e.dataTransfer.files }))
       }
     }
+    // Ctrl+V of a screenshot or a copied file anywhere on the page (not in a text
+    // field, which handles its own paste) attaches it, as in ChatGPT or Claude.
+    const onPaste = (e) => {
+      const el = document.activeElement
+      if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.isContentEditable)) return
+      const files = filesOf(e.clipboardData)
+      if (!files.length) return
+      e.preventDefault()
+      window.dispatchEvent(new CustomEvent('nandi-drop-files', { detail: namePasted(files) }))
+    }
     document.addEventListener('dragenter', onDragEnter)
     document.addEventListener('dragleave', onDragLeave)
     document.addEventListener('dragover', onDragOver)
     document.addEventListener('drop', onDrop)
+    document.addEventListener('paste', onPaste)
     return () => {
       document.removeEventListener('dragenter', onDragEnter)
       document.removeEventListener('dragleave', onDragLeave)
       document.removeEventListener('dragover', onDragOver)
       document.removeEventListener('drop', onDrop)
+      document.removeEventListener('paste', onPaste)
     }
   }, [])
 
