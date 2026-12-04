@@ -16,13 +16,9 @@
 // ═══════════════════════════════════════════════════════════
 
 import { AUDIO_BASE } from './endpoints.js'
-import { audioNetworkError, audioResponseError, authHeaders } from './audioApi.js'
+import { audioIceServers, audioNetworkError, audioResponseError, authHeaders } from './audioApi.js'
 import { getClientId } from './clientId.js'
 
-const ICE_SERVERS = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-]
 const ICE_GATHER_MS = 2000
 
 const STREAM_MESSAGES = {
@@ -151,7 +147,9 @@ function watchConnection(pc, onState) {
  */
 export async function listen(streamId, { audioEl = null, onState, signal } = {}) {
   if (signal?.aborted) throw abortError()
-  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+  const iceServers = await audioIceServers()
+  if (signal?.aborted) throw abortError()
+  const pc = new RTCPeerConnection({ iceServers })
   const el = audioEl || document.createElement('audio')
   el.autoplay = true
   let stopped = false
@@ -211,7 +209,12 @@ export async function publishMic(streamId, name, { onState, signal } = {}) {
     audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
   })
   const track = media.getAudioTracks()[0]
-  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
+  const iceServers = await audioIceServers()
+  if (signal?.aborted) {
+    media.getTracks().forEach((t) => t.stop())
+    throw abortError()
+  }
+  const pc = new RTCPeerConnection({ iceServers })
   let stopped = false
   let sessionUrl = null
   const cancelled = abortable()

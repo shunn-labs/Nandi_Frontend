@@ -14,6 +14,36 @@ export function authHeaders(extra = {}) {
   return token ? { ...extra, Authorization: `Bearer ${token}` } : { ...extra }
 }
 
+// STUN only: what every audio connection used before, and the fallback whenever the
+// audio server cannot be asked for its list.
+export const DEFAULT_ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+]
+const ICE_FETCH_MS = 2000
+
+/**
+ * ICE servers for the next WebRTC connection to the audio server. With a TURN key on the
+ * server this adds short-lived Cloudflare relay logins (TLS on port 443), so voice and live
+ * audio also work on networks that block WebRTC (only 443 open, e.g. a college network).
+ * Fetch it right before each connection: the logins expire. Never throws.
+ */
+export async function audioIceServers() {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), ICE_FETCH_MS)
+  try {
+    const res = await fetch(`${AUDIO_BASE}/v1/voice/ice`,
+      { headers: authHeaders(), signal: ctrl.signal, cache: 'no-store' })
+    if (!res.ok) return DEFAULT_ICE_SERVERS        // an older audio server (404) or logged out
+    const list = (await res.json())?.ice_servers
+    return Array.isArray(list) && list.length ? list : DEFAULT_ICE_SERVERS
+  } catch {
+    return DEFAULT_ICE_SERVERS
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** host[:port] of the audio server in use, for messages. */
 export function audioHost() {
   try { return new URL(AUDIO_BASE).host } catch { return AUDIO_BASE }
