@@ -31,6 +31,7 @@
 
 import { getVisionFramesUrl, getVisionViewUrl } from './endpoints.js'
 import { getClientId } from './clientId.js'
+import { openCamera, switchFacing } from './cameraFacing.js'
 
 const PING_INTERVAL_MS = 25000
 const MAX_RECONNECT_DELAY = 15000
@@ -96,11 +97,10 @@ export async function startFrameProducer({ streamId, facingMode = 'environment',
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d', { alpha: false })
 
+  const VIDEO = { width: { ideal: 1280 }, height: { ideal: 720 } }
+
   async function acquire(mode) {
-    return await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: mode, width: { ideal: 1280 }, height: { ideal: 720 } },
-      audio: false,
-    })
+    return await openCamera(mode, VIDEO)
   }
 
   async function attach(stream) {
@@ -264,15 +264,22 @@ export async function startFrameProducer({ streamId, facingMode = 'environment',
 
   // ── public API (same as the WebRTC producer) ──────────────
   async function switchCamera() {
-    const next = currentFacing === 'environment' ? 'user' : 'environment'
-    const stream = await acquire(next)
-    const old = currentStream
-    currentFacing = next
-    await attach(stream)
-    old?.getTracks().forEach(t => t.stop())
-    streamListeners.forEach(cb => cb(stream))
-    log(`Switched to ${next}`, 'ok')
-    return next
+    // The old camera is stopped before the other one opens (Android: one at a time).
+    let res
+    try {
+      res = await switchFacing(currentStream, currentFacing, VIDEO)
+    } catch (err) {
+      if (err.restored) {
+        await attach(err.restored)
+        streamListeners.forEach(cb => cb(err.restored))
+      }
+      throw err
+    }
+    currentFacing = res.facing
+    await attach(res.stream)
+    streamListeners.forEach(cb => cb(res.stream))
+    log(`Switched to ${res.facing}`, 'ok')
+    return res.facing
   }
 
   function onStreamChange(cb) {

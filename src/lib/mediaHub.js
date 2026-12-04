@@ -21,6 +21,7 @@
 // ═══════════════════════════════════════════════════════════
 
 import { getVisionApiBase } from './endpoints.js'
+import { openCamera, switchFacing } from './cameraFacing.js'
 
 const CONFIG_TTL_MS = 30000
 const MAX_RECONNECT_DELAY = 15000
@@ -192,15 +193,16 @@ export async function publishCamera({ streamId, facingMode = 'environment', call
   let reconnectTimer = null
   const streamListeners = []
 
-  async function acquire(mode) {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: mode, width: { ideal: 1280 }, height: { ideal: 720 },
-               frameRate: { ideal: 30 } },
-      audio: false,
-    })
+  const VIDEO = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }
+
+  function tune(stream) {
     const track = stream.getVideoTracks()[0]
     if (track && 'contentHint' in track) track.contentHint = 'motion'   // keep the frame rate
     return stream
+  }
+
+  async function acquire(mode) {
+    return tune(await openCamera(mode, VIDEO))
   }
 
   function bitrateFor(track) {
@@ -272,18 +274,26 @@ export async function publishCamera({ streamId, facingMode = 'environment', call
     throw err
   }
 
-  async function switchCamera() {
-    const next = currentFacing === 'environment' ? 'user' : 'environment'
-    const stream = await acquire(next)
-    const old = currentStream
-    currentFacing = next
-    currentStream = stream
+  async function use(stream) {
+    currentStream = tune(stream)
     // Same WebRTC session, new camera: no reconnect, viewers keep playing.
     try { await sender?.replaceTrack(stream.getVideoTracks()[0]) } catch { connect() }
-    old?.getTracks().forEach(t => t.stop())
     streamListeners.forEach(cb => cb(stream))
-    log(`Switched to ${next}`, 'ok')
-    return next
+  }
+
+  async function switchCamera() {
+    // The old camera is stopped before the other one opens (Android: one at a time).
+    let res
+    try {
+      res = await switchFacing(currentStream, currentFacing, VIDEO)
+    } catch (err) {
+      if (err.restored) await use(err.restored)
+      throw err
+    }
+    currentFacing = res.facing
+    await use(res.stream)
+    log(`Switched to ${res.facing}`, 'ok')
+    return res.facing
   }
 
   function onStreamChange(cb) {
