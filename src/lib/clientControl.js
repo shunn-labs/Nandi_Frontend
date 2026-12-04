@@ -1,8 +1,10 @@
 // ═══════════════════════════════════════════════════════════
-//  visionControl.js  –  this browser's display channel to the brain
+//  clientControl.js  –  the brain's channel to this client (/ws/client-control)
 //
-//  Vision agent → brain server → this WebSocket → browser action.
-//  The browser identifies itself with a client_id (e.g. web_react_pc).
+//  Brain → this WebSocket → something happens on this screen: a frame, a file,
+//  a card, a sound — or the app itself changes (navigate / ui_set). The browser
+//  identifies itself with a client_id (e.g. web_react_pc), so the brain can
+//  drive every client it knows by id (api/client_control.py in the brain).
 //
 //  The same socket carries everything a capability needs from the user, from
 //  any MCP server or brain feature (Brain's manager/interaction.py):
@@ -14,7 +16,10 @@
 //                             the unread ones that arrived while away
 //    tasks_changed            a scheduled task was created, changed or ran
 //    routines_changed         a routine was saved, run, switched off or deleted
-//  Subscribe with onUiFrame(); answer with sendDisplay().
+//    navigate / ui_set        the brain opens a part of the app or changes a setting
+//                             (screen__control, or POST /api/clients/{id}/control)
+//  Subscribe with onUiFrame(); answer with sendDisplay(). A frame is routed by its
+//  `action`; the few the brain sends with `type` instead are read the same way.
 //
 //  Hardened against:
 //   - React StrictMode double-mount (duplicate sockets in dev)
@@ -25,7 +30,7 @@
 // client_id now comes from the shared helper, so the chat socket and this one
 // always agree on what to call this browser.
 import { getClientId, getDeviceName } from './clientId.js'
-import { VISION_CONTROL_WS } from './endpoints.js'
+import { CLIENT_CONTROL_WS } from './endpoints.js'
 
 
 // Close codes meaning "your token is not acceptable". Retrying is pointless.
@@ -54,12 +59,13 @@ const UI_ACTIONS = new Set([
   'devices', 'event', 'ui_snapshot', 'notification', 'notifications', 'tasks_changed',
   'routines_changed',
   'close_cards',   // "remove this image" — the brain's screen__close tool (ChatView resolves it)
+  'navigate', 'ui_set',   // the brain driving this app (ChatView applies them)
 ])
 const uiListeners = new Set()
 
 function emitUi(frame) {
   for (const cb of uiListeners) {
-    try { cb(frame) } catch (err) { console.error('[vision-ctrl] ui listener failed', err) }
+    try { cb(frame) } catch (err) { console.error('[client-ctrl] ui listener failed', err) }
   }
 }
 
@@ -128,23 +134,23 @@ function connect() {
     reconnectTimer = null
   }
 
-  const url = VISION_CONTROL_WS
+  const url = CLIENT_CONTROL_WS
   const clientId = getClientId()
   const token = getToken()
 
   if (!token) {
-    console.warn('[vision-ctrl] no token — not connecting')
+    console.warn('[client-ctrl] no token — not connecting')
     stopped = true
     return
   }
 
-  console.log(`[vision-ctrl] connecting → ${url} as ${clientId}`)
+  console.log(`[client-ctrl] connecting → ${url} as ${clientId}`)
 
   let sock
   try {
     sock = new WebSocket(url)
   } catch (err) {
-    console.error('[vision-ctrl] WebSocket creation failed:', err)
+    console.error('[client-ctrl] WebSocket creation failed:', err)
     scheduleReconnect()
     return
   }
@@ -152,7 +158,7 @@ function connect() {
 
   sock.onopen = () => {
     if (ws !== sock) return   // superseded
-    console.log('[vision-ctrl] connected, registering…')
+    console.log('[client-ctrl] connected, registering…')
     // device_name lets the server push vision results to the device a query
     // came from without having to parse it back out of client_id.
     sock.send(JSON.stringify({
@@ -173,7 +179,7 @@ function connect() {
       reconnectAttempt = 0
       lastError = ''
       startPing(sock)
-      console.log(`[vision-ctrl] registered as ${msg.client_id}`)
+      console.log(`[client-ctrl] registered as ${msg.client_id}`)
       return
     }
 
@@ -185,15 +191,19 @@ function connect() {
       // The server now rejects bad tokens and client_ids owned by someone
       // else. Neither is fixable by reconnecting, so stop instead of looping.
       lastError = msg.error || msg.message || 'registration refused'
-      console.warn('[vision-ctrl] registration refused:', lastError)
+      console.warn('[client-ctrl] registration refused:', lastError)
       stopped = true
       connected = false
       stopPing()
       return
     }
 
-    if (msg.action && UI_ACTIONS.has(msg.action)) {
-      emitUi(msg)
+    // Routed by `action`. routines_changed used to arrive as `type`, which no
+    // listener looked at, so the Routines tab never followed a routine saved
+    // by voice: both spellings now reach the listeners as `action`.
+    const kind = msg.action || msg.type
+    if (kind && UI_ACTIONS.has(kind)) {
+      emitUi(msg.action ? msg : { ...msg, action: kind })
       return
     }
 
@@ -220,20 +230,20 @@ function connect() {
     stopPing()
     emitUi({ action: 'ui_disconnected' })
     if (FATAL_CLOSE_CODES.has(event.code)) {
-      console.warn(`[vision-ctrl] rejected (${event.code}) — not retrying`)
+      console.warn(`[client-ctrl] rejected (${event.code}) — not retrying`)
       stopped = true
       // Keep the error frame's text if there was one; otherwise say something.
       if (!lastError) lastError = event.reason || `rejected by server (${event.code})`
       return
     }
     if (stopped) return
-    console.warn(`[vision-ctrl] closed (${event.code}), will retry`)
+    console.warn(`[client-ctrl] closed (${event.code}), will retry`)
     scheduleReconnect()
   }
 }
 
 // ── Public ─────────────────────────────────────────────────
-export function startVisionControl() {
+export function startClientControl() {
   // Idempotent: if a socket is already live or connecting, do nothing.
   if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) {
     return
@@ -245,12 +255,12 @@ export function startVisionControl() {
   connect()
 }
 
-export function isVisionControlConnected() {
+export function isClientControlConnected() {
   return connected
 }
 
 /** Why the server refused this browser's registration, or '' if it has not. */
-export function getVisionControlError() {
+export function getClientControlError() {
   return lastError
 }
 

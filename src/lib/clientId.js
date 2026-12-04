@@ -25,7 +25,7 @@ export function getDeviceName() {
 /**
  * This browser's client_id: `web_react_<device>`.
  *
- * Both the chat socket and the vision-control socket send exactly this, so the
+ * Both the chat socket and the client-control socket send exactly this, so the
  * brain, the planner and the vision agent all refer to the same device by the
  * same name.
  */

@@ -19,7 +19,7 @@
 // ═══════════════════════════════════════════════════════════
 
 // Brain serves the app's chat and display traffic over one origin:
-// /auth/google-login, /api/upload, and the /ws/{chat,vision-control,logs}
+// /auth/google-login, /api/upload, and the /ws/{chat,client-control,logs}
 // sockets. Speech is no longer the brain's: speech-to-text, text-to-speech,
 // voice conversation and live audio streams all live on the Nandi Audio Server
 // (AUDIO_BASE below) — the brain's old /api/stt and /api/tts are gone.
@@ -49,7 +49,7 @@ export const API_BASE =
 export const WS_BASE = API_BASE.replace(/^http/, 'ws')
 
 export const CHAT_WS = `${WS_BASE}/ws/chat`
-export const VISION_CONTROL_WS = `${WS_BASE}/ws/vision-control`
+export const CLIENT_CONTROL_WS = `${WS_BASE}/ws/client-control`
 export const LOGS_WS = `${WS_BASE}/ws/logs`
 export const HEALTH_URL = `${API_BASE}/health`
 

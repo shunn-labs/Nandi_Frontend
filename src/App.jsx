@@ -5,7 +5,7 @@ import ChatView from './components/ChatView.jsx'
 import UpdateBanner from './components/UpdateBanner.jsx'
 import { getDeviceName } from './lib/clientId.js'
 import { disconnect, resetConnection } from './lib/wsAdapter.js'
-import { disconnect as disconnectVisionControl } from './lib/visionControl.js'
+import { disconnect as disconnectVisionControl } from './lib/clientControl.js'
 import { isDesktop, desktopLoginRequest, desktopReady, reportDesktopState } from './lib/desktop.js'
 import DesktopSignIn from './components/desktop/DesktopSignIn.jsx'
 
@@ -48,7 +48,7 @@ export default function App() {
   const handleLogout = useCallback(() => {
     localStorage.removeItem('user_token')
     disconnect()
-    // The vision-control socket registered with the same token. Left open it
+    // The client-control socket registered with the same token. Left open it
     // would keep receiving this account's frames after sign-out; the next
     // login's vision hook (useVisionBoxes) starts it afresh.
     disconnectVisionControl()
