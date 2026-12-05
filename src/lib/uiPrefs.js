@@ -56,7 +56,9 @@ export const UI_VIEWS = new Set([
   'settings', 'voice', 'streams',
 ])
 const UI_NAMES = new Set(['theme', 'scheme'])          // take a name
-const UI_SWITCHES = new Set(['tts', 'ambient', 'camera', 'logs'])   // on / off
+// on / off. speak_first = "Nandi may speak first", voice_keep = "Keep voice mode on"
+// (Settings ▸ Voice; the choices themselves live in voicePrefs.js).
+const UI_SWITCHES = new Set(['tts', 'ambient', 'camera', 'logs', 'speak_first', 'voice_keep'])
 
 function asSwitch(value) {
   if (typeof value === 'boolean') return value

@@ -1749,3 +1749,28 @@ kbd {
 /* Which path a camera is on (Devices panel) */
 .devices__note { color: var(--text-muted); margin-left: 10px; }
 .devices__warn { color: var(--amber) !important; }
+
+/* A switch that needs another one first ("Keep voice mode on" without the wake word) */
+.settings-toggle--disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ── Thumbs-up / thumbs-down under an answer or a notification (Feedback.jsx) ── */
+.fb { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.fb__row { display: flex; align-items: center; gap: 2px; }
+.fb__btn {
+  display: grid; place-items: center; width: 28px; height: 26px;
+  border: none; border-radius: 6px; background: none; color: var(--text-muted); cursor: pointer;
+}
+.fb__btn:hover { color: var(--text-primary); background: var(--hover); }
+.fb__btn--on, .fb__btn--on:hover { color: var(--cyan); }
+.fb__unsent { margin-left: 8px; font-size: 12px; color: var(--amber); }
+.fb__form { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12.5px; }
+.fb__input {
+  flex: 1; min-width: 140px; height: 24px; padding: 0 8px;
+  border: 1px solid var(--border-light); border-radius: 4px; background: var(--bg-base);
+  color: var(--text-primary); font: inherit; outline: none;
+}
+.fb__input:focus { border-color: var(--cyan-dim); }
+
+/* Logs tab: "Earlier" sits beside "Clear" */
+.logs__clear + .logs__clear { margin-left: 0; }
+.logs__clear:disabled { opacity: 0.5; cursor: default; }

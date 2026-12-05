@@ -47,11 +47,13 @@ export class WakeVoice {
    *   onWakeScore(score)          the wake detector's score per 80 ms frame
    *   onWakeReady(ok, error)      the wake-word model loaded (or failed: tap-to-talk still works)
    *   onReconnect({ inS, attempt })  lost the session; retrying in `inS` seconds
-   * options: { wake: bool, threshold: number|null, followupS: number, beeps: bool, audioElement }
+   * options: { wake: bool, threshold: number|null, followupS: number, beeps: bool, audioElement,
+   *            quietConnect: bool }   quietConnect: no "ready" / "connected" beep at all (the page
+   *                                    started this session by itself: nobody asked for it)
    */
   constructor(handlers = {}, options = {}) {
     this.h = handlers
-    this.opts = { wake: true, threshold: null, followupS: 15, beeps: true, ...options }
+    this.opts = { wake: true, threshold: null, followupS: 15, beeps: true, quietConnect: false, ...options }
     this.phase = null
     this.timer = null
     this.retryTimer = null
@@ -158,7 +160,14 @@ export class WakeVoice {
   _connected() {
     clearTimeout(this.retryTimer)
     this.attempt = 0
-    if (this.opts.beeps) playBeep(this.connectedOnce ? 'connected' : 'ready')
+    // Back after a drop that came while asleep (the audio server ends a session
+    // that heard nothing for 10 minutes): no beep, nobody was talking to her.
+    // Nothing moves the phase while the session is down, so it is still the one
+    // it had when it dropped.
+    const droppedAsleep = this.connectedOnce && this.phase === PHASE.SLEEPING
+    if (this.opts.beeps && !this.opts.quietConnect && !droppedAsleep) {
+      playBeep(this.connectedOnce ? 'connected' : 'ready')
+    }
     this.connectedOnce = true
     if (!this.opts.wake) {
       this._setPhase(PHASE.OPEN)

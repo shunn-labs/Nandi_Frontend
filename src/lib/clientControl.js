@@ -21,6 +21,14 @@
 //  Subscribe with onUiFrame(); answer with sendDisplay(). A frame is routed by its
 //  `action`; the few the brain sends with `type` instead are read the same way.
 //
+//  This client also tells the brain about itself, so alerts are spoken by one
+//  device and cards go where the owner is (an older brain ignores all three):
+//    register    gains kind, platform, model, app_version and features
+//    presence    is this screen visible, in use, able to speak (lib/presence.js
+//                decides what and when; it goes out after `registered`, with
+//                every ping, and on a change)
+//    feedback    a thumbs-up / thumbs-down on an answer or a notification
+//
 //  Hardened against:
 //   - React StrictMode double-mount (duplicate sockets in dev)
 //   - stale onclose handlers from superseded sockets rotating the URL
@@ -31,6 +39,7 @@
 // always agree on what to call this browser.
 import { getClientId, getDeviceName } from './clientId.js'
 import { CLIENT_CONTROL_WS } from './endpoints.js'
+import { modelReady, registerFields, sendPresence, setPresenceSender } from './presence.js'
 
 
 // Close codes meaning "your token is not acceptable". Retrying is pointless.
@@ -82,6 +91,27 @@ export function sendDisplay(frame) {
   return true
 }
 
+// Presence frames travel on this socket; presence.js decides what and when.
+setPresenceSender(sendDisplay)
+
+/**
+ * A thumbs-up or thumbs-down for the brain to learn from. `ref` is the answer's
+ * request id (or turn id), or the notification's id; `kind` 'answer' or
+ * 'notification'; `verdict` 'up' or 'down'; `note` what Nandi should do instead.
+ * True if it went out. The brain sends no reply, and takes at most 80 characters
+ * of ref and 500 of note.
+ */
+export function sendFeedback({ ref, kind, verdict, note = '' }) {
+  const target = typeof ref === 'string' ? ref : ''
+  if (!target || target.length > 80) return false
+  try {
+    return sendDisplay({ type: 'feedback', ref: target, kind, verdict, note: String(note || '').slice(0, 500) })
+  } catch (err) {
+    console.warn('[client-ctrl] feedback not sent:', err)
+    return false
+  }
+}
+
 function getToken() {
   return localStorage.getItem('user_token')
 }
@@ -108,6 +138,9 @@ function startPing(sock) {
   pingTimer = setInterval(() => {
     if (ws !== sock || sock.readyState !== WebSocket.OPEN) return
     sock.send(JSON.stringify({ type: 'ping' }))
+    // The current presence frame rides with every ping: it is what keeps this
+    // socket from going stale on the brain's side.
+    sendPresence()
   }, PING_INTERVAL_MS)
 }
 
@@ -161,7 +194,12 @@ function connect() {
     console.log('[client-ctrl] connected, registering…')
     // device_name lets the server push vision results to the device a query
     // came from without having to parse it back out of client_id.
+    // What this client is (kind, platform, model, app_version, features) is
+    // extra: registering must work without it, and an older brain ignores it.
+    let about = {}
+    try { about = registerFields() } catch (err) { console.warn('[client-ctrl] registering without client details:', err) }
     sock.send(JSON.stringify({
+      ...about,
       type: 'register',
       client_id: clientId,
       device_name: getDeviceName(),
@@ -178,6 +216,7 @@ function connect() {
       connected = true
       reconnectAttempt = 0
       lastError = ''
+      sendPresence()        // the whole frame first, so the brain knows this socket from the start
       startPing(sock)
       console.log(`[client-ctrl] registered as ${msg.client_id}`)
       return
@@ -252,7 +291,12 @@ export function startClientControl() {
   // left by disconnect() or by a refusal, or nothing would ever connect again.
   stopped = false
   reconnectAttempt = 0
-  connect()
+  // A phone or tablet's model has to be asked for: the first socket waits for
+  // the answer, 300 ms at most (later ones use the remembered value at once).
+  // connect() itself refuses to open a second socket, so two starts are safe.
+  // Whatever happens to the question, the socket opens.
+  const open = () => { if (!stopped) connect() }
+  modelReady().then(open, open)
 }
 
 export function isClientControlConnected() {

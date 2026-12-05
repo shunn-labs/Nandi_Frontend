@@ -78,8 +78,9 @@ function hintFor(state, muted, phase, wakeReady, secondsLeft) {
  * screen's captions through onCaption; without it the panel shows them itself.
  *
  * Props:
- *   onTurn({user, reply, status, typed})  a finished exchange, for the transcript (`reply` is
- *                                         the shown answer; only its short line was spoken)
+ *   onTurn({id, user, reply, status, typed})  a finished exchange, for the transcript (`reply` is
+ *                                         the shown answer; only its short line was spoken; `id` is
+ *                                         the turn's request id at the brain, for feedback on it)
  *                                         (the browser's chat socket never sees voice turns)
  *   onLevel(amplitude)                    Nandi's voice level, many times a second (0..1), for the core
  *   onState(state)                        connecting | listening | thinking | speaking | error
@@ -88,13 +89,20 @@ function hintFor(state, muted, phase, wakeReady, secondsLeft) {
  *   onPhase(phase, until)                 the wake-word phase (wakeVoice.js PHASE), null when it stops;
  *                                         `until` = when a timed phase (follow-up) ends, ms
  *   onProgress(text)                      what Nandi is doing ("Checking the gate camera…"), '' when nothing
+ *   onMuted(muted)                        optional: the mute button moved (muted, Nandi hears nothing —
+ *                                         not even the wake word); false again when voice mode ends
+ *   onAudioBlocked(blocked)               optional: the browser will not play Nandi's voice until a tap
  *   micLevelRef                           optional ref that also gets the user's mic level (0..1)
- *   controlRef                            optional ref filled with { wake(), sendText(text) }
- *   hidden                                keep the conversation, don't draw the panel (desktop app,
- *                                         while asleep or while the pop-up shows it)
+ *   controlRef                            optional ref filled with { wake(), sendText(text), resumeAudio() }
+ *   hidden                                keep the conversation, don't draw the panel (desktop app, or a
+ *                                         browser that keeps voice mode on: while asleep, or while the
+ *                                         pop-up shows it)
+ *   quietStart                            the page started this session by itself ("Keep voice mode on"):
+ *                                         no "ready" / "connected" beep (read when the session starts)
  */
 export default function VoiceMode({
-  onTurn, onLevel, onState, onCaption, onClose, onPhase, onProgress, micLevelRef: outerMicRef, controlRef, hidden = false,
+  onTurn, onLevel, onState, onCaption, onClose, onPhase, onProgress, onMuted, onAudioBlocked,
+  micLevelRef: outerMicRef, controlRef, hidden = false, quietStart = false,
 }) {
   const [state, setState] = useState('connecting')
   const [error, setError] = useState('')
@@ -116,12 +124,16 @@ export default function VoiceMode({
   const micLevelRef = useRef(0)
   const wakeScoreRef = useRef(0)
   // The session's callbacks are wired once; read the parent's current ones.
-  const handlersRef = useRef({ onTurn, onLevel, onState, onCaption, onPhase, onProgress })
-  handlersRef.current = { onTurn, onLevel, onState, onCaption, onPhase, onProgress }
+  const handlersRef = useRef({ onTurn, onLevel, onState, onCaption, onPhase, onProgress, onMuted, onAudioBlocked })
+  handlersRef.current = { onTurn, onLevel, onState, onCaption, onPhase, onProgress, onMuted, onAudioBlocked }
   const outerMicRefRef = useRef(outerMicRef)
   outerMicRefRef.current = outerMicRef
+  const quietStartRef = useRef(quietStart)
+  quietStartRef.current = quietStart
 
   useEffect(() => { handlersRef.current.onState?.(state) }, [state])
+  useEffect(() => { handlersRef.current.onMuted?.(muted) }, [muted])
+  useEffect(() => { handlersRef.current.onAudioBlocked?.(audioBlocked) }, [audioBlocked])
   useEffect(() => { handlersRef.current.onCaption?.({ user: userText, bot: botText }) }, [userText, botText])
   useEffect(() => {
     if (!notice) return undefined
@@ -179,6 +191,7 @@ export default function VoiceMode({
       threshold: getWakeThreshold(),
       followupS: getFollowupSeconds(),
       beeps: getBeepsEnabled(),
+      quietConnect: quietStartRef.current,
     })
     sessionRef.current = session
     session.connect({ lang: getVoiceLang(), duplex: getVoiceDuplex() })
@@ -198,16 +211,20 @@ export default function VoiceMode({
       handlersRef.current.onState?.('idle')
       handlersRef.current.onPhase?.(null, 0)
       handlersRef.current.onProgress?.('')
+      handlersRef.current.onMuted?.(false)
+      handlersRef.current.onAudioBlocked?.(false)
       if (outerMicRefRef.current) outerMicRefRef.current.current = 0
     }
   }, [start])
 
-  // Others (the desktop pop-up) can wake Nandi and type to her.
+  // Others (the desktop pop-up, the screen's "tap once" hint) can wake Nandi,
+  // type to her and let her voice through after a tap.
   useEffect(() => {
     if (!controlRef) return undefined
     controlRef.current = {
       wake: () => sessionRef.current?.wake(),
       sendText: (text) => !!sessionRef.current?.sendText(text),
+      resumeAudio: () => sessionRef.current?.resumeAudio(),
     }
     return () => { controlRef.current = null }
   }, [controlRef])

@@ -108,3 +108,36 @@ export function getBeepsEnabled() {
 export function setBeepsEnabled(on) {
   localStorage.setItem(BEEPS_KEY, on ? 'on' : 'off')
 }
+
+// ── Nandi speaking first, and voice mode that stays on ────────────────
+// Both are also read outside React (presence.js, on every frame it sends), so
+// these four never throw: with storage blocked they answer the default.
+
+const SPEAK_FIRST_KEY = 'nandi_speak_first'
+const VOICE_KEEP_KEY = 'nandi_voice_keep'
+
+/**
+ * "Nandi may speak first" (default on): an alert the brain chose this device
+ * for is read aloud here without being asked. Off: alerts only show here, and
+ * the brain is told (can_speak) so it speaks somewhere else.
+ */
+export function getSpeakFirst() {
+  try { return localStorage.getItem(SPEAK_FIRST_KEY) !== 'off' } catch { return true }
+}
+
+export function setSpeakFirst(on) {
+  try { localStorage.setItem(SPEAK_FIRST_KEY, on ? 'on' : 'off') } catch { /* this visit only */ }
+}
+
+/**
+ * "Keep voice mode on" (browsers; default off): voice mode starts by itself and
+ * waits for "hey Nandi" for as long as the page is visible, the way the desktop
+ * app always does. Needs the wake word on.
+ */
+export function getVoiceKeep() {
+  try { return localStorage.getItem(VOICE_KEEP_KEY) === 'on' } catch { return false }
+}
+
+export function setVoiceKeep(on) {
+  try { localStorage.setItem(VOICE_KEEP_KEY, on ? 'on' : 'off') } catch { /* this visit only */ }
+}

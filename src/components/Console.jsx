@@ -6,6 +6,7 @@ import FilesPanel from './FilesPanel.jsx'
 import TasksPanel from './TasksPanel.jsx'
 import RoutinesPanel from './RoutinesPanel.jsx'
 import useCameras from '../hooks/useCameras.js'
+import usePresence from '../hooks/usePresence.js'
 import { getMediaConfig } from '../lib/mediaHub.js'
 
 const TABS = [
@@ -18,6 +19,8 @@ const TABS = [
   { key: 'routines', label: 'Routines' },
 ]
 const DOMAIN_LABEL = { android: 'Phone', ubuntu_control: 'PC' }
+// "Where you are": the brain's word for each place, and how it is coloured.
+const PLACE_CLASS = { here: 'devices__on', idle: 'devices__off', away: 'devices__off', offline: 'devices__off' }
 
 /**
  * The console at the bottom, like VS Code's terminal. Folded, it is one line
@@ -35,6 +38,8 @@ export default function Console({
 }) {
   const [latestLog, setLatestLog] = useState('')
   const cams = useCameras(open && tab === 'devices')
+  // Where the brain thinks the owner is; null from a brain that does not track it.
+  const places = usePresence(open && tab === 'devices')
   // With the media hub usable, a camera on JPEG / WebRTC is on an old path (worth
   // flagging); without it, JPEG is simply how cameras are sent.
   const [hubUsable, setHubUsable] = useState(false)
@@ -89,7 +94,7 @@ export default function Console({
       <div className="console__body" style={{ height }}>
         <div hidden={tab !== 'transcript'}><Transcript messages={messages} onOpen={onOpenAnswer} /></div>
         <div hidden={tab !== 'logs'}>
-          {showLogs ? <LogPanel onLatest={setLatestLog} />
+          {showLogs ? <LogPanel onLatest={setLatestLog} active={open && tab === 'logs'} />
             : <div className="console__pane console__empty">Logs are switched off in Settings.</div>}
         </div>
         <div hidden={tab !== 'activity'} className="console__pane console__cards">
@@ -100,6 +105,25 @@ export default function Console({
         <div hidden={tab !== 'tasks'}><TasksPanel active={open && tab === 'tasks'} version={tasksVersion} /></div>
         <div hidden={tab !== 'routines'}><RoutinesPanel active={open && tab === 'routines'} version={routinesVersion} /></div>
         <div hidden={tab !== 'devices'} className="console__pane">
+          {places && (
+            <>
+              <div className="cams__head">Where you are</div>
+              {places.length === 0 && <div className="console__empty">Nandi has not seen you at any device yet.</div>}
+              {places.length > 0 && (
+                <table className="devices">
+                  <tbody>
+                    {places.map(p => (
+                      <tr key={p.place}>
+                        <td>{p.label}</td>
+                        <td className={PLACE_CLASS[p.status] || ''}>{p.status}</td>
+                        <td>{p.seenS != null ? `seen ${ago(p.seenS)} ago` : 'not seen yet'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </>
+          )}
           <table className="devices">
             <tbody>
               <tr>

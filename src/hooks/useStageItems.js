@@ -125,9 +125,10 @@ export default function useStageItems({ boxes, aspects, messages, hidden }) {
           closeMs: running ? undefined : DONE_JOB_MS, closeFrom: running ? undefined : (m.doneAt || undefined),
           closeAfterSpeech: false,
         })
-      } else if (m.role === 'notification' && (m.fileIds.length > 0 || needsPanel(m.body, []))) {
+      } else if (m.role === 'notification' && (m.fileIds.length > 0 || needsPanel(m.body, []) || m.reopenedAt)) {
+        // A short one only toasts; reopened from the transcript, it gets its card too.
         add({
-          id: m.id, at: m.ts, type: 'notification', kind: 'panel', alert: m.level === 'error', title: m.title,
+          id: m.id, at: m.reopenedAt || m.ts, type: 'notification', kind: 'panel', alert: m.level === 'error', title: m.title,
           source: `${cardLabel(m).toLowerCase()} · ${time(m.ts)}`, aspect: undefined, data: m,
           closeMs: readingMs(`${m.title} ${m.body}`), closeFrom: undefined, closeAfterSpeech: true,
         })
