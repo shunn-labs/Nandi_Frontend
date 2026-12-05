@@ -31,8 +31,8 @@ const SCHEME_ICON = {
  * menuItems  [{ label, hint, onSelect }]; a `null` entry draws a divider
  * notice     optional { label, title, onClick }: a pill that stays visible
  *            while something needs to be (this device's mic is being shared)
- * assistant  optional (the desktop app): { listening, auto, onToggle } — the
- *            "Hey Nandi" switch next to the menu
+ * assistant  optional (the desktop app, or a browser that keeps voice mode on):
+ *            { listening, auto, onToggle } — the "Hey Nandi" switch next to the menu
  */
 export default function TopBar({ coreState, menuItems, scheme, onScheme, notice, assistant }) {
   const time = useClock()

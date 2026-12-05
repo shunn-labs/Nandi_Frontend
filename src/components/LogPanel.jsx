@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { LOGS_WS } from '../lib/endpoints.js'
+import { searchLogs } from '../lib/filesApi.js'
 
 // This panel used to carry its own hardcoded server list, headed by production,
 // and pick between them with a health probe. That bypassed endpoints.js
@@ -29,13 +30,37 @@ function classifyLog(msg) {
   return 'info'
 }
 
+const clockTime = (d) => d.toLocaleTimeString('en-GB', { hour12: false })
+
+/** A line from the brain's log store as a row here; its time is the brain's, with the day when that is not today. */
+function storedRow(line, id) {
+  const d = new Date(line.ts)
+  const known = !Number.isNaN(d.getTime())
+  const today = known && d.toDateString() === new Date().toDateString()
+  const day = known && !today ? `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ` : ''
+  const type = line.level === 'error' ? 'error' : line.level === 'warn' ? 'warn' : classifyLog(line.msg)
+  return { id, iso: line.ts, msg: line.msg, ts: known ? `${day}${clockTime(d)}` : '', type }
+}
+
 /**
- * The brain's live log, shown in the console's Logs tab.
+ * The brain's live log, shown in the console's Logs tab. The stream starts
+ * when the page opens; "Earlier" brings what was logged before that from the
+ * brain's log store, 200 lines at a time, above the live lines.
  *
  * onLatest(msg)  called with each new line, for the folded console's status line
+ * active         the tab is showing: the log store is asked once whether it exists
  */
-export default function LogPanel({ onLatest }) {
+export default function LogPanel({ onLatest, active }) {
   const [logs, setLogs] = useState([])
+  // Lines loaded with "Earlier", oldest first. Kept apart from the live lines,
+  // which are cut to the last 200 as new ones arrive.
+  const [earlier, setEarlier] = useState([])
+  const earlierSeq = useRef(0)
+  // The brain's log store: null = not asked yet, false = this brain has none
+  // (or it is not open to this login), so "Earlier" is not offered.
+  const [store, setStore] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [note, setNote] = useState('')
   const [connected, setConnected] = useState(false)
   const bodyRef = useRef(null)
   const followRef = useRef(true)
@@ -102,13 +127,14 @@ export default function LogPanel({ onLatest }) {
         if (data.error) return
 
         const msg = data.log || data.message || JSON.stringify(data)
-        const ts = new Date().toLocaleTimeString('en-GB', { hour12: false })
+        const now = new Date()
         onLatestRef.current?.(msg)
 
         setLogs(prev => [...prev.slice(-200), {   // keep last 200
           id: Date.now() + Math.random(),
           msg,
-          ts,
+          ts: clockTime(now),
+          at: now.getTime(),                      // "Earlier" asks for what came before the oldest line shown
           type: classifyLog(msg),
         }])
       }
@@ -159,17 +185,68 @@ export default function LogPanel({ onLatest }) {
     followRef.current = el.scrollHeight - el.clientHeight - el.scrollTop < 80
   }
 
+  // Is there a log store to ask? One line is asked for the first time the tab
+  // shows; an older brain answers 404 and "Earlier" never appears.
+  useEffect(() => {
+    if (!active || store !== null) return undefined
+    let live = true
+    searchLogs({ limit: 1 })
+      .then((lines) => { if (live) setStore(lines !== null) })
+      .catch(() => { /* not reachable now: asked again when the tab is shown the next time */ })
+    return () => { live = false }
+  }, [active, store])
+
+  const loadEarlier = async () => {
+    setLoading(true)
+    setNote('')
+    try {
+      // Before the oldest line on screen: a stored line carries the brain's own
+      // time, a live one only the moment it arrived here.
+      const until = earlier[0]?.iso || (logs[0]?.at ? new Date(logs[0].at).toISOString() : '')
+      const lines = await searchLogs({ until })
+      if (lines === null) { setStore(false); return }
+      // The line asked from may come back again: skip what is already shown.
+      const shown = new Set(earlier.map(e => `${e.iso}\n${e.msg}`))
+      const rows = lines.filter(l => !shown.has(`${l.ts}\n${l.msg}`)).reverse()
+        .map(l => storedRow(l, `earlier-${earlierSeq.current++}`))
+      if (!rows.length) { setNote('Nothing earlier in the log store.'); return }
+      setEarlier(prev => [...rows, ...prev])
+      // Stay at the top, on the lines that were just added.
+      followRef.current = false
+      if (bodyRef.current) bodyRef.current.scrollTop = 0
+    } catch (err) {
+      setNote(`Could not load earlier logs (${err.message}).`)
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const clear = () => {
+    setLogs([])
+    setEarlier([])
+    setNote('')
+  }
+
+  const rows = earlier.length ? [...earlier, ...logs] : logs
+
   return (
     <div className="console__pane" ref={bodyRef} onScroll={onScroll}>
       <div className="logs__head">
         <span className={`logs__dot${connected ? '' : ' logs__dot--off'}`} />
         {connected ? 'Streaming brain logs' : 'Log stream not connected'}
-        <button className="logs__clear" onClick={() => setLogs([])}>Clear</button>
+        {store && (
+          <button className="logs__clear" onClick={loadEarlier} disabled={loading}
+            title="Load what the brain logged before the oldest line here">
+            {loading ? 'Loading…' : 'Earlier'}
+          </button>
+        )}
+        <button className="logs__clear" onClick={clear}>Clear</button>
       </div>
-      {logs.length === 0 ? (
+      {note && <div className="console__empty">{note}</div>}
+      {rows.length === 0 ? (
         <div className="console__empty">Waiting for activity…</div>
       ) : (
-        logs.map(log => (
+        rows.map(log => (
           <div key={log.id} className={`log-entry log-entry--${log.type}`}>
             <span className="log-entry__ts">{log.ts}</span>
             <span className="log-entry__msg">{log.msg}</span>

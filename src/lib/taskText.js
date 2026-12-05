@@ -45,16 +45,46 @@ function filterText(filter) {
   return entries.length ? ` where ${entries.map(([k, v]) => `${k} contains "${v}"`).join(' and ')}` : ''
 }
 
-/** How the task is triggered, in words. */
-export function scheduleText(task) {
+/**
+ * The event a task waits for. `trigger.type` is one string; a task that waits
+ * for several events ("a mail or a WhatsApp message") has them joined by commas.
+ */
+function eventsText(trigger) {
+  const type = trigger?.type
+  if (typeof type !== 'string' || !type.includes(',')) return type
+  return type.split(',').map(p => p.trim()).filter(Boolean).join(' or ')
+}
+
+/** When a task stops by itself ("watch until 8 pm"): "until 20:00", with the day when that is not today. */
+function untilText(iso) {
+  const d = iso ? new Date(iso) : null
+  if (!d || Number.isNaN(d.getTime())) return ''
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  const day = new Date(d); day.setHours(0, 0, 0, 0)
+  const today = new Date(); today.setHours(0, 0, 0, 0)
+  const diff = Math.round((day - today) / 86400000)
+  if (diff === 0) return `until ${time}`
+  if (diff === 1) return `until tomorrow ${time}`
+  if (diff === -1) return `until yesterday ${time}`
+  return `until ${d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} ${time}`
+}
+
+function triggerText(task) {
   const t = task.trigger || {}
   switch (task.trigger_type) {
     case 'once': return 'once'
     case 'interval': return `every ${duration(t.seconds)}`
     case 'cron': return cronText(t.expr)
-    case 'event': return `when ${t.type} happens${filterText(t.filter)}`
+    case 'event': return `when ${eventsText(t)} happens${filterText(t.filter)}`
     default: return task.trigger_type
   }
+}
+
+/** How the task is triggered, in words, and until when if it has an end time. */
+export function scheduleText(task) {
+  const text = triggerText(task)
+  const until = untilText(task.active_until)
+  return until ? `${text} · ${until}` : text
 }
 
 /** A date relative to now: "in 5 min (18:30)", "tomorrow 08:00", "Mon 24 Nov 08:00". */
@@ -81,15 +111,19 @@ export function waitingText(task) {
   if (task.status !== 'active') return task.status
   if (task.trigger_type === 'event') {
     const cool = Number(task.trigger?.cooldown_seconds) || 0
-    return `waiting for ${task.trigger?.type}${cool ? ` (at most once per ${duration(cool)})` : ''}`
+    return `waiting for ${eventsText(task.trigger)}${cool ? ` (at most once per ${duration(cool)})` : ''}`
   }
   return task.next_run_at ? `next ${whenText(task.next_run_at)}` : 'nothing scheduled'
 }
 
-/** What happens when it runs, and where the result goes. */
+/**
+ * What happens when it runs, and where the result goes. A relay asks no model:
+ * every event it waits for is simply told to the owner.
+ */
 export function actionText(task) {
   const p = task.payload || {}
-  const what = task.kind === 'reminder' ? `Remind: ${p.message || ''}` : `Ask Nandi: ${p.prompt || ''}`
+  const what = task.kind === 'relay' ? 'Tells you each one'
+    : task.kind === 'reminder' ? `Remind: ${p.message || ''}` : `Ask Nandi: ${p.prompt || ''}`
   const channels = (task.delivery?.channels || ['notification'])
     .map(c => (c === 'whatsapp' ? `WhatsApp ${task.delivery?.whatsapp_chat_id || ''}`.trim() : 'this app'))
   return { what, to: channels.join(' + ') }

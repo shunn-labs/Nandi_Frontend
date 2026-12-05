@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import Markdown from './Markdown.jsx'
+import Feedback from './Feedback.jsx'
 import { deliverFile } from '../lib/filesApi.js'
 import { getClientId } from '../lib/clientId.js'
 
@@ -7,8 +8,11 @@ import { getClientId } from '../lib/clientId.js'
  * A notification Nandi sent on its own — a reminder, a scheduled task's
  * result — as a card. Files it came with are opened by asking the brain to
  * show them on this screen (they arrive as a frame or file card).
+ *
+ * onFeedback(msg, verdict, note) → bool: optional; with it the card ends in a
+ * thumbs-up / thumbs-down about this notification (msg.feedback = what was sent).
  */
-export default function NotificationCard({ msg }) {
+export default function NotificationCard({ msg, onFeedback }) {
   const [state, setState] = useState({})
 
   const show = async (id) => {
@@ -37,6 +41,9 @@ export default function NotificationCard({ msg }) {
             )
           })}
         </div>
+      )}
+      {onFeedback && msg.notificationId && (
+        <Feedback verdict={msg.feedback} onSend={(verdict, note) => onFeedback(msg, verdict, note)} />
       )}
     </div>
   )

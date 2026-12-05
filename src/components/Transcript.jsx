@@ -58,15 +58,22 @@ function Line({ m, onOpen }) {
   return (
     <>
       <b className="tr__who tr__who--card">{cardLabel(m)}</b>
-      <span className="tr__text">{what}</span>
+      <span className="tr__text">
+        {/* A short notification only toasted: its card (and its thumbs) come up from here. */}
+        {onOpen && m.role === 'notification' && m.id && (
+          <button type="button" className="tr__open" onClick={() => onOpen(m)}
+            title="Show this notification on the screen again">Open</button>
+        )}
+        {what}
+      </span>
     </>
   )
 }
 
 /**
  * The whole conversation, as a log in the console — including the recent
- * conversation the brain keeps (marked "earlier"). Every answer has "Open",
- * which brings its card back on the stage (onOpen).
+ * conversation the brain keeps (marked "earlier"). Every answer and every
+ * notification has "Open", which brings its card back on the stage (onOpen).
  */
 export default function Transcript({ messages, onOpen }) {
   const ref = useRef(null)

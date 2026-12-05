@@ -102,7 +102,8 @@ export default function TasksPanel({ active, version }) {
                     <td className="files__actions">
                       {t.status === 'active' && <button className="devices__btn" onClick={() => act(t, 'pause')}>Pause</button>}
                       {t.status === 'paused' && <button className="devices__btn" onClick={() => act(t, 'resume')}>Resume</button>}
-                      {t.status !== 'cancelled' && <button className="devices__btn" onClick={() => act(t, 'run')} title="Run once now, outside the schedule">Run now</button>}
+                      {/* A relay has nothing to run by hand: it only passes on events as they happen. */}
+                      {t.status !== 'cancelled' && t.kind !== 'relay' && <button className="devices__btn" onClick={() => act(t, 'run')} title="Run once now, outside the schedule">Run now</button>}
                       <button className="devices__btn" onClick={() => setOpen(o => (o === t.task_id ? null : t.task_id))}
                         aria-expanded={open === t.task_id}>History</button>
                       {(t.status === 'active' || t.status === 'paused') &&
