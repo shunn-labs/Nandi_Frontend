@@ -34,7 +34,7 @@ export { PHASE }
 
 const LISTEN_S = 6           // after the wake word, how long to wait for speech
 const NOTHING_HEARD_S = 8    // the user stopped and no turn started
-const REPLY_TIMEOUT_S = 120
+const REPLY_TIMEOUT_S = 420    // only a safety net: above the audio server's 400 s turn limit, so a long spoken task is not cut
 const BACKOFF_S = [1, 2, 4, 8, 16, 30]
 // Errors a retry can't fix: the user must act (sign in, allow the mic).
 const FATAL = new Set(['auth', 'mic', 'forbidden'])
