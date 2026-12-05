@@ -43,16 +43,19 @@ function getDeviceId() {
 // rebuilt EVERY toggle's DOM whenever any one setting changed — restarting the
 // knob's CSS transition mid-slide and throwing away focus. Exported for the
 // other panels (AudioStreamsPanel) so every switch looks and behaves the same.
-export function Toggle({ value, onChange, label }) {
+// `disabled`: shown, but it cannot be moved (the row says why).
+export function Toggle({ value, onChange, label, disabled = false }) {
   return (
     <div
-      className={`settings-toggle${value ? ' settings-toggle--on' : ''}`}
-      onClick={() => onChange(!value)}
+      className={`settings-toggle${value ? ' settings-toggle--on' : ''}${disabled ? ' settings-toggle--disabled' : ''}`}
+      onClick={() => { if (!disabled) onChange(!value) }}
       role="switch"
       aria-checked={value}
+      aria-disabled={disabled || undefined}
       aria-label={label}
-      tabIndex={0}
+      tabIndex={disabled ? -1 : 0}
       onKeyDown={(e) => {
+        if (disabled) return
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
           onChange(!value)
@@ -81,7 +84,9 @@ export function Toggle({ value, onChange, label }) {
  * One owner per setting removes both.
  *
  * `theme` (accent) and `scheme` (light / dark) are owned by ChatView too: the menu, the command palette and the T key
- * change it as well. So is `ambientDelay`: ChatView's idle timer reads it.
+ * change it as well. So is `ambientDelay`: ChatView's idle timer reads it. So are `speakFirst` ("Nandi may speak
+ * first") and `voiceKeep` ("Keep voice mode on"): ChatView acts on both, and the brain can change them (ui_set).
+ * `onWakeChange` tells ChatView when the wake word is switched, because keeping voice mode on depends on it.
  *
  * `autoSend` stays local: ChatInput reads the key at the moment it needs it, so
  * there is no second copy to fall out of step. The voice settings (language,
@@ -102,6 +107,11 @@ export default function SettingsPanel({
   onOpenAudioStreams,
   ambientDelay,
   onAmbientDelayChange,
+  speakFirst,
+  onSpeakFirstChange,
+  voiceKeep,
+  onVoiceKeepChange,
+  onWakeChange,
 }) {
   const [autoSend, setAutoSend] = useState(() => {
     return localStorage.getItem('nandi_auto_send_stt') !== 'false'
@@ -196,6 +206,19 @@ export default function SettingsPanel({
               <span className="settings-row__label">Auto-speak responses</span>
               <Toggle value={ttsEnabled} onChange={onTtsChange} />
             </div>
+            {onSpeakFirstChange && (
+              <div className="settings-row">
+                <span className="settings-row__label">
+                  Nandi may speak first
+                  <span className="settings-row__hint">
+                    A reminder or an alert is read aloud on this device when you are at it,
+                    also with auto-speak off. Off: Nandi never chooses this device to speak first.
+                    With auto-speak on, notifications from a brain that does not choose a device are still read here.
+                  </span>
+                </span>
+                <Toggle value={!!speakFirst} onChange={onSpeakFirstChange} label="Nandi may speak first" />
+              </div>
+            )}
             <div className="settings-row">
               <span className="settings-row__label">Auto-send after speech</span>
               <Toggle value={autoSend} onChange={setAutoSend} />
@@ -223,8 +246,23 @@ export default function SettingsPanel({
                   like the Raspberry Pi. Off: she always listens while voice mode is on.
                 </span>
               </span>
-              <Toggle value={wakeOn} onChange={(v) => { setWakeEnabled(v); setWakeOn(v) }} label="Wake word" />
+              <Toggle value={wakeOn} onChange={(v) => { setWakeEnabled(v); setWakeOn(v); onWakeChange?.(v) }} label="Wake word" />
             </div>
+            {/* The desktop app always listens (its own Desktop section pauses it). */}
+            {!isDesktop && onVoiceKeepChange && (
+              <div className="settings-row">
+                <span className="settings-row__label">
+                  Keep voice mode on
+                  <span className="settings-row__hint">
+                    {!wakeOn ? 'Needs the wake word “Hey Nandi” above: switch that on first.'
+                      : voiceKeep && micPerm !== 'granted'
+                        ? 'Starts by itself once the microphone is allowed for this site (below).'
+                        : 'Listens for “Hey Nandi” whenever this page is open and visible, without Ctrl+H. Asleep, the chat bar stays.'}
+                  </span>
+                </span>
+                <Toggle value={!!voiceKeep && wakeOn} onChange={onVoiceKeepChange} label="Keep voice mode on" disabled={!wakeOn} />
+              </div>
+            )}
             {wakeOn && (
               <>
                 <div className="settings-row">

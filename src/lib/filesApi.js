@@ -138,6 +138,50 @@ export async function listClients() {
 export const markNotificationsRead = (ids) =>
   request('/api/notifications/read', { method: 'POST', body: ids ? { ids } : {} })
 
+// ── Where the owner is (Brain: manager/presence.py, GET /api/presence) ───
+
+/**
+ * The places Nandi knows the owner by (this screen, the phone, the PC…) and how
+ * lately it saw him at each, the most recent first:
+ *   → [{ place, label, status: 'here' | 'near' | 'idle' | 'away' | 'offline', seenS: seconds | null }]
+ * null from a brain that does not keep track of this yet (404).
+ */
+export async function fetchPresence() {
+  const res = await fetch(`${API_BASE}/api/presence`, { headers: authHeaders(), signal: AbortSignal.timeout(8000) })
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = await res.json()
+  const places = Array.isArray(data?.places) ? data.places : []
+  return places.filter(p => p && typeof p.place === 'string' && p.place).map(p => ({
+    place: p.place,
+    label: typeof p.label === 'string' && p.label ? p.label : p.place,
+    status: typeof p.status === 'string' ? p.status : '',
+    seenS: Number.isFinite(p.evidence_s) ? Math.max(0, p.evidence_s) : null,
+  }))
+}
+
+// ── Older log lines (Brain: manager/log_lake.py, GET /api/logs/search) ───
+
+/**
+ * What the brain logged before this page was listening, from its log store:
+ *   → [{ ts (ISO time), level, msg }], newest first; `until` (an ISO time)
+ *   asks for the lines before that moment.
+ * null when there is nothing to offer: a brain without the log store (404), or
+ * a login the store is not open to (403: it is the owner's).
+ */
+export async function searchLogs({ source = 'brain-log', limit = 200, until = '' } = {}) {
+  const params = new URLSearchParams({ source, limit: String(limit) })
+  if (until) params.set('until', until)
+  // The brain gives a search up to 20 s before it answers with what it has.
+  const res = await fetch(`${API_BASE}/api/logs/search?${params}`, { headers: authHeaders(), signal: AbortSignal.timeout(30000) })
+  if (res.status === 404 || res.status === 403) return null
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = await res.json()
+  return (Array.isArray(data?.lines) ? data.lines : [])
+    .filter(l => l && typeof l.msg === 'string')
+    .map(l => ({ ts: typeof l.ts === 'string' ? l.ts : '', level: typeof l.level === 'string' ? l.level : '', msg: l.msg }))
+}
+
 export function humanSize(n) {
   const size = Number(n) || 0
   if (size < 1024) return `${size} B`

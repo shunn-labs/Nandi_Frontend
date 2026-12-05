@@ -14,6 +14,7 @@
 import { AUDIO_BASE } from './endpoints.js'
 import { audioNetworkError, audioResponseError, authHeaders } from './audioApi.js'
 import { splitEmotionTag } from './emotionTag.js'
+import { speechBlocked, speechFailed, speechWorked } from './presence.js'
 
 const DEFAULT_RATE = 24000
 // Network reads arrive in whatever sizes TCP delivers. Tiny buffers mean many
@@ -40,6 +41,10 @@ let isBusy = false
 // A context the browser has not let start (no user gesture yet) is given this
 // long to resume before the utterance is given up as blocked.
 const RESUME_WAIT_MS = 600
+// The speech server answers with the first sentence's audio. A request that gets
+// no answer at all (a stalled network path) is given up after this long, or Nandi
+// would stay "about to speak" — and every alert waiting behind her — for ever.
+const ANSWER_WAIT_MS = 20000
 
 // ── Monitor output volume (feeds the core) ───────────────
 
@@ -111,7 +116,9 @@ function closeContext(ctx) {
   try { ctx?.close?.()?.catch?.(() => {}) } catch {}
 }
 
-function finish(p) {
+// How an utterance ended, as onEnd hears it: 'ended' (said to the end), 'stopped'
+// (cut off), 'blocked' (the browser wanted a tap first), 'failed', or 'empty'.
+function finish(p, outcome = 'ended') {
   if (playback !== p) return
   playback = null
   isPlaying = false
@@ -119,7 +126,8 @@ function finish(p) {
   cancelAnimationFrame(p.rafId)
   p.onVolume?.(0)
   closeContext(p.ctx)
-  p.onEnd?.()
+  if (outcome === 'ended') speechWorked()
+  p.onEnd?.(outcome)
 }
 
 // ── Speak text ───────────────────────────────────────────
@@ -129,10 +137,15 @@ function finish(p) {
  * tag is sent as the `emotion` field, never read out). Resolves when the
  * last chunk has been scheduled; `onEnd` runs exactly once: when playback is
  * over, has failed, or was cut off by stop() (or by the next speak()), so a
- * caller tracking "is Nandi speaking" hears about an interruption too.
+ * caller tracking "is Nandi speaking" hears about an interruption too. It is
+ * told how it ended (see finish), for a caller that acts only on a line that
+ * was really said. A failed line (the speech server refused, could not be
+ * reached, or gave no answer in 20 s) also tells the brain: can_speak:false for
+ * a minute, so the next alerts do not fail here too.
  *
  * options.onBlocked(): the browser would not start audio without a tap on the
- * page (the utterance then ends instead of hanging, silent, for ever).
+ * page (the utterance then ends instead of hanging, silent, for ever). The
+ * brain is told too (can_speak:false), so it stops choosing this screen to speak.
  */
 export async function speak(text, onVolume, onEnd, { onBlocked } = {}) {
   stop() // stop any current playback
@@ -158,12 +171,21 @@ export async function speak(text, onVolume, onEnd, { onBlocked } = {}) {
   isBusy = true
 
   if (!body.text) {
-    finish(p)
+    finish(p, 'empty')
     return
   }
 
   try {
     let res
+    // No answer in time: a failure. Aborting alone would land in the AbortError
+    // branch below, which leaves the utterance (and isBusy) open, so it ends here.
+    const stalled = setTimeout(() => {
+      if (playback !== p) return
+      console.error(`[tts] failed: no answer from the speech server in ${ANSWER_WAIT_MS / 1000} s`)
+      p.abort.abort()
+      finish(p, 'failed')
+      speechFailed()
+    }, ANSWER_WAIT_MS)
     try {
       res = await fetch(`${AUDIO_BASE}/v1/tts`, {
         method: 'POST',
@@ -173,6 +195,8 @@ export async function speak(text, onVolume, onEnd, { onBlocked } = {}) {
       })
     } catch (err) {
       throw err?.name === 'AbortError' ? err : audioNetworkError(err, 'the speech server')
+    } finally {
+      clearTimeout(stalled)
     }
     if (!res.ok) throw await audioResponseError(res, TTS_MESSAGES, `Text-to-speech failed (HTTP ${res.status}).`)
     if (playback !== p) return
@@ -196,7 +220,8 @@ export async function speak(text, onVolume, onEnd, { onBlocked } = {}) {
     if (p.ctx.state === 'suspended') {
       console.warn('[tts] the browser blocked audio until the page is tapped')
       p.abort.abort()
-      finish(p)
+      finish(p, 'blocked')
+      speechBlocked()
       onBlocked?.()
       return
     }
@@ -247,7 +272,10 @@ export async function speak(text, onVolume, onEnd, { onBlocked } = {}) {
   } catch (err) {
     if (err?.name === 'AbortError' || playback !== p) return
     console.error('[tts] failed:', err?.userMessage || err)
-    finish(p)
+    finish(p, 'failed')
+    // The brain is told too (can_speak:false for a while). "Nothing to say" (400)
+    // is about the text, not about this device's voice.
+    if (err?.status !== 400) speechFailed()
   }
 }
 
@@ -270,7 +298,7 @@ export function stop() {
   closeContext(p.ctx)
   // Let the core settle instead of freezing on the last level it was given.
   p.onVolume?.(0)
-  p.onEnd?.()
+  p.onEnd?.('stopped')
 }
 
 export function getIsPlaying() {
