@@ -5,6 +5,7 @@ import ActivityCard from './ActivityCard.jsx'
 import FilesPanel from './FilesPanel.jsx'
 import TasksPanel from './TasksPanel.jsx'
 import RoutinesPanel from './RoutinesPanel.jsx'
+import TalkPanel from './TalkPanel.jsx'
 import useCameras from '../hooks/useCameras.js'
 import usePresence from '../hooks/usePresence.js'
 import { getMediaConfig } from '../lib/mediaHub.js'
@@ -26,7 +27,8 @@ const PLACE_CLASS = { here: 'devices__on', idle: 'devices__off', away: 'devices_
  * The console at the bottom, like VS Code's terminal. Folded, it is one line
  * showing the latest log; open, it has tabs for the transcript, the brain's
  * logs, running jobs, connected devices, Nandi's files, scheduled tasks and the
- * routines you have taught Nandi. Drag its top edge to resize.
+ * routines you have taught Nandi. Drag its top edge to resize. Devices starts
+ * with talk mode's device order and what Nandi said by herself (TalkPanel).
  *
  * Every pane stays mounted while folded, so the log socket keeps collecting.
  */
@@ -105,6 +107,7 @@ export default function Console({
         <div hidden={tab !== 'tasks'}><TasksPanel active={open && tab === 'tasks'} version={tasksVersion} /></div>
         <div hidden={tab !== 'routines'}><RoutinesPanel active={open && tab === 'routines'} version={routinesVersion} /></div>
         <div hidden={tab !== 'devices'} className="console__pane">
+          <TalkPanel active={open && tab === 'devices'} />
           {places && (
             <>
               <div className="cams__head">Where you are</div>

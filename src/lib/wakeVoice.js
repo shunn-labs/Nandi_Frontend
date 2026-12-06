@@ -22,6 +22,15 @@
 //  Either way the conversation survives drops and the server's idle timeout:
 //  it reconnects with the Pi's backoff (1, 2, 4, 8, 16, 30 s) until voice
 //  mode is ended.
+//
+//  Talk mode (lib/talk.js), when the brain switched it on:
+//    * listenFor(s) opens the mic for s seconds without the wake word, right
+//      after Nandi said something she wants an answer to (LISTEN, timed by
+//      the brain's listen_s), and says whether he spoke (heard) or not (ended);
+//    * holdWake(true) keeps the wake word deaf while her own line plays here;
+//    * a real "hey Nandi" (never a tap or the Wake button) first asks the
+//      brain whether this device answers, when several heard it (options.claim:
+//      at most 800 ms, and it goes ahead if no answer comes).
 // ═══════════════════════════════════════════════════════════
 
 import { VoiceSession } from './voiceSession.js'
@@ -48,8 +57,10 @@ export class WakeVoice {
    *   onWakeReady(ok, error)      the wake-word model loaded (or failed: tap-to-talk still works)
    *   onReconnect({ inS, attempt })  lost the session; retrying in `inS` seconds
    * options: { wake: bool, threshold: number|null, followupS: number, beeps: bool, audioElement,
-   *            quietConnect: bool }   quietConnect: no "ready" / "connected" beep at all (the page
-   *                                    started this session by itself: nobody asked for it)
+   *            quietConnect: bool, claim }   quietConnect: no "ready" / "connected" beep at all (the
+   *                                    page started this session by itself: nobody asked for it)
+   *            claim({ score, snrDb })  optional (clientControl's claimWake): null = wake at once,
+   *                                    or a Promise of go (true) / another device answers (false)
    */
   constructor(handlers = {}, options = {}) {
     this.h = handlers
@@ -65,6 +76,9 @@ export class WakeVoice {
     this.lastState = 'idle'
     this.connectArgs = null
     this.listener = null
+    this.claiming = false         // a wake claim is waiting for the brain's answer
+    this.wakeHeld = false         // talk mode: deaf to the wake word while her own line plays
+    this.talkWindow = null        // talk mode: the listening window after a talk ({ cb, timer })
     this.session = new VoiceSession(this._sessionHandlers(), { audioElement: options.audioElement || null })
   }
 
@@ -82,6 +96,7 @@ export class WakeVoice {
   }
 
   dispose() {
+    if (this.talkWindow) this._endTalkWindow(this.talkWindow, 'ended')
     this.stopped = true
     clearTimeout(this.timer)
     clearTimeout(this.retryTimer)
@@ -111,6 +126,62 @@ export class WakeVoice {
   }
 
   get wakeEnabled() { return !!this.opts.wake }
+
+  // ── talk mode (lib/talk.js) ───────────────────────────────────
+
+  /**
+   * Open the mic for `seconds` without the wake word, after Nandi said a line she
+   * wants an answer to. cb.onListening() once it is open, then exactly one of
+   * cb.onHeard() (he started speaking: an ordinary turn goes on from there) or
+   * cb.onEnded() (nothing said in time: back to sleep). False when it can't:
+   * no session, muted, or in the middle of something (not asleep).
+   */
+  listenFor(seconds, cb = {}) {
+    if (this.stopped || this.muted || !this.session.connected) return false
+    const secs = Math.max(1, Number(seconds) || LISTEN_S)
+    if (this.opts.wake && this.phase !== PHASE.SLEEPING) return false
+    if (this.talkWindow) this._endTalkWindow(this.talkWindow, 'ended')
+    const w = { cb, timer: null }
+    this.talkWindow = w
+    if (this.opts.wake) {
+      this._enter(PHASE.LISTEN, { seconds: secs })        // its end (or his voice) closes the window
+    } else {
+      // The open mic hears everything already: only the clock is new.
+      w.timer = setTimeout(() => this._endTalkWindow(w, 'ended'), secs * 1000)
+    }
+    if (this.talkWindow === w) {
+      try { cb.onListening?.() } catch (err) { console.warn('[voice] talk window:', err) }
+    }
+    return true
+  }
+
+  /** The talk was answered elsewhere or cancelled: close its window, quietly. */
+  cancelListen() {
+    const w = this.talkWindow
+    if (!w) return
+    this.talkWindow = null
+    clearTimeout(w.timer)
+    if (this.opts.wake && this.phase === PHASE.LISTEN) this._enter(PHASE.SLEEPING, { beep: false })
+  }
+
+  /** Deaf to the wake word while on: Nandi's own line plays here and must not wake her. */
+  holdWake(on) {
+    this.wakeHeld = !!on
+    if (this.wakeHeld) this.listener?.pause()
+    else if (!this.muted && (this.phase === PHASE.SLEEPING || this.phase === PHASE.REPLYING)) this.listener?.resume()
+  }
+
+  _endTalkWindow(w, how) {
+    if (this.talkWindow !== w) return
+    this.talkWindow = null
+    clearTimeout(w.timer)
+    try {
+      if (how === 'heard') w.cb.onHeard?.()
+      else w.cb.onEnded?.()
+    } catch (err) {
+      console.warn('[voice] talk window:', err)
+    }
+  }
 
   // ── session events ─────────────────────────────────────────────
 
@@ -181,6 +252,7 @@ export class WakeVoice {
     if (this.stopped) return
     clearTimeout(this.timer)
     this.listener?.detach()
+    if (this.talkWindow) this._endTalkWindow(this.talkWindow, 'ended')
     if (FATAL.has(err?.code) || !this.connectedOnce) {
       // Can't fix itself (or never connected at all): show it, with "Try again".
       this.h.onState?.('error')
@@ -202,7 +274,10 @@ export class WakeVoice {
 
   _onUserSpeaking(speaking) {
     this.userSpeaking = !!speaking
-    if (!this.opts.wake) return
+    if (!this.opts.wake) {
+      if (speaking && this.talkWindow) this._endTalkWindow(this.talkWindow, 'heard')
+      return
+    }
     // The server sent the sentence to the brain while you were still talking:
     // the mic stayed open for the rest (see REPLYING); close it now.
     if (!speaking && this.phase === PHASE.REPLYING) this.session.setServerMic(false)
@@ -238,7 +313,7 @@ export class WakeVoice {
     if (!this.listener || !track) return
     try {
       await this.listener.attach(track)
-      if (this.muted || (this.phase !== PHASE.SLEEPING && this.phase !== PHASE.REPLYING)) this.listener.pause()
+      if (this.muted || this.wakeHeld || (this.phase !== PHASE.SLEEPING && this.phase !== PHASE.REPLYING)) this.listener.pause()
     } catch (err) {
       console.warn('[wake] cannot listen to the mic:', err)
       this.h.onWakeReady?.(false, err)
@@ -246,8 +321,39 @@ export class WakeVoice {
   }
 
   _onWake(score) {
-    if (this.stopped || this.muted || !this.session.connected) return
-    if (this.phase !== PHASE.SLEEPING && this.phase !== PHASE.REPLYING && score !== null) return
+    if (!this._mayWake(score)) return
+    // A real "hey Nandi" (score set; never a tap): when the brain referees, it says
+    // which of the devices that heard it answers. Held at most 800 ms, then on anyway.
+    if (score !== null && this.opts.claim) {
+      if (this.claiming) return
+      let pending = null
+      try {
+        pending = this.opts.claim({ score, snrDb: this.listener?.snrDb?.() ?? null })
+      } catch (err) {
+        console.warn('[wake] claim failed, waking anyway:', err)
+      }
+      if (pending && typeof pending.then === 'function') {
+        this.claiming = true
+        pending.then((go) => go, () => true).then((go) => {
+          this.claiming = false
+          if (go === false) {
+            console.info(`[wake] "hey Nandi" (score ${score.toFixed(3)}): another device answers`)
+            return
+          }
+          if (this._mayWake(score)) this._woken(score)
+        })
+        return
+      }
+    }
+    this._woken(score)
+  }
+
+  _mayWake(score) {
+    if (this.stopped || this.muted || !this.session.connected) return false
+    return this.phase === PHASE.SLEEPING || this.phase === PHASE.REPLYING || score === null
+  }
+
+  _woken(score) {
     if (score !== null) console.info(`[wake] "hey Nandi" (score ${score.toFixed(3)})`)
     if (this.phase === PHASE.REPLYING && (this.session.botSpeaking || this.lastState === 'speaking')) {
       this.session.duck(true)      // she is talking: make room for what comes next
@@ -257,7 +363,7 @@ export class WakeVoice {
 
   // ── phases ─────────────────────────────────────────────────────
 
-  _enter(phase, { beep = true } = {}) {
+  _enter(phase, { beep = true, seconds = 0 } = {}) {
     const from = this.phase
     clearTimeout(this.timer)
     const s = this.session
@@ -265,16 +371,17 @@ export class WakeVoice {
       case PHASE.SLEEPING:
         s.setServerMic(false)
         s.duck(false)
-        this.listener?.resume()
+        if (!this.wakeHeld) this.listener?.resume()
         if (beep && this.opts.beeps && from && from !== PHASE.SLEEPING) playBeep('sleep')
         this._setPhase(phase)
         break
-      case PHASE.LISTEN:
+      case PHASE.LISTEN: {
+        const secs = seconds || LISTEN_S
         this.listener?.pause()
         if (beep && this.opts.beeps) playBeep('wake')
         s.setServerMic(true)
-        this._setPhase(phase, LISTEN_S)
-        this._later(LISTEN_S, () => {
+        this._setPhase(phase, secs)
+        this._later(secs, () => {
           if (this.phase !== PHASE.LISTEN) return
           // Nothing said. Back to the reply if she is still talking, else to sleep.
           if (s.botSpeaking || this.lastState === 'speaking' || this.lastState === 'thinking') {
@@ -285,6 +392,7 @@ export class WakeVoice {
           }
         })
         break
+      }
       case PHASE.HEARING:
         this.listener?.pause()
         s.setServerMic(true)
@@ -295,7 +403,7 @@ export class WakeVoice {
         // still mid-sentence (the server cut the turn early): then it closes
         // when they stop, and the rest isn't lost.
         s.setServerMic(from === PHASE.HEARING && this.userSpeaking)
-        this.listener?.resume()
+        if (!this.wakeHeld) this.listener?.resume()
         this._setPhase(phase)
         this._later(REPLY_TIMEOUT_S, () => { if (this.phase === PHASE.REPLYING) this._enter(PHASE.FOLLOWUP) })
         break
@@ -319,6 +427,9 @@ export class WakeVoice {
   _setPhase(phase, seconds = 0) {
     this.phase = phase
     this.h.onPhase?.(phase, { until: seconds ? Date.now() + seconds * 1000 : 0 })
+    // A talk's listening window ends with LISTEN: heard if he spoke, else ended.
+    const w = this.talkWindow
+    if (w && this.opts.wake && phase !== PHASE.LISTEN) this._endTalkWindow(w, phase === PHASE.HEARING ? 'heard' : 'ended')
   }
 
   _later(seconds, fn) {

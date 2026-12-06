@@ -113,6 +113,9 @@ export function notificationMessage(n) {
     text: body ? `${title} — ${body}` : title,
     fileIds: Array.isArray(item.file_ids) ? item.file_ids.map(asText) : [],
     ts: Date.parse(item.created_at) || Date.now(),
+    // Talk mode: Nandi says this out loud on one device and waits for "Got it" or a reply.
+    talkId: item.talk && typeof item.talk === 'object' ? asText(item.talk.id) : '',
+    talkExpect: item.talk && typeof item.talk === 'object' ? asText(item.talk.expect) || 'ack' : '',
   }
 }
 

@@ -20,6 +20,7 @@
 // ═══════════════════════════════════════════════════════════
 
 import { WakeWordDetector } from './oww.js'
+import { LevelHistory, levelDb } from '../wakeLevel.js'
 import workletUrl from './worklet.js?url'
 // onnxruntime-web doesn't export its WASM build files; imported by path so
 // Vite serves/emits them from our own origin (no CDN at runtime).
@@ -80,6 +81,8 @@ export class WakeListener {
     this.disposed = false
     this.lastScore = 0
     this.threshold = null
+    // Every chunk's level, for how far a wake word stood above the room (snrDb).
+    this.levels = new LevelHistory()
   }
 
   /** Load onnxruntime + the models. Safe to call more than once. */
@@ -162,6 +165,9 @@ export class WakeListener {
 
   get listening() { return !!this.ctx && !this.paused }
 
+  /** How many dB the wake word just heard stood above this room's recent noise; null if unsure. */
+  snrDb() { return this.levels.snr(Date.now()) }
+
   dispose() {
     this.disposed = true
     this.detach()
@@ -169,6 +175,7 @@ export class WakeListener {
 
   _chunk(samples) {
     if (this.paused || !this.detector || this.backlog >= MAX_BACKLOG) return
+    this.levels.push(Date.now(), levelDb(samples))
     for (let i = 0; i < samples.length; i++) samples[i] += (Math.random() * 2 - 1) * DITHER
     this.backlog++
     this.queue = this.queue.then(async () => {

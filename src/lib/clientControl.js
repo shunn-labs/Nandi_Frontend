@@ -29,6 +29,16 @@
 //                every ping, and on a change)
 //    feedback    a thumbs-up / thumbs-down on an answer or a notification
 //
+//  Talk mode (Brain: manager/talk.py). The register frame offers "talk" and
+//  "wake_claim"; `registered` answers with what the brain switched on for this
+//  socket (`features`: "talk", "wake"), kept here (getServerFeatures). No
+//  `features` key = a brain without talk mode: everything behaves as before.
+//    talk_say / talk_cancel / talk_closed   one line for this device to say, and
+//                                           its end (ChatView → lib/talk.js);
+//                                           answered with talk_state / talk_ack
+//    wake / wake_result                     "hey Nandi" heard here: may this device
+//                                           answer? (claimWake, below)
+//
 //  Hardened against:
 //   - React StrictMode double-mount (duplicate sockets in dev)
 //   - stale onclose handlers from superseded sockets rotating the URL
@@ -39,7 +49,7 @@
 // always agree on what to call this browser.
 import { getClientId, getDeviceName } from './clientId.js'
 import { CLIENT_CONTROL_WS } from './endpoints.js'
-import { modelReady, registerFields, sendPresence, setPresenceSender } from './presence.js'
+import { modelReady, registerFields, sendPresence, setPresenceSender, setServerFeatures } from './presence.js'
 
 
 // Close codes meaning "your token is not acceptable". Retrying is pointless.
@@ -60,6 +70,14 @@ let pingTimer = null
 // Why the server refused to register us. A refusal stops retrying, so without
 // this the column could only show a grey dot and no reason.
 let lastError = ''
+// What the brain switched on for this socket (`registered.features`): null from
+// a brain that sent no such key, which then gets exactly the old behaviour.
+let serverFeatures = null
+const featureListeners = new Set()
+// Wake claims waiting for the brain's wake_result: id → resolve(go).
+const claims = new Map()
+// How long a wake claim holds the beep and the turn at most before going ahead.
+const WAKE_HOLD_MS = 800
 
 // Frames for the chat's cards (see the header). `ui_disconnected` is synthesised
 // here when the socket drops, so device status never shows stale.
@@ -69,6 +87,7 @@ const UI_ACTIONS = new Set([
   'routines_changed',
   'close_cards',   // "remove this image" — the brain's screen__close tool (ChatView resolves it)
   'navigate', 'ui_set',   // the brain driving this app (ChatView applies them)
+  'talk_say', 'talk_cancel', 'talk_closed',   // talk mode (ChatView → lib/talk.js)
 ])
 const uiListeners = new Set()
 
@@ -114,6 +133,79 @@ export function sendFeedback({ ref, kind, verdict, note = '' }) {
 
 function getToken() {
   return localStorage.getItem('user_token')
+}
+
+// ── talk mode: what the brain switched on, and wake claims ──────────────
+
+function setFeatures(list) {
+  const next = Array.isArray(list) ? list.filter(f => typeof f === 'string') : null
+  const same = next === serverFeatures
+    || (next && serverFeatures && next.length === serverFeatures.length && next.every((f, i) => f === serverFeatures[i]))
+  serverFeatures = next
+  try { setServerFeatures(next) } catch (err) { console.warn('[client-ctrl] presence did not take the features:', err) }
+  if (same) return
+  for (const cb of featureListeners) {
+    try { cb(next) } catch (err) { console.error('[client-ctrl] features listener failed', err) }
+  }
+}
+
+/** What the brain switched on for this socket: ['talk', 'wake'] or a part of it; null = an older brain. */
+export function getServerFeatures() {
+  return serverFeatures
+}
+
+/** Calls cb(features) when they change (each registration). Returns unsubscribe. */
+export function onServerFeatures(cb) {
+  featureListeners.add(cb)
+  return () => featureListeners.delete(cb)
+}
+
+export function serverHas(feature) {
+  return Array.isArray(serverFeatures) && serverFeatures.includes(feature)
+}
+
+/** How one talk went on this device (lib/talk.js builds the frame). */
+export function sendTalkFrame(frame) {
+  return sendDisplay(frame)
+}
+
+function newId() {
+  try { if (crypto?.randomUUID) return crypto.randomUUID() } catch { /* not a secure page */ }
+  return `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function settleClaims(go) {
+  for (const settle of [...claims.values()]) settle(go)
+}
+
+/**
+ * "Hey Nandi" was really heard here (never a tap or a button): ask the brain
+ * whether this device answers, when several heard it. `snrDb` is how far the
+ * wake word stood above this room's noise (lib/wakeLevel.js), or null.
+ *
+ * Returns null when there is nothing to ask (a brain without the referee, or no
+ * socket): wake at once. Otherwise a Promise of true (go ahead) or false (another
+ * device answers: back to sleep, no beep), settled by the brain's wake_result or
+ * after 800 ms at the latest as true, so a slow brain never costs a wake.
+ */
+export function claimWake({ score, snrDb = null } = {}) {
+  if (!serverHas('wake') || !connected) return null
+  const id = newId()
+  const frame = {
+    type: 'wake', id,
+    score: Number.isFinite(score) ? Math.round(score * 1000) / 1000 : null,
+    snr_db: Number.isFinite(snrDb) ? snrDb : null,
+  }
+  if (!sendDisplay(frame)) return null
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => settle(true), WAKE_HOLD_MS)
+    function settle(go) {
+      clearTimeout(timer)
+      claims.delete(id)
+      resolve(go)
+    }
+    claims.set(id, settle)
+  })
 }
 
 
@@ -216,6 +308,8 @@ function connect() {
       connected = true
       reconnectAttempt = 0
       lastError = ''
+      // Before the first presence frame: with talk on it carries the Speak / Listen switches.
+      setFeatures(msg.features)
       sendPresence()        // the whole frame first, so the brain knows this socket from the start
       startPing(sock)
       console.log(`[client-ctrl] registered as ${msg.client_id}`)
@@ -241,6 +335,12 @@ function connect() {
     // listener looked at, so the Routines tab never followed a routine saved
     // by voice: both spellings now reach the listeners as `action`.
     const kind = msg.action || msg.type
+    // The referee's answer to a wake claim of ours (claimWake).
+    if (kind === 'wake_result') {
+      const settle = claims.get(typeof msg.id === 'string' ? msg.id : '')
+      if (settle) settle(msg.go !== false)
+      return
+    }
     if (kind && UI_ACTIONS.has(kind)) {
       emitUi(msg.action ? msg : { ...msg, action: kind })
       return
@@ -267,6 +367,7 @@ function connect() {
     if (ws !== sock) return   // a newer socket already took over — ignore
     connected = false
     stopPing()
+    settleClaims(true)        // nobody to answer them now: go ahead
     emitUi({ action: 'ui_disconnected' })
     if (FATAL_CLOSE_CODES.has(event.code)) {
       console.warn(`[client-ctrl] rejected (${event.code}) — not retrying`)
@@ -321,5 +422,6 @@ export function disconnect() {
     try { sock.close() } catch {}
   }
   connected = false
+  settleClaims(true)
   emitUi({ action: 'ui_disconnected' })
 }
