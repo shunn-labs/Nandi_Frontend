@@ -1006,6 +1006,9 @@ export default function ChatView({ onLogout }) {
   // short spoken line was said, so a long one opens in its own window.
   // `id` is the turn's request id at the brain: what feedback on the answer points at.
   const handleVoiceTurn = useCallback(({ id, user, reply, status }) => {
+    // Another device of his answered the same "Hey Nandi" (the brain's wake referee): it shows the
+    // turn, this one shows nothing.
+    if (status === 'duplicate') return
     const ts = Date.now()
     const added = []
     if (user) added.push({ role: 'user', text: user, ts, voice: true })
