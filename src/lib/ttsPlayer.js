@@ -146,8 +146,10 @@ function finish(p, outcome = 'ended') {
  * options.onBlocked(): the browser would not start audio without a tap on the
  * page (the utterance then ends instead of hanging, silent, for ever). The
  * brain is told too (can_speak:false), so it stops choosing this screen to speak.
+ * options.onStart(): once, when the first sound is on its way to the speakers
+ * (talk mode reports `speaking` then, not while the request is still out).
  */
-export async function speak(text, onVolume, onEnd, { onBlocked } = {}) {
+export async function speak(text, onVolume, onEnd, { onBlocked, onStart } = {}) {
   stop() // stop any current playback
 
   const { emotion, text: words } = splitEmotionTag(text)
@@ -166,6 +168,7 @@ export async function speak(text, onVolume, onEnd, { onBlocked } = {}) {
     rafId: null,
     onVolume: onVolume || null,
     onEnd: onEnd || null,
+    onStart: onStart || null,
   }
   playback = p
   isBusy = true
@@ -244,6 +247,11 @@ export async function speak(text, onVolume, onEnd, { onBlocked } = {}) {
       pending = []
       pendingLength = 0
       schedule(p, merged)
+      if (p.onStart) {
+        const started = p.onStart
+        p.onStart = null
+        try { started() } catch (err) { console.warn('[tts] onStart failed:', err) }
+      }
     }
 
     if (res.body?.getReader) {

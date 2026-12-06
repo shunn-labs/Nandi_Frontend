@@ -1460,6 +1460,12 @@ kbd {
 .fbox__actions { display: flex; gap: 8px; }
 .fbox__link { display: inline-flex; align-items: center; text-decoration: none; }
 .notif__files { flex-wrap: wrap; margin-top: 10px; }
+/* Talk mode (lib/talk.js): "Got it" on a card Nandi says out loud, then how it ended. */
+.notif__talk { flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.notif__talk-note { font-size: 12px; color: var(--text-muted); }
+.notif__outcome { margin: 8px 0 0; font-size: 12.5px; color: var(--text-muted); }
+/* The top bar's Speak switch (TopBar), next to the listen switch. */
+.speak-toggle--on { color: var(--cyan); }
 .tr__tag--link { border: none; background: none; padding: 0; cursor: pointer; }
 .tr__tag--link:hover { color: var(--text-primary); text-decoration: underline; }
 
@@ -1749,6 +1755,15 @@ kbd {
 
 /* Which path a camera is on (Devices panel) */
 .devices__note { color: var(--text-muted); margin-left: 10px; }
+/* Console ▸ Devices: talk mode's device order and recent talks (TalkPanel). */
+.talk__move { white-space: nowrap; }
+.talk__move .devices__btn { padding: 0 7px; margin-right: 4px; }
+.talk__fallback { display: flex; align-items: center; gap: 8px; margin: 2px 0 12px; color: var(--text-secondary); }
+.talk__fallback select {
+  height: 24px; padding: 0 6px; border: 1px solid var(--border-light); border-radius: 4px;
+  background: var(--bg-base); color: var(--text-primary); font: inherit;
+}
+.talk__line { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .devices__warn { color: var(--amber) !important; }
 
 /* A switch that needs another one first ("Keep voice mode on" without the wake word) */

@@ -44,9 +44,30 @@ export function onWindowState(fn) {
   return bridge ? bridge.onWindowState(fn) : () => {}
 }
 
-/** Commands from the shell: { command: 'wake' | 'settings' | 'mic-busy' | 'restart-voice', ... } */
+/** Commands from the shell: { command: 'wake' | 'settings' | 'mic-busy' | 'restart-voice' | 'speak', ... }
+ *  ('speak' {on}: the tray's Speak switch.) */
 export function onDesktopCommand(fn) {
   return bridge ? bridge.onCommand(fn) : () => {}
+}
+
+/**
+ * Do Not Disturb as the desktop shell sees it (talk mode: no talk is sent here
+ * meanwhile): { dnd: true|false|null, call: bool } — dnd is GNOME's "Do Not
+ * Disturb" (null on another desktop), call is another app using the mic.
+ * null from a browser, or from a shell too old to say.
+ */
+export function getDesktopDnd() {
+  if (!bridge?.getDnd) return Promise.resolve(null)
+  try {
+    return Promise.resolve(bridge.getDnd()).catch(() => null)
+  } catch {
+    return Promise.resolve(null)
+  }
+}
+
+/** Calls fn({ dnd, call }) when either changes. Returns an unsubscribe. */
+export function onDesktopDnd(fn) {
+  return bridge?.onDnd ? bridge.onDnd(fn) : () => {}
 }
 
 export function getDesktopSettings() {
@@ -58,7 +79,9 @@ export function setDesktopSetting(key, value) {
 }
 
 // What the app is doing, for the tray icon and for lowering other apps'
-// sound. Merged and sent only when something changed.
+// sound; for talk mode also the Speak switch (speakOn) and whether talk mode
+// is on (talk: the app then watches for calls). Merged and sent only when
+// something changed.
 let reported = {}
 export function reportDesktopState(patch) {
   if (!bridge) return
