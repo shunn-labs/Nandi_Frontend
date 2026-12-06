@@ -1007,10 +1007,11 @@ kbd {
   display: flex; align-items: flex-end; gap: 12px;
   pointer-events: none;
 }
-/* With nothing on the stage the captions float centred above the bar, where
-   they always were; with windows up they join the dock row. */
+/* With nothing on the stage the captions float centred above the bar: above
+   whatever is in it (the chat bar, or the taller voice panel), never over it.
+   ChatView's CAPTION_GAP is this gap. With windows up they join the dock row. */
 .dock__rest {
-  position: absolute; left: 4px; right: 8px; bottom: 70px;
+  position: absolute; left: 4px; right: 8px; bottom: calc(100% + 18px);
   display: flex; align-items: flex-end; gap: 14px; min-width: 0;
 }
 .screen--stage .dock__rest { position: static; flex: 1; }

@@ -33,6 +33,11 @@ import React, { useEffect, useRef } from 'react'
  *                 60 level updates a second don't re-render React.
  *   anchorRefs    elements kept just under the core in the middle (hint, job
  *                 pill); their `top` is set here as the core moves
+ *   bottomTakenRef  optional ref: how many pixels at the bottom of the canvas the
+ *                 dock and the captions above it take. In the middle the core and
+ *                 its pill stay clear of them (it moves up, and only shrinks if
+ *                 that is not enough) — the voice panel is much taller than the
+ *                 chat bar, and the captions float above whichever is there.
  *   onActivate    called when the core itself is clicked (centre / ambient;
  *                 when docked the slot is a button of its own)
  */
@@ -69,6 +74,32 @@ function fibonacciSphere(n) {
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 
+// Under the core in the middle: the gap above the pill (anchor top, below), the pill itself
+// (JobStrip, 32 px) and a gap under it. The drawn radius breathes up to this much over the
+// target one (draw), and this much room is kept above the core.
+const PILL_SPACE = 18 + 32 + 10
+const BREATH = 1.04
+const TOP_ROOM = 10
+const MIN_CENTER_R = 36
+
+/** Where the core sits in the middle of a w × h canvas whose bottom `taken` pixels are the dock
+ *  and the captions: { y, r }. Its usual place when everything fits; else higher, and smaller
+ *  only when higher is not enough. */
+function centerPlace(w, h, taken) {
+  let r = clamp(Math.min(w, h) * 0.15, 56, 126)
+  let y = h * 0.42
+  if (!(taken > 0)) return { y, r }
+  const limit = h - taken                                 // the pill must end above this
+  const below = (rr) => rr * BREATH * 1.5 + PILL_SPACE    // from the centre to under the pill
+  if (y + below(r) <= limit) return { y, r }
+  y = Math.max(r * BREATH + TOP_ROOM, limit - below(r))
+  if (y + below(r) > limit) {
+    r = Math.max(MIN_CENTER_R, Math.min(r, (limit - TOP_ROOM - PILL_SPACE) / (2.5 * BREATH)))
+    y = Math.max(r * BREATH + TOP_ROOM, limit - below(r))
+  }
+  return { y, r }
+}
+
 function readColours() {
   const cs = getComputedStyle(document.documentElement)
   const rgb = (name, fallback) => {
@@ -82,12 +113,12 @@ function readColours() {
   }
 }
 
-export default function Core({ state, mode = 'center', dockRef, amplitudeRef, anchorRefs, onActivate }) {
+export default function Core({ state, mode = 'center', dockRef, amplitudeRef, anchorRefs, bottomTakenRef, onActivate }) {
   const canvasRef = useRef(null)
   // Everything the animation loop reads lives in refs, so props can change
   // without restarting the loop.
   const propsRef = useRef({})
-  propsRef.current = { state, mode, dockRef, amplitudeRef, anchorRefs }
+  propsRef.current = { state, mode, dockRef, amplitudeRef, anchorRefs, bottomTakenRef }
   const geomRef = useRef({ x: 0, y: 0, r: 0 })
 
   useEffect(() => {
@@ -151,7 +182,7 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
       let tx = w / 2, ty, tr
       if (p.mode === 'ambient') { ty = h * 0.4; tr = clamp(Math.min(w, h) * 0.17, 60, 140) }
       else if (DOCKED.has(p.mode) && slot) { tx = slot.x; ty = slot.y; tr = Math.max(10, Math.min(slot.w, slot.h) * 0.34) }
-      else { ty = h * 0.42; tr = clamp(Math.min(w, h) * 0.15, 56, 126) }
+      else { const c = centerPlace(w, h, p.bottomTakenRef?.current || 0); ty = c.y; tr = c.r }
       if (!sim.init) Object.assign(sim, { x: tx, y: ty, r: tr, init: true })
       sim.x += (tx - sim.x) * k; sim.y += (ty - sim.y) * k; sim.r += (tr - sim.r) * k
       geomRef.current = { x: sim.x, y: sim.y, r: sim.r }

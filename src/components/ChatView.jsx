@@ -103,6 +103,11 @@ const DOCK_HOLD_MS = 1500
 
 const NARROW_QUERY = '(max-width: 820px)'
 
+// The captions float this far above the dock (App.css .dock__rest), and the core keeps room for at
+// least this much caption (an echo line and three lines of reply) once there is one.
+const CAPTION_GAP = 18
+const CAPTION_ROOM = 104
+
 /** True while `on`, and for `ms` after it turns off. */
 function useHeld(on, ms) {
   const [held, setHeld] = useState(on)
@@ -305,6 +310,10 @@ export default function ChatView({ onLogout }) {
   const hintRef = useRef(null)
   const stripRef = useRef(null)
   const coreAnchors = useMemo(() => [hintRef, stripRef], [])
+  // The captions' box (the dock's floating part), and how many pixels at the bottom of the main
+  // area the dock and the captions above it take: the core keeps itself and its pill clear of them.
+  const restRef = useRef(null)
+  const bottomTakenRef = useRef(0)
   const dragCountRef = useRef(0)
   const lastEscRef = useRef(0)
 
@@ -1279,11 +1288,25 @@ export default function ChatView({ onLogout }) {
   // The dock's height, for the stage's bottom edge. Written straight to a CSS
   // variable: it changes with the bar (voice mode, attachments), and a React
   // state per change would re-render the whole screen.
+  // The same measure tells the core how much of the bottom is taken: the dock, and the captions
+  // floating above it (the voice panel is more than twice as tall as the chat bar). Once there is
+  // a caption its box is kept even while it is faded, and counted as at least three lines, so the
+  // core does not move with every exchange.
   useEffect(() => {
     const dock = dockRef.current, main = mainRef.current
     if (!dock || !main) return undefined
-    const ro = new ResizeObserver(() => main.style.setProperty('--dock-h', `${Math.ceil(dock.offsetHeight)}px`))
+    const measure = () => {
+      main.style.setProperty('--dock-h', `${Math.ceil(dock.offsetHeight)}px`)
+      const rest = restRef.current
+      const dockTop = dock.getBoundingClientRect().top
+      const captionH = rest && rest.offsetHeight ? Math.max(rest.offsetHeight, CAPTION_ROOM) : 0
+      const top = captionH ? dockTop - CAPTION_GAP - captionH : dockTop
+      bottomTakenRef.current = Math.max(0, Math.ceil(main.getBoundingClientRect().bottom - top))
+    }
+    const ro = new ResizeObserver(measure)
     ro.observe(dock)
+    ro.observe(main)
+    if (restRef.current) ro.observe(restRef.current)
     return () => ro.disconnect()
   }, [])
 
@@ -1608,7 +1631,8 @@ export default function ChatView({ onLogout }) {
 
       <main className="screen__main" ref={mainRef}>
         <Core state={coreState} mode={coreMode} dockRef={globeRef}
-          amplitudeRef={voiceLevelRef} anchorRefs={coreAnchors} onActivate={globeTap} />
+          amplitudeRef={voiceLevelRef} anchorRefs={coreAnchors} bottomTakenRef={bottomTakenRef}
+          onActivate={globeTap} />
 
         <Stage ref={stageRef} items={items} renderContent={renderContent} onClose={closeCard}
           onClear={clearStage} narrow={narrow} onArrangedChange={setArranged}
@@ -1655,7 +1679,7 @@ export default function ChatView({ onLogout }) {
               aria-label={speaking ? 'Stop Nandi talking' : 'Talk to Nandi'}
               title={speaking ? 'Stop talking (Space)' : 'Talk (or hold Space)'} />
 
-            <div className="dock__rest">
+            <div className="dock__rest" ref={restRef}>
               <Captions caption={caption} hold={!!pending || speaking || voiceBusy} docked={stageMode && !narrow} />
               {stageMode && (
                 <div className="dock__end">
