@@ -33,8 +33,10 @@ const SCHEME_ICON = {
  *            while something needs to be (this device's mic is being shared)
  * assistant  optional (the desktop app, or a browser that keeps voice mode on):
  *            { listening, auto, onToggle } — the "Hey Nandi" switch next to the menu
+ * speak      optional { on, onToggle } — the Speak switch, just before it: may Nandi
+ *            speak first on this device ("Nandi may speak first" in Settings)
  */
-export default function TopBar({ coreState, menuItems, scheme, onScheme, notice, assistant }) {
+export default function TopBar({ coreState, menuItems, scheme, onScheme, notice, assistant, speak }) {
   const time = useClock()
   const [open, setOpen] = useState(false)
   const menuRef = useRef(null)
@@ -74,6 +76,22 @@ export default function TopBar({ coreState, menuItems, scheme, onScheme, notice,
             </button>
           ))}
         </div>
+        {speak && (
+          <button
+            className={`icon-btn speak-toggle${speak.on ? ' speak-toggle--on' : ''}`}
+            onClick={speak.onToggle}
+            aria-pressed={speak.on}
+            aria-label={speak.on ? 'Speak is on: stop Nandi speaking first here' : 'Speak is off: let Nandi speak first here'}
+            title={speak.on ? 'Speak: Nandi may speak first on this device' : 'Speak is off: Nandi only shows cards here'}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z" />
+              {speak.on
+                ? <path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" />
+                : <path d="M16 9.5l5 5M21 9.5l-5 5" />}
+            </svg>
+          </button>
+        )}
         {assistant && (
           <button
             className={`icon-btn assistant-toggle${assistant.listening ? ' assistant-toggle--on' : ''}${assistant.auto ? ' assistant-toggle--auto' : ''}`}

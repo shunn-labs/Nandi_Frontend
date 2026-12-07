@@ -19,6 +19,12 @@ const READ_MAX_MS = 120000
 export const MEDIA_MS = 90000
 // An answered prompt, and a finished job: their outcome stays readable this long.
 const DONE_PROMPT_MS = 4000
+// Talk mode: a card Nandi is saying out loud somewhere keeps its window, with
+// "Got it", until the talk is over — 10 minutes at most, the brain's own limit,
+// so an old one from the backlog never stays pinned — then shows how it ended
+// ("Answered on Phone") this long.
+const TALK_MAX_MS = 10 * 60 * 1000
+const TALK_DONE_MS = 8000
 const DONE_JOB_MS = 60000
 
 /** Reading time for a text window. */
@@ -28,6 +34,9 @@ export function readingMs(text) {
 }
 
 const time = (ts) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+/** A notification whose talk is still going on (talk mode): no answer, no fallback yet. */
+const talking = (m) => !!m.talkId && !m.talkOutcome && Date.now() - m.ts < TALK_MAX_MS
 
 // What a vision window shows under its title: what it is and where it comes
 // from (the stream id, or the camera a snapshot was taken from).
@@ -125,12 +134,16 @@ export default function useStageItems({ boxes, aspects, messages, hidden }) {
           closeMs: running ? undefined : DONE_JOB_MS, closeFrom: running ? undefined : (m.doneAt || undefined),
           closeAfterSpeech: false,
         })
-      } else if (m.role === 'notification' && (m.fileIds.length > 0 || needsPanel(m.body, []) || m.reopenedAt)) {
+      } else if (m.role === 'notification'
+          && (m.fileIds.length > 0 || needsPanel(m.body, []) || m.reopenedAt || (m.talkId && (m.talkOutcome || talking(m))))) {
         // A short one only toasts; reopened from the transcript, it gets its card too.
+        const long = m.fileIds.length > 0 || needsPanel(m.body, []) || m.reopenedAt
+        const open = talking(m)
         add({
           id: m.id, at: m.reopenedAt || m.ts, type: 'notification', kind: 'panel', alert: m.level === 'error', title: m.title,
           source: `${cardLabel(m).toLowerCase()} · ${time(m.ts)}`, aspect: undefined, data: m,
-          closeMs: readingMs(`${m.title} ${m.body}`), closeFrom: undefined, closeAfterSpeech: true,
+          closeMs: open ? undefined : long ? readingMs(`${m.title} ${m.body}`) : TALK_DONE_MS,
+          closeFrom: open ? undefined : m.talkOutcome?.at, closeAfterSpeech: !open,
         })
       } else if (answers.has(m)) {
         add({

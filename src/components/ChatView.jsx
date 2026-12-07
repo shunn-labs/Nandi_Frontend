@@ -36,7 +36,8 @@ import {
   VOICE_WAKE_EVENT, getSpeakFirst, setSpeakFirst, getVoiceKeep, setVoiceKeep, getWakeEnabled,
 } from '../lib/voicePrefs.js'
 import { playChime } from '../lib/chime.js'
-import { onUiFrame, sendDisplay, sendFeedback } from '../lib/clientControl.js'
+import { onUiFrame, sendDisplay, sendFeedback, serverHas, onServerFeatures } from '../lib/clientControl.js'
+import { createTalkClient } from '../lib/talk.js'
 import { setPresence, refreshPresence, needsTap, onNeedsTap } from '../lib/presence.js'
 import { watchPermission } from '../lib/mediaPermission.js'
 import { markNotificationsRead } from '../lib/filesApi.js'
@@ -51,6 +52,7 @@ import { micStreamId, publishMic } from '../lib/audioStreams.js'
 import { getDeviceName } from '../lib/clientId.js'
 import {
   isDesktop, desktop, appInFront, onWindowState, onDesktopCommand, getDesktopSettings, setDesktopSetting, reportDesktopState,
+  getDesktopDnd, onDesktopDnd,
 } from '../lib/desktop.js'
 import { PHASE } from '../lib/voicePhase.js'
 import DesktopPopup from './desktop/DesktopPopup.jsx'
@@ -102,6 +104,11 @@ const DOUBLE_ESC_MS = 600
 const DOCK_HOLD_MS = 1500
 
 const NARROW_QUERY = '(max-width: 820px)'
+
+// The captions float this far above the dock (App.css .dock__rest), and the core keeps room for at
+// least this much caption (an echo line and three lines of reply) once there is one.
+const CAPTION_GAP = 18
+const CAPTION_ROOM = 104
 
 /** True while `on`, and for `ms` after it turns off. */
 function useHeld(on, ms) {
@@ -276,6 +283,11 @@ export default function ChatView({ onLogout }) {
   // uses the mic). Until the app's settings arrive nothing starts.
   const [desktopPaused, setDesktopPaused] = useState(null)
   const [autoPaused, setAutoPaused] = useState(false)
+  // Do Not Disturb as the app sees it: { dnd: GNOME's switch (null elsewhere), call: another app on the mic }.
+  const [desktopDnd, setDesktopDnd] = useState(null)
+  // Talk mode is on for this socket (the brain said so in `registered.features`).
+  const [talkOn, setTalkOn] = useState(() => serverHas('talk'))
+  useEffect(() => onServerFeatures(() => setTalkOn(serverHas('talk'))), [])
   const [appFront, setAppFront] = useState(() => !isDesktop || appInFront())
   const [popupIds, setPopupIds] = useState(() => new Set())
   const shownInPopupRef = useRef(new Set())
@@ -305,6 +317,10 @@ export default function ChatView({ onLogout }) {
   const hintRef = useRef(null)
   const stripRef = useRef(null)
   const coreAnchors = useMemo(() => [hintRef, stripRef], [])
+  // The captions' box (the dock's floating part), and how many pixels at the bottom of the main
+  // area the dock and the captions above it take: the core keeps itself and its pill clear of them.
+  const restRef = useRef(null)
+  const bottomTakenRef = useRef(0)
   const dragCountRef = useRef(0)
   const lastEscRef = useRef(0)
 
@@ -396,7 +412,8 @@ export default function ChatView({ onLogout }) {
   // ── Speaking ───────────────────────────────────────────
   // onDone(outcome): optional, told how the line ended ('ended' = said to the
   // end; see ttsPlayer) — also when a newer line cut it off.
-  const say = useCallback((text, onDone) => {
+  // options.onStart(): when the first sound plays (talk mode reports `speaking` then).
+  const say = useCallback((text, onDone, { onStart } = {}) => {
     const token = ++sayTokenRef.current
     setTtsSpeaking(true)
     speak(
@@ -409,7 +426,7 @@ export default function ChatView({ onLogout }) {
         }
         try { onDone?.(outcome) } catch (err) { console.warn('[tts] after-speech step failed:', err) }
       },
-      { onBlocked: () => toast('Sound is blocked', 'Click anywhere on the page once so Nandi can speak.') },
+      { onBlocked: () => toast('Sound is blocked', 'Click anywhere on the page once so Nandi can speak.'), onStart },
     )
   }, [toast])
 
@@ -472,6 +489,62 @@ export default function ChatView({ onLogout }) {
     a.timer = null
     a.queue = []
   }, [])
+
+  // ── Talk mode (lib/talk.js) ────────────────────────────
+  // With talk mode on (the brain said "talk" when this screen registered) the
+  // brain sends ONE device at a time a line to say (talk_say) and then listens
+  // there for the owner's answer; cards never speak by themselves then (they
+  // come with speak:false), so the alert queue above only serves older brains.
+  // The client reads everything through refs, so it is made once.
+  const voiceStateRef = useRef('idle')
+  voiceStateRef.current = voiceState
+  const sayRef = useRef(say)
+  sayRef.current = say
+  const dndRef = useRef(null)
+  dndRef.current = desktopDnd
+  const micDeniedRef = useRef(false)
+  const talkRef = useRef(null)
+  if (!talkRef.current) {
+    talkRef.current = createTalkClient({
+      speak: (text, { onStart, onEnd }) => {
+        // Her own line must not wake her: the wake word is deaf while it plays.
+        voiceCtlRef.current?.holdWake?.(true)
+        sayRef.current(text, (outcome) => {
+          voiceCtlRef.current?.holdWake?.(false)
+          onEnd(outcome)
+        }, { onStart })
+        return { stop: () => stopSpeech() }
+      },
+      listen: (seconds, cb) => {
+        const ctl = voiceCtlRef.current
+        if (!voiceOpenRef.current || !ctl?.listenFor || !ctl.listenFor(seconds, cb)) return null
+        return { stop: () => voiceCtlRef.current?.cancelListen?.() }
+      },
+      // In a voice turn (with an open mic, only once a turn is under way), Nandi
+      // already talking here, or dictation: the talk waits until that ends.
+      isBusy: () => {
+        if (isSpeechBusy() || micPhaseRef.current !== 'idle') return true
+        if (!voiceOpenRef.current) return false
+        const state = voiceStateRef.current
+        if (state === 'thinking' || state === 'speaking') return true
+        const phase = voicePhaseRef.current
+        return phase !== null && phase !== PHASE.SLEEPING && phase !== PHASE.OPEN
+      },
+      blockedReason: () => {
+        if (!getSpeakFirst()) return 'speak_off'
+        if (dndRef.current?.call) return 'in_call'
+        if (dndRef.current?.dnd === true) return 'dnd'
+        if (micDeniedRef.current) return 'no_mic'
+        return ''
+      },
+      send: (frame) => sendDisplay(frame),
+    })
+  }
+  useEffect(() => () => talkRef.current?.dispose(), [])
+  // The microphone refused for this site: a talk could not hear the answer here.
+  useEffect(() => watchPermission('microphone', (state) => { micDeniedRef.current = state === 'denied' }), [])
+  // Whatever kept this screen busy just ended: a waiting talk starts now, not on its next look.
+  useEffect(() => { talkRef.current?.poke() }, [voiceState, voicePhase, ttsSpeaking, micPhase])
 
   // Nandi's clips playing on this screen (speak tool) count as her talking.
   useEffect(() => onClipTalking(setClipSpeaking), [])
@@ -781,6 +854,23 @@ export default function ChatView({ onLogout }) {
         toast(`${cardLabel(ev)} · ${ev.title}`, ev.text === ev.title ? '' : ev.text.slice(ev.title.length + 3))
         break
       }
+      // Talk mode: a line for this device to say and listen after; its cancel; its end.
+      case 'talk_say':
+        if (serverHas('talk')) talkRef.current?.say(f)
+        break
+      case 'talk_cancel':
+        talkRef.current?.cancel(f)
+        break
+      case 'talk_closed': {
+        talkRef.current?.closed(f)
+        // The card says how it ended ("Answered on Phone"); "Got it" goes.
+        const outcome = { outcome: asText(f.outcome), by: asText(f.by), via: asText(f.via), at: Date.now() }
+        const nid = asText(f.notification_id)
+        const tid = asText(f.talk_id)
+        setMessages(prev => prev.map(m => (m.role === 'notification'
+          && ((nid && m.notificationId === nid) || (tid && m.talkId === tid)) ? { ...m, talkOutcome: outcome } : m)))
+        break
+      }
       default:
     }
   }), [armReplyTimer, toast, say, closeCards, queueAlert])
@@ -925,6 +1015,9 @@ export default function ChatView({ onLogout }) {
   // short spoken line was said, so a long one opens in its own window.
   // `id` is the turn's request id at the brain: what feedback on the answer points at.
   const handleVoiceTurn = useCallback(({ id, user, reply, status }) => {
+    // Another device of his answered the same "Hey Nandi" (the brain's wake referee): it shows the
+    // turn, this one shows nothing.
+    if (status === 'duplicate') return
     const ts = Date.now()
     const added = []
     if (user) added.push({ role: 'user', text: user, ts, voice: true })
@@ -1060,6 +1153,15 @@ export default function ChatView({ onLogout }) {
   // the same descriptor object, so only windows that changed re-render.
   const items = useStageItems({ boxes: vision.boxes, aspects, messages, hidden })
 
+  // "Got it" on a card Nandi says (or said) out loud: the brain closes the talk
+  // everywhere, and a line still playing or listening here stops at once.
+  const handleTalkAck = useCallback((msg) => {
+    if (!msg?.talkId) return
+    const sent = sendDisplay({ type: 'talk_ack', talk_id: msg.talkId })
+    if (sent) talkRef.current?.ackedHere(msg.talkId)
+    setMessages(prev => prev.map(m => (m.id === msg.id ? { ...m, talkAck: sent ? 'sent' : 'failed' } : m)))
+  }, [])
+
   // A window's body. Every handler here is stable, so this function is too,
   // and a window's body is rebuilt only when its own item changes.
   const renderBody = useCallback((item) => {
@@ -1069,11 +1171,11 @@ export default function ChatView({ onLogout }) {
       case 'plan': return <PlanCard msg={m} onAnswer={handlePromptAnswer} onChange={handlePlanChange} />
       case 'prompt': return <PromptCard msg={m} onAnswer={handlePromptAnswer} />
       case 'job': return <ActivityCard item={m} onStop={handleStopTask} />
-      case 'notification': return <NotificationCard msg={m} onFeedback={handleFeedback} />
+      case 'notification': return <NotificationCard msg={m} onFeedback={handleFeedback} onTalkAck={handleTalkAck} />
       case 'answer': return <AnswerCard msg={m} onFeedback={handleFeedback} />
       default: return null
     }
-  }, [handleVisionCapture, handlePromptAnswer, handlePlanChange, handleStopTask, setAspect, handleFeedback])
+  }, [handleVisionCapture, handlePromptAnswer, handlePlanChange, handleStopTask, setAspect, handleFeedback, handleTalkAck])
 
   // On the stage. While the desktop pop-up shows a window's content, the stage
   // shows a placeholder instead (one player, one stream at a time).
@@ -1150,13 +1252,24 @@ export default function ChatView({ onLogout }) {
         case 'wake': wakeFromDesktop(); break
         case 'mic-busy': setAutoPaused(!!c.busy); break
         case 'restart-voice': if (voiceOpenRef.current) closeVoice(); break     // the effect below opens it again
+        case 'speak': changeSpeakFirst(!!c.on); break                            // the tray's Speak switch
         default:
       }
     })
     const offWindow = onWindowState((st) => setAppFront(st.visible && st.focused))
     setAppFront(appInFront())
     return () => { alive = false; offCommand(); offWindow() }
-  }, [wakeFromDesktop, closeVoice])
+  }, [wakeFromDesktop, closeVoice, changeSpeakFirst])
+
+  // Do Not Disturb as the app sees it (talk mode sends no talk here meanwhile):
+  // GNOME's switch, or another app using the mic (a call). An older app says nothing.
+  useEffect(() => {
+    if (!isDesktop) return undefined
+    let alive = true
+    getDesktopDnd().then((d) => { if (alive && d && typeof d === 'object') setDesktopDnd(d) })
+    const off = onDesktopDnd((d) => setDesktopDnd(d && typeof d === 'object' ? d : null))
+    return () => { alive = false; off() }
+  }, [])
 
   // "Keep voice mode on" (a browser) needs two things the desktop app does not:
   // the microphone already allowed — it is never asked for from here — and the
@@ -1224,6 +1337,13 @@ export default function ChatView({ onLogout }) {
   useEffect(() => {
     setPresence({ voice: voiceWord, can_listen: canListen, hold: voiceAwake })
   }, [voiceWord, canListen, voiceAwake])
+  // Talk mode also hears this device's Listen switch (voice mode on and not muted; the
+  // desktop app: listening not paused) and Do Not Disturb (the desktop app only).
+  const listenOn = (isDesktop ? desktopPaused === false : voiceOpen) && !voiceMuted
+  const dndOn = !!desktopDnd && (desktopDnd.dnd === true || desktopDnd.call === true)
+  useEffect(() => {
+    setPresence({ listen_on: listenOn, dnd: dndOn })
+  }, [listenOn, dndOn])
   useEffect(() => () => setPresence({ voice: 'off', can_listen: false, hold: false }), [])
   useEffect(() => {
     setSoundNeedsTap(needsTap())          // a tap between the first render and this is not missed
@@ -1246,8 +1366,10 @@ export default function ChatView({ onLogout }) {
       paused: !!desktopPaused,
       autoPaused: !desktopPaused && autoPaused,
       connected,
+      speakOn: speakFirst,        // the tray's Speak switch shows it
+      talk: talkOn,               // the app then watches for calls (another app using the mic)
     })
-  }, [voiceOpen, voicePhase, voiceState, desktopPaused, autoPaused, connected])
+  }, [voiceOpen, voicePhase, voiceState, desktopPaused, autoPaused, connected, speakFirst, talkOn])
 
   const openAppAt = useCallback((itemId) => {
     desktop?.showMain()
@@ -1279,11 +1401,25 @@ export default function ChatView({ onLogout }) {
   // The dock's height, for the stage's bottom edge. Written straight to a CSS
   // variable: it changes with the bar (voice mode, attachments), and a React
   // state per change would re-render the whole screen.
+  // The same measure tells the core how much of the bottom is taken: the dock, and the captions
+  // floating above it (the voice panel is more than twice as tall as the chat bar). Once there is
+  // a caption its box is kept even while it is faded, and counted as at least three lines, so the
+  // core does not move with every exchange.
   useEffect(() => {
     const dock = dockRef.current, main = mainRef.current
     if (!dock || !main) return undefined
-    const ro = new ResizeObserver(() => main.style.setProperty('--dock-h', `${Math.ceil(dock.offsetHeight)}px`))
+    const measure = () => {
+      main.style.setProperty('--dock-h', `${Math.ceil(dock.offsetHeight)}px`)
+      const rest = restRef.current
+      const dockTop = dock.getBoundingClientRect().top
+      const captionH = rest && rest.offsetHeight ? Math.max(rest.offsetHeight, CAPTION_ROOM) : 0
+      const top = captionH ? dockTop - CAPTION_GAP - captionH : dockTop
+      bottomTakenRef.current = Math.max(0, Math.ceil(main.getBoundingClientRect().bottom - top))
+    }
+    const ro = new ResizeObserver(measure)
     ro.observe(dock)
+    ro.observe(main)
+    if (restRef.current) ro.observe(restRef.current)
     return () => ro.disconnect()
   }, [])
 
@@ -1604,11 +1740,13 @@ export default function ChatView({ onLogout }) {
         assistant={isDesktop && desktopPaused !== null
           ? { listening: !desktopPaused && !autoPaused, auto: !desktopPaused && autoPaused, onToggle: () => setListening(!!desktopPaused) }
           : keepOn ? { listening: voiceOpen, auto: false, onToggle: toggleListening }
-          : undefined} />
+          : undefined}
+        speak={{ on: speakFirst, onToggle: () => changeSpeakFirst(!speakFirst) }} />
 
       <main className="screen__main" ref={mainRef}>
         <Core state={coreState} mode={coreMode} dockRef={globeRef}
-          amplitudeRef={voiceLevelRef} anchorRefs={coreAnchors} onActivate={globeTap} />
+          amplitudeRef={voiceLevelRef} anchorRefs={coreAnchors} bottomTakenRef={bottomTakenRef}
+          onActivate={globeTap} />
 
         <Stage ref={stageRef} items={items} renderContent={renderContent} onClose={closeCard}
           onClear={clearStage} narrow={narrow} onArrangedChange={setArranged}
@@ -1655,7 +1793,7 @@ export default function ChatView({ onLogout }) {
               aria-label={speaking ? 'Stop Nandi talking' : 'Talk to Nandi'}
               title={speaking ? 'Stop talking (Space)' : 'Talk (or hold Space)'} />
 
-            <div className="dock__rest">
+            <div className="dock__rest" ref={restRef}>
               <Captions caption={caption} hold={!!pending || speaking || voiceBusy} docked={stageMode && !narrow} />
               {stageMode && (
                 <div className="dock__end">

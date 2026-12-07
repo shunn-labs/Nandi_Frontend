@@ -22,6 +22,16 @@
 //  touch, the wheel. The idle clock ChatView keeps for ambient mode is not
 //  that — it is also reset when Nandi herself does something.
 //
+//  Talk mode (the brain answered `registered` with "talk"): the frame also
+//  carries this device's own switches and whether it may be disturbed, and
+//  can_speak then means only "this device can play sound now" (a busy device
+//  is still a candidate: the brain sees `voice` and the talk waits):
+//
+//    speak_on    the Speak switch ("Nandi may speak first")
+//    listen_on   the Listen switch (voice mode / the wake word on, not muted;
+//                the desktop app: listening not paused)
+//    dnd         Do Not Disturb or a call (the desktop app); a browser says false
+//
 //  An older brain ignores all of it: unknown register fields, unknown frame type.
 //  Nothing here may throw into the socket: a failure is logged once, then skipped.
 // ═══════════════════════════════════════════════════════════
@@ -29,9 +39,9 @@
 import { isDesktop, windowState, onWindowState } from './desktop.js'
 import { getSpeakFirst } from './voicePrefs.js'
 
-const FEATURES = ['presence', 'speak_flag', 'feedback']
+const FEATURES = ['presence', 'speak_flag', 'feedback', 'talk', 'wake_claim']
 // A change in one of these sends a frame. Never last_input_s on its own.
-const TRIGGERS = ['visible', 'focused', 'app_front', 'voice', 'can_speak', 'can_listen']
+const TRIGGERS = ['visible', 'focused', 'app_front', 'voice', 'can_speak', 'can_listen', 'speak_on', 'listen_on', 'dnd']
 const DEBOUNCE_MS = 2000
 const IDLE_MS = 60000
 // Input events arrive in bursts (a scroll, a sentence typed): look again at
@@ -111,7 +121,9 @@ export function registerFields() {
 // ── the presence frame ───────────────────────────────────────────────────
 
 let sender = null                                   // frame → true when it went out (clientControl's sendDisplay)
-const app = { voice: 'off', can_listen: false, hold: false }   // what the voice UI last said (setPresence)
+// What the voice UI last said (setPresence); listen_on and dnd matter in talk mode only.
+const app = { voice: 'off', can_listen: false, hold: false, listen_on: false, dnd: false }
+let talkOn = false                                  // the brain switched talk mode on for this socket
 let lastInputAt = 0                                 // the last real input, ms; 0 = none since the page loaded
 let lastCheckAt = 0
 let blocked = false                                 // the browser refused to play Nandi's voice (until the next tap)
@@ -144,16 +156,25 @@ function current() {
   const win = isDesktop ? windowState() : null
   const visible = win ? !!win.visible : !gone && !document.hidden
   const focused = win ? !!win.focused : document.hasFocus()
+  const playable = !blocked && Date.now() >= failedUntil && (!handheld || visible)
   const now = {
     visible,
     focused,
     voice: app.voice,
-    // The desktop app may always play sound; a browser only once the page has been used.
-    // Not while her voice just failed here, nor while a voice conversation here is
-    // awake: an alert would only wait (and might never be said), so the brain looks elsewhere.
-    can_speak: getSpeakFirst() && !blocked && !app.hold && Date.now() >= failedUntil
-      && (isDesktop || userActive() === true) && (!handheld || visible),
+    // Talk mode: only "can play sound now". The switches go separately, and a busy
+    // device is still a candidate (the talk waits for the conversation to end).
+    // Otherwise: the desktop app may always play sound; a browser only once the page
+    // has been used. Not while her voice just failed here, nor while a voice
+    // conversation here is awake: an alert would only wait (and might never be
+    // said), so the brain looks elsewhere.
+    can_speak: talkOn ? playable
+      : getSpeakFirst() && playable && !app.hold && (isDesktop || userActive() === true),
     can_listen: app.can_listen,
+  }
+  if (talkOn) {
+    now.speak_on = getSpeakFirst()
+    now.listen_on = app.listen_on
+    now.dnd = app.dnd
   }
   if (win) now.app_front = visible && focused
   return now
@@ -180,7 +201,11 @@ function check() {
   const hid = sent.visible === true && !now.visible
   const mute = sent.can_speak === true && !now.can_speak
   const deaf = !now.visible && sent.can_listen === true && !now.can_listen
-  if (hid || mute || deaf) {
+  // Talk mode: a switch turned off, or Do Not Disturb on, goes at once too, so no
+  // talk is sent here meanwhile.
+  const off = (sent.speak_on === true && now.speak_on === false) || (sent.listen_on === true && now.listen_on === false)
+    || (sent.dnd === false && now.dnd === true)
+  if (hid || mute || deaf || off) {
     sendNow()
     return
   }
@@ -203,16 +228,32 @@ export function sendPresence() {
 
 /**
  * What the voice UI knows: { voice: 'off'|'asleep'|'listening'|'speaking', can_listen: bool,
- * hold: bool }. `hold`: a voice conversation here is awake (or answering), so an alert
- * chosen for this screen to speak would only wait: can_speak is false meanwhile.
+ * hold: bool, listen_on: bool, dnd: bool }. `hold`: a voice conversation here is awake (or
+ * answering), so an alert chosen for this screen to speak would only wait: can_speak is
+ * false meanwhile (not in talk mode). listen_on / dnd: see the header (talk mode only).
  */
 export function setPresence(patch) {
   guard(() => {
     if (typeof patch?.voice === 'string') app.voice = patch.voice
     if (typeof patch?.can_listen === 'boolean') app.can_listen = patch.can_listen
     if (typeof patch?.hold === 'boolean') app.hold = patch.hold
+    if (typeof patch?.listen_on === 'boolean') app.listen_on = patch.listen_on
+    if (typeof patch?.dnd === 'boolean') app.dnd = patch.dnd
     check()
   })
+}
+
+/**
+ * What the brain switched on for this socket (clientControl, on `registered`): with
+ * "talk" in it the frame changes as the header says. Called before the first frame.
+ */
+export function setServerFeatures(list) {
+  guard(() => { talkOn = Array.isArray(list) && list.includes('talk') })
+}
+
+/** Talk mode is on for this screen (the brain said so when it registered). */
+export function talkMode() {
+  return talkOn
 }
 
 /** Something this frame depends on changed elsewhere (the "Nandi may speak first" switch). */

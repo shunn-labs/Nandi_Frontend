@@ -139,6 +139,7 @@ export default function DesktopSettings() {
         </label>
         <select id="desk-server" className="settings-select" value={s.server} onChange={(e) => set('server', e.target.value)}>
           <option value="production">Production</option>
+          <option value="staging">Staging</option>
           <option value="local">This PC (development)</option>
           <option value="custom">Other address</option>
         </select>

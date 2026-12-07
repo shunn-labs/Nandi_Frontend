@@ -4,6 +4,7 @@ import {
   VOICE_WAKE_EVENT, getBeepsEnabled, getFollowupSeconds, getVoiceDuplex, getVoiceLang, getWakeEnabled, getWakeThreshold,
 } from '../lib/voicePrefs.js'
 import { forgottenPermissionHint } from '../lib/mediaPermission.js'
+import { claimWake } from '../lib/clientControl.js'
 import { IconMic, IconMicOff, IconSend } from './Icons.jsx'
 import MicWave from './MicWave.jsx'
 
@@ -93,7 +94,9 @@ function hintFor(state, muted, phase, wakeReady, secondsLeft) {
  *                                         not even the wake word); false again when voice mode ends
  *   onAudioBlocked(blocked)               optional: the browser will not play Nandi's voice until a tap
  *   micLevelRef                           optional ref that also gets the user's mic level (0..1)
- *   controlRef                            optional ref filled with { wake(), sendText(text), resumeAudio() }
+ *   controlRef                            optional ref filled with { wake(), sendText(text), resumeAudio(),
+ *                                         listenFor(seconds, cb), cancelListen(), holdWake(on) } (the last
+ *                                         three: talk mode, see lib/wakeVoice.js)
  *   hidden                                keep the conversation, don't draw the panel (desktop app, or a
  *                                         browser that keeps voice mode on: while asleep, or while the
  *                                         pop-up shows it)
@@ -192,6 +195,8 @@ export default function VoiceMode({
       followupS: getFollowupSeconds(),
       beeps: getBeepsEnabled(),
       quietConnect: quietStartRef.current,
+      // A real "hey Nandi" asks the brain first whether this device answers (talk mode's referee).
+      claim: claimWake,
     })
     sessionRef.current = session
     session.connect({ lang: getVoiceLang(), duplex: getVoiceDuplex() })
@@ -225,6 +230,9 @@ export default function VoiceMode({
       wake: () => sessionRef.current?.wake(),
       sendText: (text) => !!sessionRef.current?.sendText(text),
       resumeAudio: () => sessionRef.current?.resumeAudio(),
+      listenFor: (seconds, cb) => !!sessionRef.current?.listenFor(seconds, cb),
+      cancelListen: () => sessionRef.current?.cancelListen(),
+      holdWake: (on) => sessionRef.current?.holdWake(on),
     }
     return () => { controlRef.current = null }
   }, [controlRef])
