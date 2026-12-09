@@ -25,6 +25,7 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
  * onMicPhase(phase)         'idle' | 'recording' | 'transcribing'
  * onVoiceMode()             opens voice mode (a live spoken conversation); the
  *                           mic button is one-shot dictation into this bar
+ * micBlocked()              optional: '' or why the mic may not start now (Live listens instead)
  * ref: focus(), toggleMic(), startMic(), stopMic(), cancelMic(),
  *      send() → true when something was sent (Enter pressed outside the text box)
  */
@@ -32,6 +33,7 @@ const ChatInput = forwardRef(function ChatInput({
   onSend,
   onMicPhase,
   onVoiceMode,
+  micBlocked,
 }, ref) {
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState([])
@@ -108,6 +110,8 @@ const ChatInput = forwardRef(function ChatInput({
   // ── Mic (STT) ───────────────────────────────────────────
   const startMic = async () => {
     if (phaseRef.current !== 'idle') return
+    const blocked = micBlocked?.()
+    if (blocked) { setMicError(blocked); return }
     if (isSpeechBusy()) stopSpeech()
     setMicError('')
     levelRef.current = 0
