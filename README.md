@@ -55,6 +55,34 @@ recordings: 90 % vs 0 % recall.
 - **Updating it:** copy the new `.onnx`/`.json` into a new versioned folder, and point `WAKE_MODEL_DIR` in
   `src/lib/wakeword/wakeListener.js` at it. The folder name is the cache-buster.
 
+## Live (the always-listening conversation agent on the PC)
+
+The **LIVE** button in the top bar turns on Nandi Live. Live is a separate service on the PC (repo
+`shunn-labs/Nandi_Conversation_Agent`); start it there with `bin/live serve`.
+- Live listens through the PC's own mic, all the time, and works out which lines are meant for Nandi.
+- Commands go to the brain **one at a time**, using this page's sign-in. Results land on this screen as usual.
+- Nandi tells the results in **one spoken report** at your next pause.
+
+This page is only Live's button and window:
+- The panel (top left) shows each heard line as "for Nandi", "ignored" or "skipped", what Nandi said, and the
+  tasks with their status. **Stop all** stops every task; **Off** turns Live off.
+- While Live is on, voice mode and the mic in the chat bar wait, and replies are shown but not read out.
+  Nandi has one voice and one ear.
+- An Allow/Deny card for Live's task is passed on to Live, so Nandi says once that she needs your OK.
+
+How it connects:
+- The page connects to `ws://127.0.0.1:8790/ws/live` only after LIVE is pressed. Set `VITE_LIVE_URL` to use
+  another address.
+- The connection works on the PC that runs Live. Live accepts only Nandi's own pages: `localhost:5173`,
+  `127.0.0.1:5173`, `dev.shunnlabs.in` and `app.shunnlabs.in`.
+- The page hands Live its own sign-in and brain address (`CHAT_WS`); Live keeps them in memory only.
+- A reload keeps Live going. If the page that turned Live on is gone for 10 s, Live stops listening.
+- Code: `src/lib/live.js` (tests: `live.test.js`) and `src/components/LivePanel.jsx`.
+- Chrome may ask once whether a shunnlabs.in page may reach apps on this device. Allow it for Live.
+- In the desktop app (`Nandi_Desktop_Assistant`), the tray's **Live conversation**, **Ctrl+Alt+L** and
+  `nandi --live` send the `live` desktop command; the page reports `live`, `liveListening` and `liveDown`
+  back for the tray.
+
 ## Microphone / camera permission
 
 A web page can't grant itself permission. The browser remembers it **per site (origin)**, across restarts and

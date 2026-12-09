@@ -19,6 +19,7 @@ import PlanCard from './PlanCard.jsx'
 import NotificationCard from './NotificationCard.jsx'
 import Feedback from './Feedback.jsx'
 import ActivityCard, { applyActivity } from './ActivityCard.jsx'
+import LivePanel from './LivePanel.jsx'
 import useVisionBoxes from '../hooks/useVisionBoxes.js'
 import useStageItems, { isImageBox, isLiveBox } from '../hooks/useStageItems.js'
 import { loadRecentConversation } from '../lib/conversationApi.js'
@@ -38,6 +39,7 @@ import {
 import { playChime } from '../lib/chime.js'
 import { onUiFrame, sendDisplay, sendFeedback, serverHas, onServerFeatures } from '../lib/clientControl.js'
 import { createTalkClient } from '../lib/talk.js'
+import { createLiveClient, DEFAULT_LIVE_URL } from '../lib/live.js'
 import { setPresence, refreshPresence, needsTap, onNeedsTap } from '../lib/presence.js'
 import { watchPermission } from '../lib/mediaPermission.js'
 import { markNotificationsRead } from '../lib/filesApi.js'
@@ -49,7 +51,8 @@ import {
 } from '../lib/messages.js'
 import { stripEmotionTag } from '../lib/emotionTag.js'
 import { micStreamId, publishMic } from '../lib/audioStreams.js'
-import { getDeviceName } from '../lib/clientId.js'
+import { getClientId, getDeviceName } from '../lib/clientId.js'
+import { CHAT_WS } from '../lib/endpoints.js'
 import {
   isDesktop, desktop, appInFront, onWindowState, onDesktopCommand, getDesktopSettings, setDesktopSetting, reportDesktopState,
   getDesktopDnd, onDesktopDnd,
@@ -182,6 +185,8 @@ function quiet(box) {
 const sameIds = (a, b) => a.size === b.size && [...a].every(x => b.has(x))
 // How long a desktop voice session that stopped with an error waits before trying again.
 const VOICE_RETRY_MS = 30000
+// Live was on in this tab: a reload follows it again (lib/live.js).
+const LIVE_KEY = 'nandi_live_on'
 
 const isTyping = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
 
@@ -409,11 +414,49 @@ export default function ChatView({ onLogout }) {
 
   useEffect(() => clearAllReplyTimers, [clearAllReplyTimers])
 
+  // ── Nandi Live (lib/live.js) ───────────────────────────
+  // Live listens through this PC's mic and hands commands to the brain itself;
+  // this page is its button and its window. While Live is on it is Nandi's only
+  // voice and ear here: voice mode stays closed, the mic in the bar waits, and
+  // replies are shown but not read out.
+  const liveRef = useRef(null)
+  if (!liveRef.current) {
+    liveRef.current = createLiveClient({
+      url: import.meta.env.VITE_LIVE_URL || DEFAULT_LIVE_URL,
+      hello: () => ({
+        token: localStorage.getItem('user_token') || '', chat_ws: CHAT_WS,
+        client_id: getClientId(), device_name: getDeviceName(),
+      }),
+    })
+  }
+  const [liveUi, setLiveUi] = useState({ on: false, listening: false, down: false })
+  const liveOnRef = useRef(false)
+  useEffect(() => {
+    const client = liveRef.current
+    const off = client.subscribe((st) => {
+      liveOnRef.current = st.on
+      if (!st.on) {
+        try { sessionStorage.removeItem(LIVE_KEY) } catch { /* storage blocked */ }
+      }
+      const next = { on: st.on, listening: st.on && st.conn === 'open' && st.listening, down: st.on && st.conn === 'down' }
+      setLiveUi(prev => (prev.on === next.on && prev.listening === next.listening && prev.down === next.down ? prev : next))
+    })
+    // Reloaded while Live was on here: follow it again (Live stops by itself if no page does within 10 s).
+    let wasOn = false
+    try { wasOn = sessionStorage.getItem(LIVE_KEY) === '1' } catch { /* storage blocked */ }
+    if (wasOn) client.resume()
+    return () => { off(); client.dispose() }
+  }, [])
+
   // ── Speaking ───────────────────────────────────────────
   // onDone(outcome): optional, told how the line ended ('ended' = said to the
   // end; see ttsPlayer) — also when a newer line cut it off.
   // options.onStart(): when the first sound plays (talk mode reports `speaking` then).
   const say = useCallback((text, onDone, { onStart } = {}) => {
+    if (liveOnRef.current) {                 // Live is Nandi's voice now: nothing is read out here
+      try { onDone?.('stopped') } catch (err) { console.warn('[tts] after-speech step failed:', err) }
+      return
+    }
     const token = ++sayTokenRef.current
     setTtsSpeaking(true)
     speak(
@@ -523,6 +566,7 @@ export default function ChatView({ onLogout }) {
       // In a voice turn (with an open mic, only once a turn is under way), Nandi
       // already talking here, or dictation: the talk waits until that ends.
       isBusy: () => {
+        if (liveOnRef.current) return true       // Live is the voice here: the talk waits (or goes elsewhere)
         if (isSpeechBusy() || micPhaseRef.current !== 'idle') return true
         if (!voiceOpenRef.current) return false
         const state = voiceStateRef.current
@@ -760,9 +804,12 @@ export default function ChatView({ onLogout }) {
         break
       case 'prompt':
         setMessages(prev => (prev.some(m => m.role === 'prompt' && m.id === f.id) ? prev : insertCard(prev, promptMessage(f))))
+        // Live's task waits for this card: Live says once that it needs his OK.
+        if (liveOnRef.current) liveRef.current.needsYou(asText(f.title) || asText(f.message), true)
         break
       case 'prompt_closed':
         setMessages(prev => prev.map(m => (m.role === 'prompt' && m.id === f.id ? { ...m, status: asText(f.outcome) || 'closed' } : m)))
+        if (liveOnRef.current) liveRef.current.needsYou('', false)
         break
       case 'prompt_invalid':
         setMessages(prev => prev.map(m => (m.role === 'prompt' && m.id === f.id ? { ...m, status: 'invalid' } : m)))
@@ -953,6 +1000,10 @@ export default function ChatView({ onLogout }) {
   // the clock screen stay, and in a browser the session starts without a beep.
   const openVoice = useCallback((auto) => {
     if (micPhaseRef.current !== 'idle') return   // dictation has the microphone
+    if (liveOnRef.current) {                     // Live already listens here: one ear at a time
+      if (auto !== true) toast('Live is on', 'Nandi already hears you through the PC mic. Turn Live off for voice mode.')
+      return
+    }
     const byItself = auto === true
     if (voiceOpenRef.current) {
       if (!byItself) window.dispatchEvent(new Event(VOICE_WAKE_EVENT))
@@ -969,7 +1020,7 @@ export default function ChatView({ onLogout }) {
     setVoiceQuiet(byItself && !isDesktop)
     setVoiceState('connecting')
     setVoiceOpen(true)
-  }, [])
+  }, [toast])
 
   const closeVoice = useCallback(() => {
     voiceOpenRef.current = false
@@ -993,6 +1044,22 @@ export default function ChatView({ onLogout }) {
     setKeepPaused(true)
     closeVoice()
   }, [setListening, closeVoice])
+
+  // The Live button (top bar, the desktop tray, Ctrl+Alt+L). On: voice mode
+  // closes and Nandi stops talking here, so there is one voice; Live takes this
+  // page's sign-in. Off: Live stops listening (tasks already given still finish).
+  const setLive = useCallback((on) => {
+    const client = liveRef.current
+    if (!on) { client.stop(); return }
+    if (client.getState().on) return
+    liveOnRef.current = true
+    if (voiceOpenRef.current) closeVoice()
+    stopSpeech()
+    try { sessionStorage.setItem(LIVE_KEY, '1') } catch { /* storage blocked */ }
+    client.start()
+  }, [closeVoice])
+  const toggleLive = useCallback(() => setLive(!liveRef.current.getState().on), [setLive])
+  const liveMicBlocked = useCallback(() => (liveOnRef.current ? 'Live is on: Nandi already hears you through the PC mic.' : ''), [])
 
   // Nandi's level only: VoiceMode keeps the user's for its own dotted wave.
   const handleVoiceLevel = useCallback((amplitude) => { voiceLevelRef.current = Math.min(1, amplitude) }, [])
@@ -1253,13 +1320,14 @@ export default function ChatView({ onLogout }) {
         case 'mic-busy': setAutoPaused(!!c.busy); break
         case 'restart-voice': if (voiceOpenRef.current) closeVoice(); break     // the effect below opens it again
         case 'speak': changeSpeakFirst(!!c.on); break                            // the tray's Speak switch
+        case 'live': setLive(typeof c.on === 'boolean' ? c.on : !liveRef.current.getState().on); break  // tray, Ctrl+Alt+L
         default:
       }
     })
     const offWindow = onWindowState((st) => setAppFront(st.visible && st.focused))
     setAppFront(appInFront())
     return () => { alive = false; offCommand(); offWindow() }
-  }, [wakeFromDesktop, closeVoice, changeSpeakFirst])
+  }, [wakeFromDesktop, closeVoice, changeSpeakFirst, setLive])
 
   // Do Not Disturb as the app sees it (talk mode sends no talk here meanwhile):
   // GNOME's switch, or another app using the mic (a call). An older app says nothing.
@@ -1305,14 +1373,14 @@ export default function ChatView({ onLogout }) {
   // browser that keeps it on, while the page shows, the microphone is allowed
   // and it was not ended by hand. A browser's session is never closed from
   // here: that is End, or the page hiding (above).
-  const voiceShouldRun = isDesktop
+  const voiceShouldRun = !liveUi.on && (isDesktop
     ? desktopPaused === false && !autoPaused
-    : keepOn && micGranted && pageVisible && !keepPaused
+    : keepOn && micGranted && pageVisible && !keepPaused)
   useEffect(() => {
     if (!alwaysVoice) return
     if (voiceShouldRun && !voiceOpen && micPhase === 'idle') openVoice(true)
-    else if (isDesktop && !voiceShouldRun && voiceOpen) closeVoice()
-  }, [alwaysVoice, voiceShouldRun, voiceOpen, micPhase, openVoice, closeVoice])
+    else if ((isDesktop || liveUi.on) && !voiceShouldRun && voiceOpen) closeVoice()
+  }, [alwaysVoice, voiceShouldRun, voiceOpen, micPhase, openVoice, closeVoice, liveUi.on])
 
   // A wake that came while it was paused or still connecting.
   useEffect(() => {
@@ -1368,8 +1436,11 @@ export default function ChatView({ onLogout }) {
       connected,
       speakOn: speakFirst,        // the tray's Speak switch shows it
       talk: talkOn,               // the app then watches for calls (another app using the mic)
+      live: liveUi.on,            // the tray's Live switch shows it
+      liveListening: liveUi.listening,
+      liveDown: liveUi.on && liveUi.down,   // the tray: "Live isn't running on this PC"
     })
-  }, [voiceOpen, voicePhase, voiceState, desktopPaused, autoPaused, connected, speakFirst, talkOn])
+  }, [voiceOpen, voicePhase, voiceState, desktopPaused, autoPaused, connected, speakFirst, talkOn, liveUi.on, liveUi.listening, liveUi.down])
 
   const openAppAt = useCallback((itemId) => {
     desktop?.showMain()
@@ -1741,7 +1812,8 @@ export default function ChatView({ onLogout }) {
           ? { listening: !desktopPaused && !autoPaused, auto: !desktopPaused && autoPaused, onToggle: () => setListening(!!desktopPaused) }
           : keepOn ? { listening: voiceOpen, auto: false, onToggle: toggleListening }
           : undefined}
-        speak={{ on: speakFirst, onToggle: () => changeSpeakFirst(!speakFirst) }} />
+        speak={{ on: speakFirst, onToggle: () => changeSpeakFirst(!speakFirst) }}
+        live={{ on: liveUi.on, listening: liveUi.listening, down: liveUi.down, onToggle: toggleLive }} />
 
       <main className="screen__main" ref={mainRef}>
         <Core state={coreState} mode={coreMode} dockRef={globeRef}
@@ -1783,7 +1855,8 @@ export default function ChatView({ onLogout }) {
               {/* Hidden rather than unmounted during voice mode, so a half-typed
                   message and its attachments are still there afterwards. */}
               <div className="voice__input" hidden={voiceOpen && voiceEngaged}>
-                <ChatInput ref={chatInputRef} onSend={handleSend} onMicPhase={setMicPhase} onVoiceMode={openVoice} />
+                <ChatInput ref={chatInputRef} onSend={handleSend} onMicPhase={setMicPhase} onVoiceMode={openVoice}
+                  micBlocked={liveMicBlocked} />
               </div>
             </div>
 
@@ -1810,6 +1883,7 @@ export default function ChatView({ onLogout }) {
         </section>
 
         <Toasts toasts={toasts} onDismiss={dismissToast} />
+        {liveUi.on && <LivePanel client={liveRef.current} onOff={() => setLive(false)} />}
         {ambient && <AmbientClock />}
       </main>
 
