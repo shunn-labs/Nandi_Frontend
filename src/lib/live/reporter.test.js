@@ -1,0 +1,269 @@
+// The agent's tests/test_report.py, via Kotlin ReporterTest.kt: results are told in ONE report at your
+// pause, never over you, never hidden.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { LiveBus } from './bus.js'
+import { Reporter } from './reporter.js'
+import { deferred } from './scheduler.js'
+import { LiveStore } from './store.js'
+import { LiveTask, TaskList } from './tasks.js'
+import { factsText, liveData } from './types.js'
+import { Clock, MemoryStorage, pack, runTest } from './test/testRig.js'
+
+const bt = pack.brain.timing
+
+class Voice {
+  constructor() {
+    this.said = []
+    this.speaking = false
+    /** What say() returns, in turn (true = told to the end). */
+    this.results = []
+    /** Called while "speaking" (e.g. you say "ruko"). */
+    this.during = null
+    /** Set to make say() wait (speaking) until it completes. */
+    this.slow = null
+  }
+
+  overlaps() { return false }
+  textsBetween() { return [] }
+  lastText() { return this.said.length ? this.said[this.said.length - 1] : '' }
+  stop() { this.speaking = false }
+
+  async say(text) {
+    this.said.push(text)
+    if (this.during) this.during()
+    const g = this.slow
+    if (g) {
+      this.speaking = true
+      await g.promise
+      this.speaking = false
+    }
+    return this.results.length ? this.results.shift() : true
+  }
+
+  async clip() { return true }
+}
+
+class Judge {
+  constructor(line = 'Sir, two things are done.') {
+    this.line = line
+    this.facts = []
+    this.lastError = ''
+  }
+
+  async judge() { return null }
+  async tidy() { return null }
+
+  async report(facts) {
+    this.facts.push(facts)
+    return this.line
+  }
+}
+
+function r(s, line = 'Sir, two things are done.') {
+  const clock = new Clock()
+  const voice = new Voice()
+  const judge = new Judge(line)
+  const tl = new TaskList({ bus: new LiveBus(), store: new LiveStore({ storage: new MemoryStorage() }), timing: bt,
+    defaultHoldS: pack.timing.holdS, clock: () => clock.t, scheduler: s.sched })
+  const rep = new Reporter({ voice: () => voice, judge: () => judge, tasks: tl, timing: bt, needsYouText: pack.brain.needsYou,
+    clock: () => clock.t, signal: s.signal, onError: s.onError })
+  rep.enabled = true
+  const R = {
+    clock, voice, judge, tl, rep,
+    /** You stopped talking now. */
+    lastEnd: clock.t,
+    task({ text = 'turn off the lights', status = 'done', answer = 'Lights are off, sir.', lang = 'en', error = '' } = {}) {
+      const t = tl.add(text, text, lang)
+      t.status = status
+      t.answer = answer
+      t.error = error
+      return t
+    },
+    due({ talking = false, hold = false } = {}) {
+      return rep.due(clock.t, talking, R.lastEnd, hold)
+    },
+    async tick({ talking = false, hold = false } = {}) {
+      rep.tick(talking, R.lastEnd, hold)
+      await rep.join()
+    },
+  }
+  return R
+}
+
+test('one_result_is_told_in_the_brains_own_words_at_your_pause', () => runTest(async (s) => {
+  const R = r(s)
+  const t = R.task()
+  R.rep.add(t)
+  assert.equal(R.due({ talking: true }), false)                  // never while you talk
+  R.clock.advance(0.5)
+  assert.equal(R.due(), false)                                    // a 0.5 s breath is not a pause
+  R.clock.advance(bt.reportQuietS)
+  assert.equal(R.due(), true)
+  await R.tick()
+  assert.deepEqual(R.voice.said, ['Lights are off, sir.'])
+  assert.equal(R.judge.facts.length, 0)                           // no Haiku call for one clean result
+  assert.ok(t.told && R.rep.box.length === 0)
+}))
+
+test('results_that_finish_together_are_told_together', () => runTest(async (s) => {
+  const R = r(s)
+  const a = R.task({ text: 'turn off the lights' })
+  const b = R.task({ text: 'turn off the fan', answer: 'Fan is off.' })
+  R.clock.advance(5.0)
+  R.rep.add(a)
+  R.clock.advance(0.6)
+  R.rep.add(b)
+  R.clock.advance(0.6)                                            // b is only 0.6 s old
+  assert.equal(R.due(), false)
+  R.clock.advance(0.5)
+  assert.equal(R.due(), true)
+  await R.tick()
+  assert.deepEqual(R.voice.said, ['Sir, two things are done.'])   // one report, not two
+  assert.deepEqual(R.judge.facts[0].finished.map(f => f.asked), ['turn off the lights', 'turn off the fan'])
+  assert.ok(a.told && b.told)
+}))
+
+test('after_a_long_wait_a_short_gap_is_enough', () => runTest(async (s) => {
+  const R = r(s)
+  R.rep.add(R.task())
+  R.clock.advance(5.0)
+  R.lastEnd = R.clock.t - (bt.reportShortGapS + 0.1)              // a TV keeps talking: only short gaps
+  assert.equal(R.due(), false)
+  R.clock.advance(bt.reportPatienceS)
+  R.lastEnd = R.clock.t - (bt.reportShortGapS + 0.1)
+  assert.equal(R.due(), true)
+}))
+
+test('nothing_starts_while_nandi_speaks_judges_or_is_off', () => runTest(async (s) => {
+  const R = r(s)
+  R.rep.add(R.task())
+  R.clock.advance(5.0)
+  assert.equal(R.due(), true)
+  R.voice.speaking = true
+  assert.equal(R.due(), false)
+  R.voice.speaking = false
+  assert.equal(R.due({ hold: true }), false)                      // judging a line, dictation, busy mode
+  R.rep.enabled = false                                           // Live is off: waits for the next pause
+  assert.equal(R.due(), false)
+}))
+
+test('a_failure_is_never_hidden', () => runTest(async (s) => {
+  const R = r(s)
+  const t = R.task({ text: 'take a photo with the kitchen camera', status: 'error', answer: '', error: 'Camera offline' })
+  R.judge.line = 'Sir, the kitchen camera is offline, so I could not take the photo.'
+  R.rep.add(t)
+  R.clock.advance(5.0)
+  await R.tick()
+  assert.deepEqual(R.judge.facts[0].finished, [liveData({ asked: 'take a photo with the kitchen camera', result: 'error',
+    brain_said: '', error: 'Camera offline' })])
+  assert.deepEqual(R.voice.said, ['Sir, the kitchen camera is offline, so I could not take the photo.'])
+  // what the report call sends is the agent's json.dumps(facts, ensure_ascii=False, indent=1), to the byte
+  // (this text was printed by python3 for the same facts)
+  assert.equal(factsText(R.judge.facts[0]),
+    '{\n "lang": "en",\n "asked_for_status": false,\n "finished": [\n  {\n   "asked": "take a photo with the kitchen camera",\n' +
+    '   "result": "error",\n   "brain_said": "",\n   "error": "Camera offline"\n  }\n ],\n "running": [],\n "waiting": []\n}')
+}))
+
+test('without_haiku_a_plain_line_still_tells_the_failure', () => runTest(async (s) => {
+  const R = r(s, null)
+  R.rep.add(R.task({ text: 'lights off' }))
+  R.rep.add(R.task({ text: 'camera photo', status: 'error', answer: '', error: 'Camera offline' }))
+  R.clock.advance(5.0)
+  await R.tick()
+  assert.deepEqual(R.voice.said, ['Sir, 1 done, 1 did not work, see the screen.'])
+}))
+
+test('fallback_in_hindi_and_when_asked', () => {
+  const done = new LiveTask('1', 'a', 'a', 'hi')
+  done.status = 'done'
+  const bad = new LiveTask('2', 'b', 'b', 'hi')
+  bad.status = 'error'
+  assert.equal(Reporter.fallback([done, bad], 'hi', false, 1), 'Sir, 1 काम हो गए, 1 में problem आया, screen देखिए, 1 अभी बाकी हैं।')
+  assert.equal(Reporter.fallback([], 'hi', true, 0), 'Sir, अभी कोई काम नहीं चल रहा।')
+  assert.equal(Reporter.fallback([], 'en', true, 0), 'Sir, nothing is running.')
+})
+
+test('a_talked_over_report_is_told_once_more_then_left_on_the_screen', () => runTest(async (s) => {
+  const R = r(s)
+  const t = R.task()
+  R.rep.add(t)
+  R.clock.advance(5.0)
+  R.voice.results.push(false)                                     // you talked over it
+  await R.tick()
+  assert.deepEqual(R.rep.box, [t])
+  assert.ok(t.retold && !t.told)
+  R.clock.advance(5.0)
+  R.voice.results.push(false)                                     // and again
+  await R.tick()
+  assert.ok(R.rep.box.length === 0 && t.told)                     // twice is enough: on the screen
+  assert.deepEqual(R.voice.said, ['Lights are off, sir.', 'Lights are off, sir.'])
+}))
+
+test('ruko_drops_the_report', () => runTest(async (s) => {
+  const R = r(s)
+  const t = R.task()
+  R.rep.add(t)
+  R.clock.advance(5.0)
+  R.voice.results.push(false)
+  R.voice.during = () => R.rep.hush()                             // "ruko" while it speaks
+  await R.tick()
+  assert.ok(R.rep.box.length === 0 && t.told)
+}))
+
+test('status_is_told_at_once_with_what_runs_and_waits', () => runTest(async (s) => {
+  const R = r(s)
+  const done = R.task({ text: 'turn off the lights' })
+  R.rep.add(done)
+  const running = R.tl.add('make a report on solar panels', 'solar report', 'en')
+  running.status = 'running'
+  R.tl.add('what time is it', 'time?', 'en')
+  R.judge.line = 'Sir, the lights are off; the solar report is still running and one more is waiting.'
+  await R.rep.statusNow('en')                                     // right away, no pause needed
+  const f = R.judge.facts[0]
+  assert.equal(f.asked_for_status, true)
+  assert.deepEqual(f.running, ['make a report on solar panels'])
+  assert.deepEqual(f.waiting, ['what time is it'])
+  assert.deepEqual(R.voice.said, [R.judge.line])
+  assert.ok(done.told && R.rep.box.length === 0)
+}))
+
+test('an_allow_card_is_said_once', () => runTest(async (s) => {
+  const R = r(s)
+  R.rep.needsYou('Allow Nandi to control the PC?', 'en')
+  R.clock.advance(bt.reportQuietS + 0.1)
+  assert.equal(R.due(), true)                                     // no batching wait for a card
+  await R.tick()
+  assert.deepEqual(R.voice.said, ['Sir, I need your OK on the screen: Allow Nandi to control the PC?'])
+  assert.equal(R.due(), false)
+}))
+
+test('reports_never_overlap', () => runTest(async (s) => {
+  const R = r(s)
+  const gate = deferred()
+  R.voice.slow = gate
+  R.rep.add(R.task())
+  R.clock.advance(5.0)
+  R.rep.tick(false, R.lastEnd, false)
+  await s.runCurrent()
+  R.rep.add(R.task({ text: 'turn off the fan', answer: 'Fan is off.' }))
+  R.clock.advance(5.0)
+  R.rep.tick(false, R.lastEnd, false)                             // still speaking: waits
+  await s.runCurrent()
+  assert.deepEqual(R.voice.said, ['Lights are off, sir.'])
+  gate.complete()
+  await R.rep.join()
+  R.voice.slow = null
+  await R.tick()
+  assert.deepEqual(R.voice.said, ['Lights are off, sir.', 'Fan is off.'])
+}))
+
+// ── beyond the Kotlin tests ─────────────────────────────────────────────
+test('facts_text_matches_python_for_hindi_too', () => {
+  // python3: json.dumps({"lang": "hi", "asked_for_status": True, "finished": [], "running": ["सोलर रिपोर्ट बनाओ"],
+  //                      "waiting": ["what time is it"]}, ensure_ascii=False, indent=1)
+  const facts = liveData({ lang: 'hi', asked_for_status: true, finished: [], running: ['सोलर रिपोर्ट बनाओ'], waiting: ['what time is it'] })
+  assert.equal(factsText(facts),
+    '{\n "lang": "hi",\n "asked_for_status": true,\n "finished": [],\n "running": [\n  "सोलर रिपोर्ट बनाओ"\n ],\n' +
+    ' "waiting": [\n  "what time is it"\n ]\n}')
+})

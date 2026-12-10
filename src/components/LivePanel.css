@@ -22,7 +22,6 @@
 }
 .live__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
 .live__dot--on { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); animation: live-pulse 2s ease-in-out infinite; }
-.live__dot--bad { background: var(--error); }
 @keyframes live-pulse { 50% { opacity: 0.45; } }
 .live__btn {
   padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px;
@@ -76,7 +75,6 @@
   font: 600 11px var(--font-display); letter-spacing: 0.08em;
 }
 .icon-btn.live-toggle--on { color: var(--cyan); }
-.icon-btn.live-toggle--down { color: var(--error); }
 .live-toggle__dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.5; }
 .live-toggle--on .live-toggle__dot { opacity: 1; box-shadow: 0 0 6px currentColor; }
 

@@ -28,8 +28,8 @@ import { playBeep } from '../lib/beeps.js'
 import { THEMES, SCHEMES } from '../lib/themes.js'
 import { isSoundEnabled, setSoundEnabled, playChime } from '../lib/chime.js'
 import { AMBIENT_CHOICES } from '../lib/uiPrefs.js'
-import { isDesktop } from '../lib/desktop.js'
-import DesktopSettings from './desktop/DesktopSettings.jsx'
+import { isDesktop, desktop, canOpenDesktopSettings, openDesktopSettings } from '../lib/desktop.js'
+import LiveSettings from './LiveSettings.jsx'
 
 const PERM_LABEL = { granted: 'allowed ✓', prompt: 'not yet', denied: 'blocked', unknown: '—', unavailable: 'unavailable' }
 
@@ -88,6 +88,8 @@ export function Toggle({ value, onChange, label, disabled = false }) {
  * first") and `voiceKeep` ("Keep voice mode on"): ChatView acts on both, and the brain can change them (ui_set).
  * `onWakeChange` tells ChatView when the wake word is switched, because keeping voice mode on depends on it.
  *
+ * `focus` = 'live': the Live button opened Settings because a key is missing (the Live section scrolls into view).
+ *
  * `autoSend` stays local: ChatInput reads the key at the moment it needs it, so
  * there is no second copy to fall out of step. The voice settings (language,
  * barge-in, audio server) work the same way: they are read when a request or
@@ -112,6 +114,8 @@ export default function SettingsPanel({
   voiceKeep,
   onVoiceKeepChange,
   onWakeChange,
+  focus = '',
+  live = null,
 }) {
   const [autoSend, setAutoSend] = useState(() => {
     return localStorage.getItem('nandi_auto_send_stt') !== 'false'
@@ -196,8 +200,32 @@ export default function SettingsPanel({
             </div>
           </div>
 
-          {/* The Nandi desktop app (only inside it) */}
-          {isDesktop && <DesktopSettings />}
+          {/* The Nandi desktop app (only inside it): its own settings are in its own window. */}
+          {isDesktop && (
+            <div>
+              <div className="settings-section__label">Desktop app</div>
+              <div className="settings-row settings-row--stack">
+                <span className="settings-row__label">
+                  Nandi desktop app{desktop?.version ? ` ${desktop.version}` : ''}
+                  <span className="settings-row__hint">
+                    {canOpenDesktopSettings
+                      ? 'The server (Production or Staging), start at login, updates and the PC tools service are in the app’s own Settings window (Ctrl+, there).'
+                      : 'This desktop app is out of date: install the new version (0.2 or later) for its own Settings window, with the server, start at login, updates and the PC tools service.'}
+                  </span>
+                </span>
+                {canOpenDesktopSettings && (
+                  <div className="settings-url">
+                    <button type="button" className="settings-url__btn" onClick={() => openDesktopSettings('general')}>
+                      Desktop settings…
+                    </button>
+                    <button type="button" className="settings-url__btn" onClick={() => openDesktopSettings('backend')}>
+                      PC tools…
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Voice */}
           <div>
@@ -238,17 +266,19 @@ export default function SettingsPanel({
                 {VOICE_LANGUAGES.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}
               </select>
             </div>
-            <div className="settings-row">
-              <span className="settings-row__label">
-                Wake word “Hey Nandi”
-                <span className="settings-row__hint">
-                  In voice mode (Ctrl+H) Nandi sleeps until you say “Hey Nandi” or “Hi Nandi”,
-                  like the Raspberry Pi. Off: she always listens while voice mode is on.
+            {/* Voice mode's own rows: the desktop app has no voice mode (Live and the globe instead). */}
+            {!isDesktop && (
+              <div className="settings-row">
+                <span className="settings-row__label">
+                  Wake word “Hey Nandi”
+                  <span className="settings-row__hint">
+                    In voice mode (Ctrl+H) Nandi sleeps until you say “Hey Nandi” or “Hi Nandi”,
+                    like the Raspberry Pi. Off: she always listens while voice mode is on.
+                  </span>
                 </span>
-              </span>
-              <Toggle value={wakeOn} onChange={(v) => { setWakeEnabled(v); setWakeOn(v); onWakeChange?.(v) }} label="Wake word" />
-            </div>
-            {/* The desktop app always listens (its own Desktop section pauses it). */}
+                <Toggle value={wakeOn} onChange={(v) => { setWakeEnabled(v); setWakeOn(v); onWakeChange?.(v) }} label="Wake word" />
+              </div>
+            )}
             {!isDesktop && onVoiceKeepChange && (
               <div className="settings-row">
                 <span className="settings-row__label">
@@ -263,7 +293,7 @@ export default function SettingsPanel({
                 <Toggle value={!!voiceKeep && wakeOn} onChange={onVoiceKeepChange} label="Keep voice mode on" disabled={!wakeOn} />
               </div>
             )}
-            {wakeOn && (
+            {!isDesktop && wakeOn && (
               <>
                 <div className="settings-row">
                   <label className="settings-row__label" htmlFor="settings-wake-sens">
@@ -292,7 +322,7 @@ export default function SettingsPanel({
                 </div>
               </>
             )}
-            {!wakeOn && (
+            {!isDesktop && !wakeOn && (
               <div className="settings-row">
                 <span className="settings-row__label">
                   Barge-in
@@ -365,6 +395,9 @@ export default function SettingsPanel({
               </div>
             )}
           </div>
+
+          {/* Nandi Live: the owner's own keys (every platform) */}
+          <LiveSettings focus={focus === 'live'} live={live} />
 
           {/* Appearance */}
           <div>

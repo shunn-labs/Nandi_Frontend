@@ -1,0 +1,112 @@
+// ═══════════════════════════════════════════════════════════
+//  engineRig.js  –  the in-page engine on fakes (Node only, never bundled)
+//
+//  A LiveEngine whose page is faked: Web Locks, the mic (the test pushes
+//  10 ms frames), the speech detector, the speaker, fetch + WebSocket
+//  (ElevenLabs tokens and voice, Scribe, Nandi's brain), Claude, the page
+//  timers, site storage. Its messages go through the real liveReduce, as in
+//  the page. Virtual time: feed() moves the clock 0.1 s per batch of ten
+//  frames (the mic worklet's 100 ms batches); idle() runs the page timer
+//  once per virtual second while no audio flows.
+// ═══════════════════════════════════════════════════════════
+
+import { initialLive, liveReduce } from '../../../live.js'
+import { LiveEngine } from '../engine.js'
+import { FakeClaude, FakeLocks, FakeNet, FakeSpeaker, FakeTimers, MemoryStorage, fakeMic, fakeVad, frame, madeClips, message, pack, settle } from './fakes.js'
+
+export const BRAIN_URL = 'wss://brain.example.invalid/ws/chat'
+export const LINE = 'Nandi, turn off the lights.'
+export const REPORT = 'Sir, the lights are off.'
+
+export function engineRig({ brain = true, keys = true, voice = true, token = 'jwt-test', locks = null, onMessage = null,
+  storage = null } = {}) {
+  const r = {}
+  r.t = 1000
+  r.clock = () => r.t
+  r.net = new FakeNet()
+  r.locks = locks || new FakeLocks()
+  r.timers = new FakeTimers()
+  r.mic = fakeMic()
+  r.vads = []
+  r.speakers = []
+  r.vadError = null
+  r.online = true
+  r.token = token
+  r.verdicts = new Map([[LINE, { to: 'nandi', kind: 'quick_command', confidence: 0.95, say: 'Okay sir.', command: 'Turn off the lights', lang: 'en' }]])
+  r.claude = new FakeClaude((params) => {
+    if (params.system[0].text === pack.brain.reportSystem) return message(JSON.stringify({ say: REPORT }))
+    const line = /NEW LINE: "(.*)"$/s.exec(params.messages[0].content)[1]
+    return message(JSON.stringify(r.verdicts.get(line) ?? { to: 'person', kind: 'chat', confidence: 0.9, say: '', command: '', lang: 'en' }))
+  })
+  r.storage = storage || new MemoryStorage()
+  if (keys) {
+    r.storage.setItem('nandi.live.elevenlabs', 'xi-test-key')
+    r.storage.setItem('nandi.live.anthropic', 'sk-ant-test-key')
+  }
+  r.deps = {
+    locks: r.locks,
+    openMic: o => r.mic.open(o),
+    loadVad: async () => {
+      if (r.vadError) throw r.vadError
+      const v = fakeVad()
+      r.vads.push(v)
+      return v
+    },
+    createSpeaker: () => {
+      const s = new FakeSpeaker()
+      r.speakers.push(s)
+      return s
+    },
+    clips: madeClips(pack, pack.models.defaultVoice, pack.models.tts),
+    WebSocket: r.net.WebSocket,
+    fetch: r.net.fetch,
+    judgeClient: () => r.claude,
+    setTimer: r.timers.setTimer,
+    clearTimer: r.timers.clearTimer,
+    setRepeat: r.timers.setRepeat,
+    clearRepeat: r.timers.clearRepeat,
+    online: () => r.online,
+  }
+  r.msgs = []
+  r.state = initialLive()
+  r.errors = []
+  r.engine = new LiveEngine({
+    pack, deps: r.deps, storage: r.storage, voice,
+    brain: brain ? { getToken: () => r.token, url: BRAIN_URL, clientId: 'web-test', deviceName: 'Test page' } : null,
+    onMessage: (m) => {
+      r.msgs.push(m)
+      r.state = liveReduce(r.state, m)
+      if (onMessage) onMessage(m)                // the page's client (live.js), when a test gives one
+    },
+    clock: r.clock,
+    wallMs: () => Date.UTC(2026, 11, 10, 9) + Math.round(r.t * 1000),
+    onError: e => r.errors.push(e),
+  })
+
+  /** `seconds` of loud speech or a quiet room through the mic, in 100 ms batches. */
+  r.feed = async (seconds, loud = false) => {
+    for (let i = 0; i < Math.round(seconds * 10); i++) {
+      r.t += 0.1
+      if (r.mic.onFrames) r.mic.onFrames(Array.from({ length: 10 }, () => frame(loud)))
+      await settle()
+    }
+  }
+  /** `seconds` with no audio at all: the page timer runs once a second. */
+  r.idle = async (seconds) => {
+    for (let i = 0; i < seconds; i++) {
+      r.t += 1
+      r.timers.tick()
+      await settle()
+    }
+  }
+  /** One spoken line: quiet, speech, then quiet long enough for the gate to close and the transcript to come. */
+  r.say = async (text, { speechS = 1.2, afterS = 1.5 } = {}) => {
+    r.net.transcripts.push(text)
+    await r.feed(0.3, false)
+    await r.feed(speechS, true)
+    await r.feed(afterS, false)
+  }
+  r.kinds = (from = 0) => r.msgs.slice(from).map(m => m.type || m.kind)
+  r.of = (kind) => r.msgs.filter(m => (m.type || m.kind) === kind)
+  return r
+}

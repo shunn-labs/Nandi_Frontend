@@ -1,0 +1,702 @@
+// ═══════════════════════════════════════════════════════════
+//  conductor.js  –  modes, the judge cascade, talk-over, commands, dictation
+//
+//  A line-by-line port of the agent's mind/modes.py (via Kotlin Conductor.kt;
+//  conductor.test.js copies its tests).
+//
+//  Modes
+//    idle       always listening; acts on its name, or on lines Haiku is sure (>= 0.75) were for it
+//    talking    a conversation is open (12 s after the last exchange): follow-ups need no name (>= 0.5)
+//    dictation  a long plan: lines are collected with no model call; "go on" at pauses; "bas" ends it
+//    busy       call / meeting / study: answers only to its name, never speaks unprompted
+//
+//  Talking over Nandi: its voice never changes because of what the mic hears
+//  (the echo of its own voice made it dip and rise). It stops when two partial
+//  transcripts in a row show at least 2 real words that are not its own echo,
+//  or on a stop word ("ruko"), or on a whole line that isn't echo or a filler.
+//
+//  Every heard line goes through the cheapest check that can settle it:
+//    echo of Nandi's own voice → dropped        stop word while Nandi talks/works → stop/cancel
+//    presence / busy / corrections → rules       fillers and one-word lines → skipped for free
+//    anything else → one Haiku call (who was it for, what kind, the reply)
+//
+//  Brain mode (`tasks` and `reporter` are set): a command or a question that
+//  needs Nandi's tools becomes a task (tasks.js), one at a time; the quick
+//  "Okay sir" is spoken only when you have paused; results are told by the
+//  reporter at your next pause. "ruko" while Nandi talks stops the talking (and
+//  drops a command given seconds ago); "Nandi, ruko" or "cancel" while it is
+//  silent stops the work. "status?" is answered from the list.
+//
+//  Injected (README.md): voice { speaking, overlaps, textsBetween, lastText,
+//  stop, say(text, signal), clip(key, signal) }, judge { lastError,
+//  judge(ctx, signal), tidy(lines, signal), report(facts, signal) }, executor
+//  { run(command, signal), cancel() }. Replies run as launched jobs (Kotlin's
+//  scope.launch) under `signal`; not re-entrant: one caller at a time.
+// ═══════════════════════════════════════════════════════════
+
+import { cpTake, fmt0, isBlank, pyRound, roundHalfEven } from './pyfmt.js'
+import { Queue } from './queue.js'
+import { LiveRules } from './rules.js'
+import { errMessage, guard, isCancel, launch, monotonicNow, throwIfCancelled } from './scheduler.js'
+import { JudgeContext, liveData } from './types.js'
+
+export const LiveMode = Object.freeze({ IDLE: 'idle', TALKING: 'talking', DICTATION: 'dictation', BUSY: 'busy' })
+
+/** A tidied plan waiting for "Save kar doon?" (deadline: Live clock seconds). */
+export class PendingSave {
+  constructor(tidy, raw, deadline) {
+    this.tidy = tidy
+    this.raw = raw
+    this.deadline = deadline
+  }
+}
+
+export class Conductor {
+  constructor({
+    voice, judge, executor, store, bus, meter, pack, scheduler,
+    setHang = () => {},
+    clock = monotonicNow,
+    sleep = (s, sig) => scheduler.sleep(Math.trunc(s * 1000) / 1000, sig),   // Kotlin: delay((s * 1000).toLong())
+    signal,
+    onError = (e) => console.error('[live] conductor job failed:', e),
+    wallMs = () => Date.now(),
+  }) {
+    this.voice = voice
+    this.judge = judge
+    this.executor = executor
+    this.store = store
+    this.bus = bus
+    this.meter = meter
+    this.scheduler = scheduler
+    this.setHang = setHang
+    this.clock = clock
+    this.sleep = sleep
+    this.signal = signal
+    this.onError = onError
+    this.wallMs = wallMs
+
+    this.rules = new LiveRules(pack.words, pack.thresholds)
+    this.fillers = pack.words.fillers
+    this.t = pack.timing
+    this.th = pack.thresholds
+
+    this.mode = LiveMode.IDLE
+    this.history = []
+    this.queue = new Queue()
+    this.ids = 0
+    this.jobs = new Set()
+    this.talkUntil = 0
+    this.callSuspectUntil = 0
+    this.busyLast = 0
+    // you
+    this.userTalking = false
+    this.lastUserEnd = -1e9
+    this.handledStopAt = -1e9
+    /** A partial that looked like you talking over Nandi; the next partial must confirm it. */
+    this.talkOver = ''
+    // dictation
+    this.draft = []
+    this.dictStarted = 0
+    this.dictLast = 0
+    this.lastBackchannel = -1e9
+    this.newSinceBc = false
+    this.pendingSave = null
+    // commands
+    this.cmdJob = null
+    this.cmdPhase = ''                       // speaking | holding | working
+    this.cmdText = ''
+    // corrections
+    this.lastActed = null
+    this.lastIgnored = null
+    // brain mode
+    /** Commands go here, one at a time (null = the test build: pretend commands). */
+    this.tasks = null
+    /** Results told at your pause. */
+    this.reporter = null
+    /** Judge calls in flight (no report starts meanwhile). */
+    this.thinking = 0
+    /** Dictation is wrapping up (tests set it to keep the dictation timers quiet). */
+    this.finishing = false
+  }
+
+  // ── inputs ──────────────────────────────────────────────────────────
+  onLine(line) {
+    this.queue.send(['line', line])
+  }
+
+  /**
+   * The gate's "someone started / stopped talking". Only timers use it: Nandi's own echo trips it
+   * too, so it never changes Nandi's voice (words do, in onPartial).
+   */
+  onUserTalking(on) {
+    this.userTalking = on
+    if (!on) this.lastUserEnd = this.clock()
+  }
+
+  onPartial(text) {
+    const now = this.clock()
+    this.bus.emit('partial', { text })
+    const speaking = this.voice.speaking
+    if (!(speaking || this.commandActive)) return
+    if (speaking && this.rules.isEcho(text, this.voice.textsBetween(now - 6, now))) {
+      this.talkOver = ''
+      return
+    }
+    if (this.rules.isStop(text)) {
+      this.handledStopAt = now
+      const named = this.rules.hasName(text)
+      this.spawn(() => this.stopAll(named))
+      return
+    }
+    if (speaking) {                                              // talked over: real words stop Nandi
+      const real = this.rules.withoutName(text).filter(w => !this.fillers.has(w))
+      if (real.length < 2) {
+        this.talkOver = ''
+      } else if (!this.talkOver) {
+        this.talkOver = text                                     // the next partial must confirm it
+      } else if (text !== this.talkOver) {                       // (an identical repeat is no confirmation)
+        this.talkOver = ''
+        this.voice.stop()
+      }
+    }
+  }
+
+  onVoiceChange(speaking) {
+    if (!speaking) {
+      this.talkOver = ''
+      if (this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING) this.openTalk()
+    }
+    this.state()
+  }
+
+  onSaid(text, how) {
+    if (how !== 'error') this.remember({ t: this.clock(), who: 'nandi', label: 'said', text })
+    this.bus.emit('said', { text, how })
+  }
+
+  // ── controls from the screen ────────────────────────────────────────
+  setBusy(on) {
+    if (on) {
+      this.switchMode(LiveMode.BUSY)
+      this.busyLast = this.clock()
+    } else if (this.mode === LiveMode.BUSY) {
+      this.switchMode(LiveMode.IDLE)
+    }
+  }
+
+  label(lineId, label, how = 'page') {
+    this.store.label(lineId, label, how)
+    this.meter.mark(lineId, label)
+    this.bus.emit('label', { id: lineId, label })
+  }
+
+  /** "Stop all" / "Cancel command" on the screen. */
+  async cancelCommand() {
+    const tl = this.tasks
+    if (tl != null) {                                            // brain mode: every task
+      if ((await tl.cancelAll()) > 0) this.clip('cancelled')
+      return
+    }
+    this._cancelCommand(true)
+  }
+
+  /** Is Nandi speaking now (for the echo check's "not now")? */
+  get speaking() {
+    return this.voice.speaking
+  }
+
+  /** End the talking window now (the echo check's own lines opened it). */
+  closeTalk() {
+    if (this.mode === LiveMode.TALKING) this.talkUntil = 0
+  }
+
+  // ── the loop ────────────────────────────────────────────────────────
+  /** Handles queued lines and timer events until `signal` aborts (then rejects with CancelledError). */
+  async run(signal = this.signal) {
+    for (;;) {
+      const item = await this.queue.receiveOrNull(signal)
+      if (item == null) return
+      const [kind, line] = item
+      try {
+        if (kind === 'line') await this.handle(line, signal)
+        else if (kind === 'finish_dictation') await this.finishDictation(signal)
+        else if (kind === 'save_timeout') { if (this.pendingSave != null) this.finishSave(true) }
+      } catch (e) {
+        if (isCancel(e)) throw e
+        this.bus.emit('notice', { text: `Internal error while handling a ${kind}: ${errMessage(e)}` })
+      }
+    }
+  }
+
+  /** Timers; called every 250 ms. */
+  tick() {
+    const now = this.clock()
+    if (this.mode === LiveMode.TALKING && now > this.talkUntil && !this.voice.speaking && !this.commandActive &&
+      this.pendingSave == null) {
+      this.switchMode(LiveMode.IDLE)
+    }
+    if (this.mode === LiveMode.DICTATION && !this.finishing) {
+      if (this.newSinceBc && !this.userTalking && !this.voice.speaking && now - this.lastUserEnd >= this.t.dictationPauseS &&
+        now - this.lastBackchannel >= this.t.backchannelGapS) {
+        this.lastBackchannel = now
+        this.newSinceBc = false
+        this.clip('go_on')
+      }
+      if (!this.userTalking && !this.voice.speaking &&
+        now - Math.max(this.dictLast, this.lastUserEnd, this.dictStarted) >= this.t.dictationTimeoutS) {
+        this.finishing = true
+        this.queue.send(['finish_dictation', null])
+      }
+    }
+    const ps = this.pendingSave
+    if (ps != null && now > ps.deadline && !this.voice.speaking) {
+      this.pendingSave = new PendingSave(ps.tidy, ps.raw, Infinity)
+      this.queue.send(['save_timeout', null])
+    }
+    if (this.mode === LiveMode.BUSY && now - Math.max(this.busyLast, this.lastUserEnd) > this.t.busyTimeoutS) {
+      this.switchMode(LiveMode.IDLE)
+    }
+    if (this.reporter) {                                         // brain mode: results, at your pause
+      this.reporter.tick(this.userTalking, this.lastUserEnd,
+        this.thinking > 0 || this.mode === LiveMode.BUSY || this.mode === LiveMode.DICTATION || this.pendingSave != null)
+    }
+  }
+
+  // ── one line ────────────────────────────────────────────────────────
+  async handle(line, signal = this.signal) {
+    const now = this.clock()
+    const text = line.text
+    const rec = { id: `${this.wallMs()}-${++this.ids}`, text, lang: line.lang, mode: this.mode, stt_ms: roundHalfEven(line.sttMs) }
+
+    if (this.voice.overlaps(line.started, line.ended) && this.rules.isEcho(text, this.voice.textsBetween(line.started, line.ended))) {
+      this.meter.add('echo_dropped')
+      return this.done(rec, 'echo', "Nandi's own voice", 'rule')
+    }
+
+    const named = this.rules.hasName(text)
+    const stop = this.rules.isStop(text)
+    if (stop && now - this.handledStopAt < this.th.stopHandledWindowS) return this.done(rec, 'nandi', 'cancel', 'rule (heard while you spoke)')
+    if (stop && (this.voice.speaking || this.commandActive)) {
+      await this.stopAll(named)
+      return this.done(rec, 'nandi', 'cancel', 'rule')
+    }
+    if (stop && named && this.workOpen) {                        // brain mode: "Nandi, ruko" while tasks run
+      await this.stopAll(true)
+      return this.done(rec, 'nandi', 'cancel', 'rule')
+    }
+
+    if (this.pendingSave != null) {                              // answer to "Save kar doon?"
+      const yn = this.rules.yesNo(text)
+      if (yn != null && this.rules.wordCount(text) <= this.th.saveAnswerMaxWords) {
+        if (this.voice.speaking) this.voice.stop()
+        this.finishSave(yn)
+        return this.done(rec, 'nandi', 'chat', 'rule (save answer)')
+      }
+    }
+
+    if (this.voice.speaking) {                                   // you talked over Nandi
+      if (this.rules.isFiller(text) && !named) return this.done(rec, 'skip', 'filler while Nandi talks', 'rule')
+      this.voice.stop()
+    }
+
+    if (this.pendingSave != null) this.finishSave(true, true)   // moved on without answering: keep it
+
+    if (this.mode === LiveMode.DICTATION) return this.dictationLine(line, rec, signal)
+
+    if (this.rules.isPresence(text)) {
+      this.clip('presence')
+      this.openTalk()
+      return this.done(rec, 'nandi', 'presence', 'rule')
+    }
+    if (this.rules.isBusyOn(text)) {
+      this.switchMode(LiveMode.BUSY)
+      this.busyLast = now
+      this.clip('busy_on')
+      return this.done(rec, 'nandi', 'busy on', 'rule')
+    }
+    if (this.mode === LiveMode.BUSY) {
+      this.busyLast = now
+      if (this.rules.isBusyOff(text)) {
+        this.switchMode(LiveMode.TALKING)
+        this.clip('busy_off')
+        this.openTalk()
+        return this.done(rec, 'nandi', 'busy off', 'rule')
+      }
+      if (!named) {
+        this.meter.add('skipped_free')
+        return this.done(rec, 'skip', 'busy: name needed', 'rule')
+      }
+    }
+    if (this.rules.isNotForYou(text)) {
+      if (this.lastActed) this.label(this.lastActed.id, 'not_nandi', 'voice')
+      this.clip('my_mistake')
+      return this.done(rec, 'nandi', 'correction', 'rule')
+    }
+
+    let judgedText = text
+    let forced = false
+    const ignored = this.lastIgnored
+    if (this.rules.isWasForYou(text) && ignored != null) {
+      this.label(ignored.id, 'nandi', 'voice')
+      judgedText = ignored.text
+      forced = true
+      this.lastIgnored = null
+    }
+
+    // brain mode: a bare "cancel"/"ruko" while tasks are open is not skipped; the judge decides
+    // (it sees the task list) whether it was meant for Nandi or for someone in the room
+    const stopForTasks = stop && this.tasks != null && this.tasks.hasOpen()
+    if (!named && !forced) {
+      if (this.rules.isFiller(text) || (this.mode === LiveMode.IDLE && this.rules.wordCount(text) < 2 && !stopForTasks)) {
+        this.meter.add('skipped_free')
+        return this.done(rec, 'skip', 'filler / one word', 'rule')
+      }
+    }
+
+    const ctx = new JudgeContext({
+      mode: this.mode + (named ? ' (you said the name)' : ''),
+      sinceNandiSpoke: this.sinceNandi(now),
+      nandiLastSaid: this.voice.lastText(),
+      commandRunning: this.commandActive,
+      recent: this.recent(now),
+      line: judgedText,
+      tasks: this.tasks ? this.tasks.summary() : null,
+    })
+    this.thinking++
+    let v
+    try {
+      v = await guard(this.judge.judge(ctx, signal), signal)
+    } finally {
+      this.thinking--
+    }
+    this.meter.add('judged')
+    if (v == null) {
+      if (named) this.clip('sorry')
+      return this.done(rec, 'error', cpTake(this.judge.lastError, 80), 'judge')
+    }
+    rec.conf = pyRound(v.confidence, 2)
+    rec.llm_ms = roundHalfEven(v.ms)
+    rec.tokens = v.tokens
+    if (!this.directed(v, named || forced, now)) {
+      if (v.to === 'phone' && v.confidence >= this.th.callSuspectConf && this.mode === LiveMode.IDLE) {
+        this.callSuspectUntil = now + this.t.callSuspectS
+        this.bus.emit('notice', { text: "Looks like a phone call: I'll need my name for a while. " +
+          'Say "Nandi, I\'m on a call" to make me quiet.' })
+      }
+      this.done(rec, v.to, v.kind, 'judge')
+      this.lastIgnored = rec
+      return
+    }
+    this.meter.add('acted')
+    await this.act(v, judgedText, rec)
+  }
+
+  directed(v, named, now) {
+    if (named) return !(v.to !== 'nandi' && v.to !== 'unclear' && v.confidence >= this.th.nameOverrideConf)
+    if (v.to !== 'nandi' || now < this.callSuspectUntil) return false
+    if (this.mode === LiveMode.TALKING || this.commandActive) return v.confidence >= this.th.talkingConf
+    return v.confidence >= this.th.idleConf
+  }
+
+  async act(v, text, rec) {
+    this.openTalk()
+    rec.say = v.say
+    if (this.tasks != null && await this.actBrain(v, text, rec)) {
+      // handled as a task, a status or a cancel
+    } else if (v.kind === 'presence') {
+      this.clip('presence')
+    } else if (v.kind === 'long_plan') {
+      this.startDictation(text)
+      this.clip('dictation_start')
+    } else if ((v.kind === 'quick_command' || v.kind === 'correction') && v.command) {
+      rec.command = v.command
+      this.startCommand(v.say || 'Okay sir.', v.command)
+    } else if (v.kind === 'cancel') {
+      if (this.commandActive) this._cancelCommand(true)
+      else this.clip('ok')
+    } else if (v.say) {
+      this.say(v.say)
+    }
+    this.done(rec, 'nandi', v.kind, 'judge')
+    this.lastActed = rec
+  }
+
+  // ── brain mode ──────────────────────────────────────────────────────
+  /** Something you asked for still waits or runs (brain mode), or the pretend command runs. */
+  get workOpen() {
+    return this.tasks ? this.tasks.hasOpen() : this.commandActive
+  }
+
+  /**
+   * Commands become tasks; "status?" and "cancel" act on the task list. False = not handled here
+   * (presence, chat, a plan to dictate, a question Haiku answers itself).
+   */
+  async actBrain(v, text, rec) {
+    const tl = this.tasks
+    if (tl == null) return false
+    if (v.kind === 'status') {
+      const rep = this.reporter
+      if (rep == null) return false
+      this.spawn(sig => rep.statusNow(v.lang, sig))
+      return true
+    }
+    if (v.kind === 'cancel') {
+      const n = await tl.cancelAll()
+      this.clip(n > 0 ? 'cancelled' : 'ok')
+      return true
+    }
+    if (v.command && (v.kind === 'quick_command' || v.kind === 'correction' || v.kind === 'question')) {
+      rec.command = v.command
+      const task = tl.add(v.command, text, v.lang, { lineId: rec.id })
+      if (task != null && v.say && !this.userTalking) {        // a quick "Okay sir", only in your pause
+        task.readyAt = Infinity                                  // its hold starts after the ack
+        this.spawn(sig => this.ack(v.say, task, sig))
+      }
+      return true
+    }
+    return false
+  }
+
+  async ack(say, task, signal) {
+    try {
+      if (task.status === 'waiting') await guard(this.voice.say(say, signal), signal)
+    } finally {
+      if (this.tasks) this.tasks.release(task)
+    }
+  }
+
+  /** From the screen: an Allow/Deny card for the running task is on it (or was answered). */
+  needsYou(title, open = true) {
+    const tl = this.tasks
+    if (tl == null) return
+    if (!open) {
+      tl.answered()
+      return
+    }
+    const task = tl.needsYou(title)
+    if (task == null) return
+    if (this.reporter) this.reporter.needsYou(title, task.lang)
+  }
+
+  // ── dictation ───────────────────────────────────────────────────────
+  startDictation(first) {
+    const now = this.clock()
+    this.draft = [first]
+    this.dictStarted = now
+    this.dictLast = now
+    this.lastBackchannel = now
+    this.newSinceBc = false
+    this.finishing = false
+    this.switchMode(LiveMode.DICTATION)
+    this.setHang(this.t.hangDictationMs)
+  }
+
+  endDictation() {
+    const d = this.draft
+    this.draft = []
+    this.setHang(this.t.hangMs)
+    this.switchMode(LiveMode.TALKING)
+    this.openTalk()
+    return d
+  }
+
+  async dictationLine(line, rec, signal) {
+    const text = line.text
+    if (this.rules.isDictationEnd(text)) {
+      this.done(rec, 'nandi', 'dictation end', 'rule')
+      await this.finishDictation(signal)
+      return
+    }
+    if (this.rules.isRemoveLast(text)) {
+      if (this.draft.length > 1) this.draft.pop()
+      this.clip('removed')
+      return this.done(rec, 'nandi', 'remove last', 'rule')
+    }
+    if (this.rules.isCancelPlan(text)) {
+      this.endDictation()
+      this.clip('discarded')
+      return this.done(rec, 'nandi', 'plan discarded', 'rule')
+    }
+    this.draft.push(text)
+    this.dictLast = this.clock()
+    this.newSinceBc = true
+    this.bus.emit('draft', { lines: [...this.draft] })
+    this.done(rec, 'nandi', 'dictation', 'rule')
+  }
+
+  async finishDictation(signal = this.signal) {
+    if (this.mode !== LiveMode.DICTATION) {
+      this.finishing = false
+      return
+    }
+    const d = this.endDictation()
+    this.finishing = false
+    const content = d.filter(x => !isBlank(x))
+    if (!content.length) {
+      this.clip('ok')
+      return
+    }
+    const tidy = await guard(this.judge.tidy(content, signal), signal)
+    if (tidy == null) {
+      const f = this.store.saveNote('Plan', content, content)
+      this.bus.emit('notice', { text: `Saved the plan as heard (tidy failed): ${f.name}` })
+      this.clip('saved')
+      return
+    }
+    this.pendingSave = new PendingSave(tidy, content, this.clock() + this.t.saveConfirmS)
+    this.bus.emit('plan', { title: tidy.title, points: tidy.points })
+    this.say(tidy.say || `Sir, ${tidy.points.length} points. Save कर दूँ?`)
+  }
+
+  finishSave(yes, quiet = false) {
+    const ps = this.pendingSave
+    if (ps == null) return
+    this.pendingSave = null
+    if (yes) {
+      const f = this.store.saveNote(ps.tidy.title, ps.tidy.points, ps.raw)
+      this.bus.emit('notice', { text: `Plan saved: ${f.name}` })
+      if (this.tasks) {                                          // brain mode: into Nandi's notes, by its own tools
+        this.tasks.add(`Save this plan in my notes. Title: ${ps.tidy.title}. Points: ` + ps.tidy.points.join('; '),
+          ps.raw.join(' '), 'mixed', { holdS: 0 })
+      }
+      if (!quiet) this.clip('saved')
+    } else {
+      this.bus.emit('notice', { text: 'Plan discarded' })
+      this.clip('discarded')
+    }
+  }
+
+  // ── commands (pretend; brain mode uses the task list instead) ───────
+  /** A command was just given: the pretend one runs, or (brain mode) a task is still in its hold. */
+  get commandActive() {
+    return this.tasks ? this.tasks.hasHeld() : (this.cmdJob != null && this.cmdJob.isActive)
+  }
+
+  startCommand(ack, command) {
+    if (this.commandActive) {
+      this.executor.cancel()
+      if (this.cmdJob) this.cmdJob.cancel()
+    }
+    this.cmdText = command
+    this.cmdJob = this.spawn(sig => this.commandFlow(ack, command, sig))
+  }
+
+  async commandFlow(ack, command, signal) {
+    try {
+      this.phase('speaking')
+      await guard(this.voice.say(ack, signal), signal)
+      this.phase('holding')
+      await this.sleep(this.t.holdS, signal)
+      throwIfCancelled(signal)
+      this.phase('working')
+      if (await guard(this.executor.run(command, signal), signal)) {
+        this.phase('')
+        await guard(this.voice.clip('done', signal), signal)
+      }
+    } finally {
+      this.phase('')
+    }
+  }
+
+  _cancelCommand(say) {
+    const j = this.cmdJob
+    if (j != null && j.isActive) {
+      this.executor.cancel()
+      j.cancel()
+      this.bus.emit('command', { state: 'cancelled', command: this.cmdText })
+      if (say) this.clip('cancelled')
+    }
+  }
+
+  async stopAll(named = false) {
+    const tl = this.tasks
+    if (tl != null) {
+      // Brain mode. "ruko" while Nandi talks: stop talking (and drop a command given seconds
+      // ago that has not started). "Nandi, ruko" while it is silent: stop the work too.
+      const speaking = this.voice.speaking
+      if (speaking) {
+        this.voice.stop()
+        if (this.reporter) this.reporter.hush()
+      }
+      let n = tl.cancelHeld()
+      if (named && !speaking) n += await tl.cancelAll()
+      if (n > 0) this.clip('cancelled')
+      return
+    }
+    this.voice.stop()
+    if (this.commandActive) this._cancelCommand(true)
+  }
+
+  phase(p) {
+    this.cmdPhase = p
+    if (p) this.bus.emit('command', { state: p, command: this.cmdText })
+    this.state()
+  }
+
+  // ── helpers ─────────────────────────────────────────────────────────
+  /** Kotlin's scope.launch: the reply runs on its own, under the conductor's signal. */
+  spawn(block) {
+    const job = launch(block, { signal: this.signal, onError: this.onError })
+    this.jobs.add(job)
+    job.join().then(() => { this.jobs.delete(job) }, () => {})
+    return job
+  }
+
+  say(text) {
+    this.spawn(sig => this.voice.say(text, sig))
+  }
+
+  clip(key) {
+    this.spawn(sig => this.voice.clip(key, sig))
+  }
+
+  openTalk() {
+    if (this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING) {
+      if (this.mode === LiveMode.IDLE) this.switchMode(LiveMode.TALKING)
+      this.talkUntil = this.clock() + this.t.talkWindowS
+    }
+  }
+
+  switchMode(m) {
+    if (m !== this.mode) {
+      this.mode = m
+      if (m !== LiveMode.DICTATION) this.setHang(this.t.hangMs)
+      this.state()
+    }
+  }
+
+  state() {
+    this.bus.emit('state', { mode: this.mode, speaking: this.voice.speaking, command: this.cmdPhase, draft: this.draft.length })
+  }
+
+  remember(h) {
+    this.history.push(h)
+    while (this.history.length > 30) this.history.shift()
+  }
+
+  sinceNandi(now) {
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const h = this.history[i]
+      if (h.who === 'nandi') return now - h.t < 600 ? Math.max(0, now - h.t) : null
+    }
+    return null
+  }
+
+  recent(now) {
+    return this.history.slice(-12).map((h) => {
+      const ago = `[${fmt0(now - h.t)}s ago]`
+      return h.who === 'nandi' ? `${ago} nandi said: "${h.text}"` : `${ago} heard → ${h.label}: "${h.text}"`
+    })
+  }
+
+  done(rec, to, what, source) {
+    rec.to = to
+    rec.what = what
+    rec.source = source
+    this.meter.decided(rec.id, to)
+    this.remember({ t: this.clock(), who: 'heard', label: to, text: rec.text })
+    const data = liveData(rec)
+    this.store.log(data)
+    this.bus.emit('line', data)
+  }
+}

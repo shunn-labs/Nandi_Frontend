@@ -1,0 +1,180 @@
+// ═══════════════════════════════════════════════════════════
+//  pack.js  –  the conversation pack: every number, word list and prompt
+//
+//  pack/conversation-pack.json is copied unchanged from the agent repo
+//  (shunn-labs/Nandi_Conversation_Agent, `bin/live pack`; see pack/SOURCE.md
+//  for the commit and hash). Nothing here is typed twice: the core reads the
+//  models, prices, timings, thresholds, word lists, quick lines and the
+//  judge's instructions from it, like the Kotlin LivePack.
+//
+//  parsePack(textOrObject) throws when a section or a value is missing, so a
+//  broken pack fails at start, not in the middle of a conversation. The
+//  browser imports the JSON (Vite) and passes the object; the tests read the
+//  file. The hash is the agent's own string: compared, never recomputed.
+// ═══════════════════════════════════════════════════════════
+
+function need(o, k, path) {
+  if (o == null || typeof o !== 'object' || !(k in o)) throw new Error(`conversation pack: missing ${path}${k}`)
+  return o[k]
+}
+
+function obj(o, k, path) {
+  const v = need(o, k, path)
+  if (v == null || typeof v !== 'object' || Array.isArray(v)) throw new Error(`conversation pack: ${path}${k} is not an object`)
+  return v
+}
+
+function str(o, k, path) {
+  const v = need(o, k, path)
+  if (v == null || typeof v === 'object') throw new Error(`conversation pack: ${path}${k} is not a value`)
+  return String(v)
+}
+
+function dbl(o, k, path) {
+  const raw = need(o, k, path)
+  const v = typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '') ? Number(raw) : NaN   // null / true are not 0 / 1
+  if (!Number.isFinite(v)) throw new Error(`conversation pack: ${path}${k} is not a number`)
+  return v
+}
+
+/** Kotlin's i(): the number, truncated (700.0 → 700). */
+function int(o, k, path) {
+  return Math.trunc(dbl(o, k, path))
+}
+
+function list(o, k, path) {
+  const v = need(o, k, path)
+  if (!Array.isArray(v)) throw new Error(`conversation pack: ${path}${k} is not a list`)
+  return v.map(String)
+}
+
+/** The pack as the core uses it (the Kotlin LivePack's fields, camelCase). */
+export function parsePack(input) {
+  const root = typeof input === 'string' ? JSON.parse(input) : input
+  if (root == null || typeof root !== 'object') throw new Error('conversation pack: not a JSON object')
+  const m = obj(root, 'models', '')
+  const p = obj(root, 'prices', '')
+  const a = obj(root, 'audio', '')
+  const t = obj(root, 'timing', '')
+  const th = obj(root, 'thresholds', '')
+  const w = obj(root, 'words', '')
+  const j = obj(root, 'judge', '')
+  const b = obj(root, 'brain', '')
+  const bt = obj(b, 'timing', 'brain.')
+  const clips = {}
+  for (const [k, v] of Object.entries(obj(root, 'clips', ''))) {
+    if (!Array.isArray(v) || !v.length) throw new Error(`conversation pack: clips.${k} has no lines`)
+    clips[k] = v.map(String)
+  }
+  const needsYou = {}
+  for (const [k, v] of Object.entries(obj(b, 'needs_you', 'brain.'))) needsYou[k] = String(v)
+  if (!('en' in needsYou)) throw new Error('conversation pack: missing brain.needs_you.en')
+
+  return {
+    hash: str(root, 'hash', ''),
+    version: int(root, 'pack_version', ''),
+    models: {
+      stt: str(m, 'stt', 'models.'),
+      sttKeyterms: list(m, 'stt_keyterms', 'models.'),
+      tts: str(m, 'tts', 'models.'),
+      ttsFallback: str(m, 'tts_fallback', 'models.'),
+      judge: str(m, 'judge', 'models.'),
+      defaultVoice: str(m, 'default_voice', 'models.'),
+    },
+    prices: {
+      sttPerHour: dbl(p, 'stt_per_hour', 'prices.'),
+      ttsPer1kChars: dbl(p, 'tts_per_1k_chars', 'prices.'),
+      haikuInPerM: dbl(p, 'haiku_in_per_m', 'prices.'),
+      haikuOutPerM: dbl(p, 'haiku_out_per_m', 'prices.'),
+      haikuCacheReadPerM: dbl(p, 'haiku_cache_read_per_m', 'prices.'),
+      haikuCacheWritePerM: dbl(p, 'haiku_cache_write_per_m', 'prices.'),
+      usdInr: dbl(p, 'usd_inr', 'prices.'),
+    },
+    micRate: int(a, 'mic_rate', 'audio.'),
+    voiceRate: int(a, 'voice_rate', 'audio.'),
+    frameMs: int(a, 'frame_ms', 'audio.'),
+    timing: {
+      prerollMs: int(t, 'preroll_ms', 'timing.'),
+      hangMs: int(t, 'hang_ms', 'timing.'),
+      hangDictationMs: int(t, 'hang_dictation_ms', 'timing.'),
+      lingerS: dbl(t, 'linger_s', 'timing.'),
+      finalWaitS: dbl(t, 'final_wait_s', 'timing.'),
+      talkWindowS: dbl(t, 'talk_window_s', 'timing.'),
+      dictationPauseS: dbl(t, 'dictation_pause_s', 'timing.'),
+      backchannelGapS: dbl(t, 'backchannel_gap_s', 'timing.'),
+      dictationTimeoutS: dbl(t, 'dictation_timeout_s', 'timing.'),
+      saveConfirmS: dbl(t, 'save_confirm_s', 'timing.'),
+      busyTimeoutS: dbl(t, 'busy_timeout_s', 'timing.'),
+      callSuspectS: dbl(t, 'call_suspect_s', 'timing.'),
+      holdS: dbl(t, 'hold_s', 'timing.'),
+      pretendWorkS: dbl(t, 'pretend_work_s', 'timing.'),
+      echoTailS: dbl(t, 'echo_tail_s', 'timing.'),
+      keepDays: int(t, 'keep_days', 'timing.'),
+    },
+    thresholds: {
+      idleConf: dbl(th, 'idle_conf', 'thresholds.'),
+      talkingConf: dbl(th, 'talking_conf', 'thresholds.'),
+      nameOverrideConf: dbl(th, 'name_override_conf', 'thresholds.'),
+      echoMatch: dbl(th, 'echo_match', 'thresholds.'),
+      stopHandledWindowS: dbl(th, 'stop_handled_window_s', 'thresholds.'),
+      stopMaxWords: int(th, 'stop_max_words', 'thresholds.'),
+      presenceMaxWords: int(th, 'presence_max_words', 'thresholds.'),
+      dictationEndMaxWords: int(th, 'dictation_end_max_words', 'thresholds.'),
+      saveAnswerMaxWords: int(th, 'save_answer_max_words', 'thresholds.'),
+      callSuspectConf: dbl(th, 'call_suspect_conf', 'thresholds.'),
+    },
+    words: {
+      name: new Set(list(w, 'name', 'words.')),
+      namePrefix: new Set(list(w, 'name_prefix', 'words.')),
+      fillers: new Set(list(w, 'fillers', 'words.')),
+      stopWords: new Set(list(w, 'stop_words', 'words.')),
+      stopPhrases: list(w, 'stop_phrases', 'words.'),
+      dictationEnd: list(w, 'dictation_end', 'words.'),
+      removeLast: list(w, 'remove_last', 'words.'),
+      cancelPlan: list(w, 'cancel_plan', 'words.'),
+      presence: list(w, 'presence', 'words.'),
+      busyOn: list(w, 'busy_on', 'words.'),
+      busyOff: list(w, 'busy_off', 'words.'),
+      notForYou: list(w, 'not_for_you', 'words.'),
+      wasForYou: list(w, 'was_for_you', 'words.'),
+      yes: new Set(list(w, 'yes', 'words.')),
+      no: new Set(list(w, 'no', 'words.')),
+      yesPhrases: list(w, 'yes_phrases', 'words.'),
+    },
+    /** Quick lines by key (presence, ok, go_on, …), each with one or more variants. */
+    clips,
+    judge: {
+      maxTokens: int(j, 'max_tokens', 'judge.'),
+      tidyMaxTokens: int(j, 'tidy_max_tokens', 'judge.'),
+      effort: str(j, 'effort', 'judge.'),
+      thinking: str(j, 'thinking', 'judge.'),
+      system: str(j, 'system', 'judge.'),
+      tidySystem: str(j, 'tidy_system', 'judge.'),
+      verdictSchema: obj(j, 'verdict_schema', 'judge.'),
+      tidySchema: obj(j, 'tidy_schema', 'judge.'),
+      tidyUserPrefix: str(j, 'tidy_user_prefix', 'judge.'),
+      tidyLinePrefix: str(j, 'tidy_line_prefix', 'judge.'),
+    },
+    /** Brain mode: the judge's extra instructions, the reporter's prompt and the task timings. */
+    brain: {
+      system: str(b, 'system', 'brain.'),
+      verdictSchema: obj(b, 'verdict_schema', 'brain.'),
+      reportSystem: str(b, 'report_system', 'brain.'),
+      reportSchema: obj(b, 'report_schema', 'brain.'),
+      reportMaxTokens: int(b, 'report_max_tokens', 'brain.'),
+      /** "Sir, I need your OK on the screen: {title}", by language key (en, hi). */
+      needsYou,
+      timing: {
+        reportQuietS: dbl(bt, 'report_quiet_s', 'brain.timing.'),
+        reportBatchS: dbl(bt, 'report_batch_s', 'brain.timing.'),
+        reportPatienceS: dbl(bt, 'report_patience_s', 'brain.timing.'),
+        reportShortGapS: dbl(bt, 'report_short_gap_s', 'brain.timing.'),
+        duplicateS: dbl(bt, 'duplicate_s', 'brain.timing.'),
+        taskTimeoutS: dbl(bt, 'task_timeout_s', 'brain.timing.'),
+        brainConnectS: dbl(bt, 'brain_connect_s', 'brain.timing.'),
+        linkRetryS: dbl(bt, 'link_retry_s', 'brain.timing.'),
+        linkTries: int(bt, 'link_tries', 'brain.timing.'),
+      },
+    },
+  }
+}

@@ -1,0 +1,260 @@
+// The agent's tests/test_conductor_brain.py, via Kotlin ConductorBrainTest.kt: the conductor in brain
+// mode. Commands become tasks for Nandi's brain (one at a time), results are told by the reporter, and
+// the stop words follow the brain-mode rules.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { LiveMode, PendingSave } from './conductor.js'
+import { Reporter } from './reporter.js'
+import { LiveStore } from './store.js'
+import { TaskList } from './tasks.js'
+import { JudgeContext, Tidy } from './types.js'
+import { Clock, heard, lines, makeConductor, pack, runTest, v, verdictMap } from './test/testRig.js'
+
+const hold = pack.timing.holdS
+const last = xs => xs[xs.length - 1]
+
+/** Only the cancel matters here: the worker that sends tasks is not running in these tests. */
+class FakeLink {
+  constructor() {
+    this.cancelled = []
+  }
+
+  async run() { throw new Error('not used') }
+  async cancel(task) { this.cancelled.push(task.id) }
+  async check() { return [true, 'ok'] }
+}
+
+const make = (s, clock = new Clock(), verdicts = () => null) => makeConductor(s, clock, verdicts)
+
+function brainMode(s, m, clock, report = 'Sir, the lights are off.') {
+  m.judge.reportLine = report
+  let rep = null
+  const tl = new TaskList({
+    bus: m.c.bus, store: new LiveStore({ storage: m.storage }), timing: pack.brain.timing, defaultHoldS: hold,
+    onFinished: (t) => rep.add(t), clock: () => clock.t, scheduler: s.sched,
+  })
+  rep = new Reporter({ voice: () => m.voice, judge: () => m.judge, tasks: tl, timing: pack.brain.timing,
+    needsYouText: pack.brain.needsYou, clock: () => clock.t, signal: s.signal, onError: s.onError })
+  rep.enabled = true
+  const link = new FakeLink()
+  tl.setLink(link)
+  m.c.tasks = tl
+  m.c.reporter = rep
+  return { tl, rep, link }
+}
+
+function running(tl, text = 'send the budget PDF to Rahul on WhatsApp') {
+  const t = tl.add(text, text, 'en', { holdS: 0 })
+  t.status = 'running'
+  tl.current = t
+  return t
+}
+
+test('a_command_becomes_a_task_for_the_brain', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([['Nandi saari lights off kar do',
+    v('nandi', 'quick_command', 0.95, 'Okay sir, lights off कर रहा हूँ।', 'Turn off all the lights', 'mixed')]]))
+  const b = brainMode(s, m, clock)
+  await m.c.handle(heard('Nandi saari lights off kar do'))
+  await s.advanceUntilIdle()
+  assert.equal(m.ex.ran.length, 0)                                // the test build's pretend hands are not used
+  assert.equal(b.tl.tasks.length, 1)
+  const t = b.tl.tasks[0]
+  assert.deepEqual([t.text, t.words, t.lang, t.status], ['Turn off all the lights', 'Nandi saari lights off kar do', 'mixed', 'waiting'])
+  assert.deepEqual(m.voice.said, ['Okay sir, lights off कर रहा हूँ।'])
+  assert.equal(t.readyAt, clock.t + hold)                         // the hold starts after the "Okay sir"
+  assert.equal(last(lines(m.c)).command, 'Turn off all the lights')
+  assert.equal(m.judge.calls[0].tasks, 'none')
+  assert.ok(m.judge.calls[0].render().includes('brain: connected\ntasks: none\n'))
+}))
+
+test('no_okay_sir_while_you_are_still_talking', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([['Nandi fan off karo', v('nandi', 'quick_command', 0.95, 'Okay sir.', 'Turn off the fan')]]))
+  const b = brainMode(s, m, clock)
+  m.c.onUserTalking(true)                                         // you went on to the next thing
+  await m.c.handle(heard('Nandi fan off karo'))
+  await s.advanceUntilIdle()
+  assert.equal(m.voice.said.length, 0)
+  assert.equal(b.tl.tasks[0].readyAt, clock.t + hold)
+}))
+
+test('a_second_command_waits_its_turn_instead_of_cancelling_the_first', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([
+    ['Nandi lights off karo', v('nandi', 'quick_command', 0.95, 'Okay sir.', 'Turn off the lights')],
+    ['aur Rahul ko message karo ki main late hoon', v('nandi', 'quick_command', 0.9, 'Okay sir.', "Send Rahul a WhatsApp: I'm running late")],
+  ]))
+  const b = brainMode(s, m, clock)
+  await m.c.handle(heard('Nandi lights off karo'))
+  await m.c.handle(heard('aur Rahul ko message karo ki main late hoon'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(b.tl.tasks.map(x => x.text), ['Turn off the lights', "Send Rahul a WhatsApp: I'm running late"])
+  assert.ok(b.tl.tasks.every(x => x.status === 'waiting'))
+  assert.equal(m.ex.cancelled, 0)
+}))
+
+test('questions_that_need_nandis_tools_go_to_the_brain', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([
+    ['Nandi kal ka weather kaisa rahega', v('nandi', 'question', 0.95, 'Ek second sir, देखता हूँ।', 'What will the weather be like tomorrow?', 'mixed')],
+    ["Nandi what's the capital of Japan", v('nandi', 'question', 0.9, 'Tokyo, sir.', '', 'en')],
+  ]))
+  const b = brainMode(s, m, clock)
+  await m.c.handle(heard('Nandi kal ka weather kaisa rahega'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(b.tl.tasks.map(x => x.text), ['What will the weather be like tomorrow?'])
+  await m.c.handle(heard("Nandi what's the capital of Japan"))   // Haiku answers this one itself
+  await s.advanceUntilIdle()
+  assert.equal(b.tl.tasks.length, 1)
+  assert.deepEqual(m.voice.said, ['Ek second sir, देखता हूँ।', 'Tokyo, sir.'])
+}))
+
+test('status_is_told_from_the_task_list', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([['Nandi kya hua ho gaya', v('nandi', 'status', 0.95, '', '', 'hi')]]))
+  const b = brainMode(s, m, clock, 'Sir, WhatsApp वाला काम अभी चल रहा है।')
+  running(b.tl)
+  await m.c.handle(heard('Nandi kya hua ho gaya'))
+  await s.advanceUntilIdle()
+  assert.equal(m.judge.reports[0].asked_for_status, true)
+  assert.deepEqual(m.judge.reports[0].running, ['send the budget PDF to Rahul on WhatsApp'])
+  assert.deepEqual(m.voice.said, ['Sir, WhatsApp वाला काम अभी चल रहा है।'])
+  assert.ok(m.judge.calls[0].tasks.includes('running: "send the budget PDF to Rahul on WhatsApp"'))
+}))
+
+test('ruko_while_nandi_speaks_stops_the_voice_but_not_the_work', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock)
+  const b = brainMode(s, m, clock)
+  const t = running(b.tl)
+  for (const words of ['ruko', 'Nandi ruko']) {
+    m.voice.speaking = true                                       // a report is playing
+    await m.c.handle(heard(words))
+    await s.advanceUntilIdle()
+    assert.equal(t.status, 'running')
+    assert.equal(b.link.cancelled.length, 0)
+  }
+  assert.equal(m.voice.stopped, 2)
+  assert.ok(b.rep.hushed)
+}))
+
+test('ruko_right_after_a_command_drops_it_before_it_starts', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([['Nandi lights off karo', v('nandi', 'quick_command', 0.95, 'Okay sir.', 'Turn off the lights')]]))
+  const b = brainMode(s, m, clock)
+  await m.c.handle(heard('Nandi lights off karo'))
+  await s.advanceUntilIdle()
+  assert.ok(m.c.commandActive)                                    // still in its 2 s hold
+  m.c.onPartial('ruko')                                           // misheard? stop it now
+  await s.advanceUntilIdle()
+  assert.equal(b.tl.tasks[0].status, 'cancelled')
+  assert.equal(last(m.voice.clips), 'cancelled')
+}))
+
+test('a_bare_ruko_while_nandi_is_silent_keeps_the_work_going', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock)                                        // the judge says: not for Nandi
+  const b = brainMode(s, m, clock)
+  const t = running(b.tl)
+  await m.c.handle(heard('ruko'))                                 // maybe said to someone in the room
+  await s.advanceUntilIdle()
+  assert.equal(t.status, 'running')
+  assert.equal(b.link.cancelled.length, 0)
+  assert.equal(m.judge.calls.length, 1)                           // not skipped as one word: judged with the tasks in view
+}))
+
+test('nandi_ruko_while_silent_stops_all_the_work', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock)
+  const b = brainMode(s, m, clock)
+  const t = running(b.tl)
+  const w = b.tl.add('turn off the fan', 'fan off', 'en', { holdS: 0 })
+  await m.c.handle(heard('Nandi ruko'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(b.link.cancelled, [t.id])                      // the brain is asked to stop the running one
+  assert.equal(w.status, 'cancelled')
+  assert.equal(last(m.voice.clips), 'cancelled')
+  assert.equal(m.judge.calls.length, 0)                           // a rule: no Haiku call needed
+}))
+
+test('cancel_by_voice_or_from_the_screen', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([['Nandi rehne do cancel karo sab', v('nandi', 'cancel', 0.95, '', '', 'hi')]]))
+  const b = brainMode(s, m, clock)
+  const w = b.tl.add('turn off the fan', 'fan off', 'en', { holdS: 0 })
+  await m.c.handle(heard('Nandi rehne do cancel karo sab'))
+  await s.advanceUntilIdle()
+  assert.equal(w.status, 'cancelled')
+  assert.equal(last(m.voice.clips), 'cancelled')
+  const t = running(b.tl, 'make a report on solar panels')
+  await m.c.cancelCommand()                                       // "Stop all" on the screen
+  await s.advanceUntilIdle()
+  assert.deepEqual(b.link.cancelled, [t.id])
+}))
+
+test('a_saved_plan_also_goes_to_nandis_notes', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock)
+  const b = brainMode(s, m, clock)
+  m.c.pendingSave = new PendingSave(new Tidy('Tomorrow', ['Gym at 6', 'Project review at 10'], 'Save कर दूँ?'),
+    ['subah chhe baje gym', 'das baje project review'], clock.t + pack.timing.saveConfirmS)
+  await m.c.handle(heard('haan'))
+  await s.advanceUntilIdle()
+  assert.equal(b.tl.tasks.length, 1)
+  const t = b.tl.tasks[0]
+  assert.equal(t.text, 'Save this plan in my notes. Title: Tomorrow. Points: Gym at 6; Project review at 10')
+  assert.equal(t.readyAt, clock.t)                                // no hold: you just said yes
+  assert.equal(m.store.notes().filter(n => n.name.endsWith('.md')).length, 1)   // and the local note, as before
+}))
+
+test('no_report_starts_while_a_line_is_judged_or_in_dictation', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock)
+  const b = brainMode(s, m, clock)
+  const t = b.tl.add('turn off the lights', 'lights off', 'en', { holdS: 0 })
+  t.status = 'done'
+  t.answer = 'Sir, the lights are off.'
+  b.rep.add(t)
+  clock.advance(5.0)
+  m.c.thinking = 1
+  m.c.tick()
+  m.c.mode = LiveMode.DICTATION
+  m.c.thinking = 0
+  m.c.finishing = true                                            // (no dictation timers in this test)
+  m.c.tick()
+  await s.advanceUntilIdle()
+  assert.equal(m.voice.said.length, 0)
+  m.c.mode = LiveMode.IDLE
+  m.c.tick()
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.voice.said, ['Sir, the lights are off.'])
+}))
+
+test('an_allow_card_on_the_screen', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock)
+  const b = brainMode(s, m, clock)
+  const t = running(b.tl, 'open YouTube on the PC')
+  m.c.needsYou('Allow Nandi to control the PC?')
+  assert.equal(t.status, 'needs_you')
+  assert.deepEqual(b.rep.notes, ['Sir, I need your OK on the screen: Allow Nandi to control the PC?'])
+  m.c.needsYou('', false)                                         // answered on the screen
+  assert.equal(t.status, 'running')
+}))
+
+test('the_test_build_is_unchanged', () => runTest(async (s) => {
+  const m = make(s, undefined, verdictMap([['Nandi lights off', v('nandi', 'quick_command', 0.95, 'Okay sir.', 'lights off')]]))
+  await m.c.handle(heard('Nandi lights off'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.ex.ran, ['lights off'])
+  assert.equal(m.judge.calls[0].tasks, null)
+  const ctx = new JudgeContext({ mode: 'idle', sinceNandiSpoke: null, nandiLastSaid: '', commandRunning: false, recent: [], line: 'hello' })
+  assert.equal(ctx.render(), 'mode: idle\nnandi_last_spoke: never\ncommand_running: no\nrecent:\n(nothing)\nNEW LINE: "hello"')
+  const reply = 'Reply with the JSON object only.\n'
+  assert.ok(pack.judge.system.endsWith(reply))
+  assert.ok(pack.brain.system.startsWith(pack.judge.system.slice(0, -reply.length)) && pack.brain.system.endsWith(reply))
+  const kinds = schema => schema.properties.kind.enum
+  assert.ok(!kinds(pack.judge.verdictSchema).includes('status'))
+  assert.ok(kinds(pack.brain.verdictSchema).includes('status'))
+}))

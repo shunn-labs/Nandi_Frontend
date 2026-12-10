@@ -1,0 +1,173 @@
+// The agent's tests/test_scribe.py, via Kotlin LiveEarsTest.kt: the wire format, and one connection per
+// stretch of speech.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { LiveEars, ScribeProtocol } from './ears.js'
+import { LiveGateOut } from './gate.js'
+import { LiveMeter } from './meter.js'
+import { LiveStore } from './store.js'
+import { LiveTestRun, TestLine } from './testRun.js'
+import { Verdict, liveData } from './types.js'
+import { FakeJudge, MemoryStorage, pack, runTest } from './test/testRig.js'
+
+const frame = new Int16Array(160).fill(1)
+
+class FakeSession {
+  constructor(multilang, onMessage, failOpen) {
+    this.multilang = multilang
+    this.onMessage = onMessage
+    this.failOpen = failOpen
+    this.sent = []
+    this.commits = 0
+    this.isClosed = false
+    this.connectMs = 120
+  }
+
+  async open() { if (this.failOpen) throw new Error('server rejected WebSocket connection: HTTP 400') }
+  async send(bytes) { this.sent.push(bytes) }
+  async commit() { this.commits++ }
+  async close() { this.isClosed = true }
+}
+
+const fast = t => ({ ...t, lingerS: 0.05, finalWaitS: 0.2 })
+
+function rig(s, { failFirst = false } = {}) {
+  const sessions = []
+  const lines = []
+  const partials = []
+  const notices = []
+  const meter = new LiveMeter({ prices: pack.prices })
+  const ears = new LiveEars({
+    meter, timing: fast(pack.timing), signal: s.backgroundSignal, onError: s.onError, scheduler: s.sched,
+    onPartial: (x) => { partials.push(x) }, onLine: (x) => { lines.push(x) }, onNotice: (x) => { notices.push(x) },
+    clock: s.clock,
+    sessionFactory: (multilang, onMessage) => {
+      const f = new FakeSession(multilang, onMessage, failFirst && sessions.length === 0)
+      sessions.push(f)
+      return f
+    },
+  })
+  ears.start()
+  return { ears, sessions, lines, partials, notices, meter }
+}
+
+function out({ start = false, frames = 1, end = false } = {}) {
+  const o = new LiveGateOut()
+  o.start = start
+  for (let i = 0; i < frames; i++) o.frames.push(frame)
+  o.end = end
+  return o
+}
+
+function query(url) {
+  const q = {}
+  for (const part of new URL(url).search.slice(1).split('&')) {
+    const [k, v] = part.split('=').map(x => decodeURIComponent(x.replace(/\+/g, ' ')))
+    ;(q[k] ||= []).push(v)
+  }
+  return q
+}
+
+test('url_has_the_settings', () => {
+  const q = query(ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms))
+  assert.deepEqual(q.model_id, ['scribe_v3_live'])
+  assert.deepEqual(q.audio_format, ['pcm_16000'])
+  assert.deepEqual(q.commit_strategy, ['manual'])
+  assert.deepEqual(q.keyterms, ['Nandi'])
+  assert.deepEqual(q.multilang_mode, ['true'])
+  assert.ok(!ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, false).includes('multilang_mode'))
+})
+
+test('chunk_message', () => {
+  const m = JSON.parse(ScribeProtocol.chunkMessage(Uint8Array.of(0, 1)))
+  assert.equal(m.message_type, 'input_audio_chunk')
+  assert.equal(m.commit, false)
+  assert.deepEqual([...Buffer.from(m.audio_base_64, 'base64')], [0, 1])
+  const c = JSON.parse(ScribeProtocol.chunkMessage(new Uint8Array(0), true))
+  assert.equal(c.commit, true)
+  assert.equal(c.audio_base_64, '')
+})
+
+test('one_connection_per_stretch_and_lines_come_back', () => runTest(async (s) => {
+  const r = rig(s)
+  r.ears.feed(out({ start: true, frames: 60 }))                   // 600 ms pre-roll
+  for (let i = 0; i < 25; i++) r.ears.feed(out())
+  r.ears.feed(out({ end: true }))
+  await s.runCurrent()
+  const ses = r.sessions[0]
+  assert.equal(ses.commits, 1)
+  assert.equal(ses.sent.reduce((n, b) => n + b.length, 0), 86 * 320)
+  assert.ok(Math.abs(r.meter.count('stt_sent_s') - 0.86) <= 0.01)
+  ses.onMessage(liveData({ message_type: 'partial_transcript', text: 'lights' }))
+  ses.onMessage(liveData({ message_type: 'committed_transcript', text: 'lights off' }))     // ignored (duplicate)
+  ses.onMessage(liveData({ message_type: 'committed_transcript_with_timestamps', text: 'lights off', language_code: 'en' }))
+  await s.runCurrent()
+  assert.deepEqual(r.partials, ['lights'])
+  assert.deepEqual(r.lines.map(x => x.text), ['lights off'])
+  assert.equal(r.lines[0].lang, 'en')
+  await s.advanceTimeBy(0.15)
+  await s.runCurrent()
+  assert.ok(ses.isClosed)                                         // closed after the linger
+  await r.ears.stop()
+}))
+
+test('next_stretch_within_linger_reuses_connection', () => runTest(async (s) => {
+  const r = rig(s)
+  r.ears.feed(out({ start: true, frames: 10 }))
+  r.ears.feed(out({ end: true }))
+  await s.runCurrent()
+  r.ears.feed(out({ start: true, frames: 10 }))
+  r.ears.feed(out({ end: true }))
+  await s.runCurrent()
+  assert.equal(r.sessions.length, 1)
+  assert.equal(r.sessions[0].commits, 2)
+  await r.ears.stop()
+}))
+
+test('refused_multilingual_falls_back', () => runTest(async (s) => {
+  const r = rig(s, { failFirst: true })
+  r.ears.feed(out({ start: true, frames: 10 }))
+  await s.runCurrent()
+  assert.equal(r.sessions.length, 2)
+  assert.ok(r.sessions[0].multilang && !r.sessions[1].multilang)
+  assert.ok(r.notices.some(n => n.includes('multilingual')))
+  await r.ears.stop()
+}))
+
+test('errors_become_notices', () => runTest(async (s) => {
+  const r = rig(s)
+  r.ears.feed(out({ start: true, frames: 10 }))
+  await s.runCurrent()
+  r.sessions[0].onMessage(liveData({ message_type: 'quota_exceeded', error: 'out of credits' }))
+  await s.runCurrent()
+  assert.ok(r.notices.length > 0 && r.notices[0].includes('quota_exceeded'))
+  await r.ears.stop()
+}))
+
+test('test_lines_score_against_their_labels', () => runTest(async (s) => {
+  const heard = new Map([[1600, 'Nandi, lights off kar do'], [3200, 'Rahul kal das baje aa jana']])
+  const factory = (multilang, onMessage) => {
+    let bytes = 0
+    return {
+      connectMs: 300,
+      isClosed: false,
+      async open() {},
+      async send(b) { bytes += b.length },
+      async commit() {
+        onMessage(liveData({ message_type: 'committed_transcript_with_timestamps', text: heard.get(bytes / 2), language_code: 'en' }))
+      },
+      async close() {},
+    }
+  }
+  const judge = new FakeJudge(x => (x.startsWith('Nandi')
+    ? new Verdict('nandi', 'quick_command', 0.95, 'Okay sir.', 'lights off', 'en', 900)
+    : new Verdict('nandi', 'question', 0.8, '', '', 'en', 800)))          // wrong on purpose
+  const res = await s.drive(LiveTestRun.run([new TestLine('01_nandi', 'nandi', new Int16Array(1600)),
+    new TestLine('16_person', 'person', new Int16Array(3200))], pack, judge, new LiveMeter({ prices: pack.prices }),
+  new LiveStore({ storage: new MemoryStorage() }), factory, { clock: s.clock, scheduler: s.sched }))
+  assert.equal(res.total, 2)
+  assert.equal(res.right, 1)
+  assert.ok(res.rows[0].ok && !res.rows[1].ok)
+  assert.equal(res.rows[0].what, 'quick_command')
+  assert.ok(res.report().includes('right 1/2'))
+}))

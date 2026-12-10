@@ -1,0 +1,180 @@
+// ═══════════════════════════════════════════════════════════
+//  rules.js  –  the free checks that run before any paid model
+//
+//  Port of the agent's mind/rules.py (via Kotlin LiveRules.kt); the word lists
+//  come from the pack. Under a millisecond each. Matching works on whole words
+//  (and short phrases) of the normalised text, in Latin and Devanagari script.
+//  rules.test.js holds this to every answer the Python gave (rule-cases.json).
+//
+//  norm() is Python's, exactly: lower case; every run of characters that are
+//  not \w, not Python whitespace and not Devanagari → one space; the danda
+//  marks (। ॥) → spaces; then split on Python whitespace and join with " ".
+// ═══════════════════════════════════════════════════════════
+
+import { codePoints, kept, pySplit } from './pyfmt.js'
+
+export class LiveRules {
+  /** words: pack.words, th: pack.thresholds. */
+  constructor(words, th) {
+    this.w = words
+    this.th = th
+  }
+
+  /** Lower case, punctuation (incl. the Devanagari danda) → spaces. Python's `\w`, exactly. */
+  static norm(text) {
+    const low = text.toLowerCase()
+    let s = ''
+    let gap = false
+    for (const ch of low) {
+      if (kept(ch.codePointAt(0))) {
+        s += ch
+        gap = false
+      } else if (!gap) {
+        s += ' '
+        gap = true
+      }
+    }
+    s = s.replaceAll('।', ' ').replaceAll('॥', ' ')
+    return pySplit(s).join(' ')
+  }
+
+  static words(text) {
+    const n = LiveRules.norm(text)
+    return n === '' ? [] : n.split(' ')
+  }
+
+  wordCount(text) {
+    return LiveRules.words(text).length
+  }
+
+  hasPhrase(text, phrases) {
+    const n = ` ${LiveRules.norm(text)} `
+    return phrases.some(p => n.includes(` ${LiveRules.norm(p)} `))
+  }
+
+  hasName(text) {
+    return LiveRules.words(text).some(x => this.w.name.has(x))
+  }
+
+  withoutName(text) {
+    return LiveRules.words(text).filter(x => !this.w.name.has(x) && !this.w.namePrefix.has(x))
+  }
+
+  isFiller(text) {
+    const ws = this.withoutName(text)
+    return LiveRules.words(text).length > 0 && ws.every(x => this.w.fillers.has(x))
+  }
+
+  isStop(text) {
+    const ws = this.withoutName(text)
+    if (ws.length === 0 || ws.length > this.th.stopMaxWords) return false
+    return ws.some(x => this.w.stopWords.has(x)) || this.hasPhrase(ws.join(' '), this.w.stopPhrases)
+  }
+
+  /** "Nandi?", "Nandi, are you there?", "नंदी सुन रहे हो?" */
+  isPresence(text) {
+    if (!this.hasName(text)) return false
+    const rest = this.withoutName(text)
+    return rest.length === 0 || (rest.length <= this.th.presenceMaxWords && this.hasPhrase(text, this.w.presence))
+  }
+
+  isDictationEnd(text) {
+    const ws = this.withoutName(text)
+    return ws.length >= 1 && ws.length <= this.th.dictationEndMaxWords && this.hasPhrase(ws.join(' '), this.w.dictationEnd)
+  }
+
+  isRemoveLast(text) { return this.hasPhrase(text, this.w.removeLast) }
+  isCancelPlan(text) { return this.hasName(text) && this.hasPhrase(text, this.w.cancelPlan) }
+  isBusyOn(text) { return this.hasName(text) && this.hasPhrase(text, this.w.busyOn) }
+  isBusyOff(text) { return this.hasName(text) && this.hasPhrase(text, this.w.busyOff) }
+  isNotForYou(text) { return this.hasName(text) && this.hasPhrase(text, this.w.notForYou) }
+  isWasForYou(text) { return this.hasName(text) && this.hasPhrase(text, this.w.wasForYou) }
+
+  /** true = yes, false = no, null = neither (or both). */
+  yesNo(text) {
+    const rest = this.withoutName(text)
+    const ws = new Set(rest)
+    const joined = rest.join(' ')
+    const no = [...ws].some(x => this.w.no.has(x))
+    const yes = [...ws].some(x => this.w.yes.has(x)) || this.w.yesPhrases.some(p => joined.includes(p))
+    if (no && !yes) return false
+    if (yes && !no) return true
+    return null
+  }
+
+  /** 0..1: how much of what was heard is something Nandi itself said. */
+  echoScore(heard, spoken) {
+    const h = LiveRules.norm(heard)
+    if (h === '' || spoken.length === 0) return 0
+    const hw = h.split(' ')
+    let best = 0
+    for (const s of spoken) {
+      const sn = LiveRules.norm(s)
+      if (sn === '') continue
+      const score = hw.length === 1 ? (sn.split(' ').includes(hw[0]) ? 1 : 0)
+        : Similarity.partialRatio(h, sn) / 100
+      best = Math.max(best, score)
+    }
+    return best
+  }
+
+  isEcho(heard, spoken, threshold = this.th.echoMatch) {
+    return this.echoScore(heard, spoken) >= threshold
+  }
+}
+
+/**
+ * rapidfuzz's fuzz.partial_ratio (0..100): the best Indel similarity of the shorter string
+ * against every window of the longer one of the same length, and against the longer one's
+ * shorter prefixes and suffixes (both ways round when the lengths are equal). rapidfuzz prunes
+ * that search; checking every window gives the same maximum. Code points, as in Python.
+ * (Kotlin uses a 64-bit bit-parallel LCS up to 64 code points and this plain table above; both
+ * give the same LCS, so only the table is ported.)
+ */
+export const Similarity = {
+  partialRatio(a, b) {
+    let s1 = codePoints(a)
+    let s2 = codePoints(b)
+    if (s1.length > s2.length) [s1, s2] = [s2, s1]
+    if (s1.length === 0 || s2.length === 0) return s1.length === s2.length ? 100 : 0
+    let best = windows(s1, s2)
+    if (best !== 100 && s1.length === s2.length) best = Math.max(best, windows(s2, s1))
+    return best
+  },
+}
+
+function windows(s1, s2) {
+  const len1 = s1.length
+  const len2 = s2.length
+  const prev0 = new Int32Array(len1 + 1)
+  const cur0 = new Int32Array(len1 + 1)
+  /** Longest common subsequence of s1 and s2[from, to). */
+  const lcs = (from, to) => {
+    let prev = prev0.fill(0)
+    let cur = cur0.fill(0)
+    for (let k = from; k < to; k++) {
+      const c = s2[k]
+      for (let i = 1; i <= len1; i++) {
+        cur[i] = s1[i - 1] === c ? prev[i - 1] + 1 : Math.max(prev[i], cur[i - 1])
+      }
+      const t = prev
+      prev = cur
+      cur = t
+    }
+    return prev[len1]
+  }
+  let best = 0
+  const score = (from, to) => {
+    const n = to - from
+    const dist = len1 + n - 2 * lcs(from, to)
+    const r = (1 - dist / (len1 + n)) * 100
+    if (r > best) best = r
+  }
+  for (let i = 0; i <= len2 - len1; i++) {
+    score(i, i + len1)
+    if (best === 100) return best
+  }
+  for (let i = 1; i < len1; i++) score(0, i)
+  for (let i = len2 - len1 + 1; i < len2; i++) score(i, len2)
+  return best
+}

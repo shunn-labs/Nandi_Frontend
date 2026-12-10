@@ -131,8 +131,8 @@ export function setSpeakFirst(on) {
 
 /**
  * "Keep voice mode on" (browsers; default off): voice mode starts by itself and
- * waits for "hey Nandi" for as long as the page is visible, the way the desktop
- * app always does. Needs the wake word on.
+ * waits for "hey Nandi" for as long as the page is visible. Needs the wake word
+ * on. The desktop app has no voice mode (Live and the globe there).
  */
 export function getVoiceKeep() {
   try { return localStorage.getItem(VOICE_KEEP_KEY) === 'on' } catch { return false }
