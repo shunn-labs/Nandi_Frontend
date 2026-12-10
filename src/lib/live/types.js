@@ -1,0 +1,223 @@
+// ═══════════════════════════════════════════════════════════
+//  types.js  –  the shapes Live passes around (Kotlin LiveTypes.kt)
+//
+//    HeardLine     one committed sentence from the transcriber
+//    Verdict       the judge's answer for one line (who for, what kind, reply)
+//    Tidy          a dictated plan, tidied
+//    JudgeContext  what the judge is told about one line; render() must give
+//                  the Python text exactly (rule-cases.json "context")
+//
+//  Plus the lenient JSON readers the Kotlin core uses (str, num, bool, arr …),
+//  liveData() (an event body: null values left out, like the agent's dicts),
+//  and the judge's requests built from the pack, so a browser adapter only has
+//  to make the HTTP call (see README.md).
+// ═══════════════════════════════════════════════════════════
+
+import { cpTake, fmt0, pyStrip } from './pyfmt.js'
+
+// ── lenient JSON helpers (Kotlin proto/Json.kt) ─────────────────────────
+
+/** The JSON object in `text`, or null (not JSON, or not an object). */
+export function jsonObj(text) {
+  try {
+    const v = JSON.parse(text)
+    return v != null && typeof v === 'object' && !Array.isArray(v) ? v : null
+  } catch {
+    return null
+  }
+}
+
+/** Kotlin's asText: strings as they are, null → "", others as JSON text. */
+export function asText(v) {
+  if (v == null) return ''
+  if (typeof v === 'string') return v
+  if (typeof v === 'object') return JSON.stringify(v)
+  return String(v)
+}
+
+/** o[key] as text; `def` when it is missing or null. */
+export function str(o, key, def = '') {
+  if (o == null) return def
+  const v = o[key]
+  return v == null ? def : asText(v)
+}
+
+/** o[key] as a number (numbers or numeric text); `def` otherwise. */
+export function num(o, key, def = 0) {
+  if (o == null) return def
+  const v = o[key]
+  if (typeof v === 'number') return v
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v)
+    if (!Number.isNaN(n)) return n
+  }
+  return def
+}
+
+/** o[key] as a flag (true, or the text "true" in any case). */
+export function bool(o, key, def = false) {
+  if (o == null) return def
+  const v = o[key]
+  if (typeof v === 'boolean') return v
+  if (v == null || typeof v === 'object') return def
+  return String(v).toLowerCase() === 'true'
+}
+
+/** o[key] when it is a list, else []. */
+export function arr(o, key) {
+  const v = o == null ? undefined : o[key]
+  return Array.isArray(v) ? v : []
+}
+
+/** A value made JSON-safe (Kotlin toElement): maps without null values, lists kept whole. */
+export function toJson(v) {
+  if (v === undefined || v === null) return null
+  if (typeof v === 'string' || typeof v === 'boolean') return v
+  if (typeof v === 'number') return v
+  if (typeof v === 'bigint') return Number(v)
+  if (Array.isArray(v)) return v.map(toJson)
+  if (v instanceof Set) return [...v].map(toJson)
+  if (v instanceof Map) {
+    const o = {}
+    for (const [k, x] of v) if (x != null) o[String(k)] = toJson(x)
+    return o
+  }
+  if (typeof v === 'object') {
+    const o = {}
+    for (const [k, x] of Object.entries(v)) if (x != null) o[k] = toJson(x)
+    return o
+  }
+  return String(v)
+}
+
+/** An event body from an object: null/undefined values left out, a fresh copy (the agent's dicts). */
+export function liveData(fields = {}) {
+  return toJson(fields)
+}
+
+// ── the shapes ──────────────────────────────────────────────────────────
+
+/** One committed sentence from the transcriber. Times are the Live clock's seconds. */
+export class HeardLine {
+  constructor(text, lang, started, ended, sttMs) {
+    this.text = text
+    this.lang = lang
+    this.started = started
+    this.ended = ended
+    this.sttMs = sttMs
+  }
+}
+
+/** The judge's answer for one line: who it was for, what kind, the reply. */
+export class Verdict {
+  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}) {
+    this.to = to
+    this.kind = kind
+    this.confidence = confidence
+    this.say = say
+    this.command = command
+    this.lang = lang
+    this.ms = ms
+    this.tokens = tokens
+  }
+
+  /** The judge's JSON (agent: judge.py), or null when it isn't a JSON object. */
+  static parse(text, ms = 0, tokens = {}) {
+    const d = jsonObj(text)
+    if (!d) return null
+    const s = (k, def) => (d[k] == null ? def : asText(d[k]))
+    const c = d.confidence
+    const primitive = c !== undefined && (c === null || typeof c !== 'object')
+    return new Verdict(s('to', 'unclear'), s('kind', 'none'), primitive ? num(d, 'confidence') : 0,
+      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens)
+  }
+}
+
+/** A dictated plan, tidied: what is saved and what Nandi reads back. */
+export class Tidy {
+  constructor(title, points, say) {
+    this.title = title
+    this.points = points
+    this.say = say
+  }
+
+  static parse(text) {
+    const d = jsonObj(text)
+    if (!d) return null
+    return new Tidy(str(d, 'title', 'Plan') || 'Plan', arr(d, 'points').map(asText), str(d, 'say'))
+  }
+}
+
+/** What the judge is told about one line (agent: judge.Context). render() must match the Python text exactly. */
+export class JudgeContext {
+  constructor({ mode, sinceNandiSpoke = null, nandiLastSaid = '', commandRunning = false, recent = [], line, tasks = null }) {
+    this.mode = mode
+    /** Seconds since Nandi last spoke; null = not recently. */
+    this.sinceNandiSpoke = sinceNandiSpoke
+    this.nandiLastSaid = nandiLastSaid
+    this.commandRunning = commandRunning
+    /** Already formatted lines, oldest first. */
+    this.recent = recent
+    this.line = line
+    /** Brain mode: the task list in a few words (TaskList.summary); null = the test build. */
+    this.tasks = tasks
+  }
+
+  /** Nandi's brain is connected: the judge gets the brain-mode instructions and may answer "status". */
+  get brain() {
+    return this.tasks != null
+  }
+
+  render() {
+    const spoke = this.sinceNandiSpoke == null ? 'never'
+      : `${fmt0(this.sinceNandiSpoke)}s ago ("${cpTake(this.nandiLastSaid, 120)}")`
+    const recentText = this.recent.slice(-12).join('\n') || '(nothing)'
+    const brainText = this.tasks != null ? `brain: connected\ntasks: ${this.tasks}\n` : ''
+    return `mode: ${this.mode}\nnandi_last_spoke: ${spoke}\ncommand_running: ${this.commandRunning ? 'yes' : 'no'}\n` +
+      `${brainText}recent:\n${recentText}\nNEW LINE: "${this.line}"`
+  }
+}
+
+// ── the judge's requests, from the pack (agent: mind/judge.py) ──────────
+//
+// Each is { model, maxTokens, system, user, schema, effort, thinking }: send it
+// as one Claude Messages call with the system text cached, thinking off, low
+// effort and the schema as the JSON output format, then hand the text back to
+// Verdict.parse / Tidy.parse / parseReportSay.
+
+function request(pack, system, user, schema, maxTokens) {
+  return { model: pack.models.judge, maxTokens, system, user, schema, effort: pack.judge.effort, thinking: pack.judge.thinking }
+}
+
+/** One line to judge: the brain-mode instructions when the brain is connected. */
+export function judgeRequest(pack, ctx) {
+  const [system, schema] = ctx.brain ? [pack.brain.system, pack.brain.verdictSchema] : [pack.judge.system, pack.judge.verdictSchema]
+  return request(pack, system, ctx.render(), schema, pack.judge.maxTokens)
+}
+
+/** A dictated plan to tidy. */
+export function tidyRequest(pack, lines) {
+  const user = pack.judge.tidyUserPrefix + lines.map(x => pack.judge.tidyLinePrefix + x).join('\n')
+  return request(pack, pack.judge.tidySystem, user, pack.judge.tidySchema, pack.judge.tidyMaxTokens)
+}
+
+/**
+ * The report's facts as the agent sends them: json.dumps(facts, ensure_ascii=False, indent=1).
+ * JSON.stringify(…, null, 1) gives the same text because the facts hold only strings, booleans
+ * and lists (no floats, no integer-like keys); ReporterTest checks it.
+ */
+export function factsText(facts) {
+  return JSON.stringify(facts, null, 1)
+}
+
+/** Brain mode: one spoken line for several finished tasks (or for "status?"). */
+export function reportRequest(pack, facts) {
+  return request(pack, pack.brain.reportSystem, factsText(facts), pack.brain.reportSchema, pack.brain.reportMaxTokens)
+}
+
+/** The report's answer → the line to say, or null (judge.py report: `str(d.get("say") or "").strip() or None`). */
+export function parseReportSay(text) {
+  const d = jsonObj(text)
+  if (!d) return null
+  return pyStrip(asText(d.say || '')) || null
+}
