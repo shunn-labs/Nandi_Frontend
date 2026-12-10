@@ -1,0 +1,93 @@
+# Nandi Live core (in the page)
+
+Plain JavaScript, no browser APIs: the always-listening agent's logic, ported line by line from the
+Android app's Kotlin core (`core/live/`, itself a port of the agent's Python,
+`shunn-labs/Nandi_Conversation_Agent`). Every number, word list and prompt comes from
+`pack/conversation-pack.json` (see `pack/SOURCE.md`). The tests are the Kotlin tests, test for test
+(`npm test`).
+
+| module | what it is (Kotlin / Python original) |
+|---|---|
+| `pack.js` | reads the pack; throws on a missing value (LivePack / pack.py) |
+| `pyfmt.js` | Python's habits: spaces, `\w`, code-point slicing, half-even rounding, `f"{x:.nf}"` |
+| `rules.js` | free checks: name, fillers, stop words, presence, busy, echo score (LiveRules / rules.py) |
+| `types.js` | HeardLine, Verdict, Tidy, JudgeContext, the judge's request builders (LiveTypes / judge.py) |
+| `gate.js` | speech gate (LiveGate / gate.py) |
+| `ears.js` | Scribe sessions per stretch of speech (LiveEars / scribe.py) |
+| `voice.js` | LiveVoice, LiveClips, PretendExecutor (LiveVoice / voice.py, clips.py, pretend.py) |
+| `conductor.js` | modes, judge cascade, talk-over, dictation (Conductor / modes.py) |
+| `tasks.js` | brain-mode task list (TaskList / brain.py) |
+| `reporter.js` | one spoken report at your pause (Reporter / report.py) |
+| `brainLink.js` | `/ws/chat` per task, ChatProtocol (BrainLink, ChatProtocol) |
+| `echoCheck.js`, `testRun.js`, `meter.js`, `store.js`, `bus.js` | echo check, test lines, cost meter, records, events |
+| `scheduler.js`, `queue.js` | time and jobs without page timers; Kotlin's Channel |
+
+## Time: the page drives it
+
+No module calls `setTimeout`/`setInterval`. Make one scheduler and pump it:
+
+```js
+const sched = createScheduler({ now: () => performance.now() / 1000 })
+// for every 10 ms mic frame:        sched.pump()
+// when the mic is off (muted, Live off, a hidden tab): keep pumping from a slow page timer,
+// or brain tasks, holds, retries and the sign-in limit stop moving
+sched.every(0.25, () => conductor.tick())
+```
+
+Cancellation is `AbortSignal` (Kotlin's job cancellation): a cancelled wait rejects with
+`CancelledError` (name `AbortError`), which every catch passes on. `launch(block, {signal})` is
+Kotlin's `scope.launch`: it starts on a microtask and never leaves a rejected promise.
+
+## What the page injects
+
+| what | shape |
+|---|---|
+| clock | `() => seconds` (monotonic; usually `sched.now`) |
+| VAD (Silero) | `{ feed(Int16Array) → probabilities[] (one per 512-sample window), reset() }` |
+| Scribe session factory | `(multilang, onMessage) → { connectMs, isClosed, open(signal), send(Uint8Array), commit(), close() }`. URL: `ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, multilang, pack.micRate)`; send `ScribeProtocol.chunkMessage(bytes)`, commit with `chunkMessage(empty, true)`; hand every JSON message to `onMessage`. A page's WebSocket cannot send the `xi-api-key` header, so the key has to reach Scribe some other way (a short-lived token from a server; not built here) |
+| speaker | `{ play(AsyncIterable<Int16Array>, signal) → Promise<boolean>, stop() }`; true = played to the end |
+| TTS | `{ voiceId, model, stream(text, signal) → AsyncIterable<Int16Array> }` at `pack.voiceRate` |
+| clip store | `{ get(path) → Int16Array or null, set(path, pcm) }`, synchronous (`MemoryClipStore`; load saved clips into it at start) |
+| judge | `{ lastError, judge(ctx, signal) → Verdict or null, tidy(lines, signal) → Tidy or null, report(facts, signal) → string or null }`. Build each call with `judgeRequest(pack, ctx)` / `tidyRequest(pack, lines)` / `reportRequest(pack, facts)` → `{ model, maxTokens, system, user, schema, effort, thinking }` (one Messages call, system cached, thinking off, the schema as the output format); read the answer with `Verdict.parse(text, ms, tokens)`, `Tidy.parse(text)`, `parseReportSay(text)`; count with `meter.llm({in, out, cache_read, cache_write}, ms)` (ms 0 for reports). A check button can send "Reply with: OK" with 8 max tokens (the agent's `ping`) |
+| executor (no brain) | `PretendExecutor`, or `{ run(command, signal) → Promise<boolean>, cancel() → boolean }` |
+| brain link | `new BrainLink({ url, getToken, clientId, deviceName, connectS: pack.brain.timing.brainConnectS, WebSocket, scheduler })`; `getToken()` is called for every task (null or "" = signed out), then `taskList.setLink(link)` |
+| storage | `{ getItem, setItem, removeItem? }` for `LiveMeter`, `LiveStore`, `LiveEchoCheck` (localStorage works; keys `nandi.live.*`; it holds about 5 MB, so keep `keep_days` short or pass a bigger store) |
+
+Frames are `Int16Array`, 10 ms at 16 kHz, and a fresh array for every frame: the gate keeps the
+last 600 ms of them for the pre-roll.
+
+## Wiring (as the Android engine does)
+
+```js
+const voice = new LiveVoice({ speaker, tts, clips, meter, echoTailS: pack.timing.echoTailS, clock })
+const gate = new LiveGate({ vad, prerollMs: pack.timing.prerollMs, hangMs: pack.timing.hangMs, echoTailS: pack.timing.echoTailS, clock })
+const conductor = new Conductor({ voice, judge, executor, store, bus, meter, pack, scheduler: sched, setHang: ms => gate.setHang(ms), clock, signal })
+voice.onChange = (on) => { gate.setBotActive(on); conductor.onVoiceChange(on) }
+voice.onSaid = (text, how) => conductor.onSaid(text, how)
+const ears = new LiveEars({ meter, timing: pack.timing, scheduler: sched, clock, signal, sessionFactory,
+  onPartial: t => conductor.onPartial(t), onLine: l => conductor.onLine(l), onNotice: t => bus.emit('notice', { text: t }) })
+// brain mode: conductor.tasks = taskList; conductor.reporter = reporter; launch(sig => taskList.run(sig), { signal })
+launch(sig => conductor.run(sig), { signal }); ears.start()
+// per frame: meter.micFrame(); const out = gate.feed(frame); if (gate.isOpen || out.end) meter.speechFrame()
+//            if (out.talking != null) conductor.onUserTalking(out.talking); echo.onFrame(out.levelDb, out.talking); ears.feed(out); sched.pump()
+```
+
+## Bus events (what the panel reads)
+
+`bus.subscribe(fn)` gets flat events `{ kind, seq, ts, ...data }`, the same shape the PC service
+sends, so each one can go straight into `liveReduce` in `../live.js`:
+
+| kind | data |
+|---|---|
+| `state` | `{ mode, speaking, command, draft }` |
+| `partial` | `{ text }` |
+| `said` | `{ text, how }`, how = voice / clip / error |
+| `line` | `{ id, text, lang, mode, stt_ms, to, what, source, conf?, llm_ms?, tokens?, say?, command? }`; `to: "echo"` clears the partial |
+| `task` | `{ id, text, words, status, step, answer, shown, error, told }` |
+| `link` | `{ state, why }`, state = none / ok / down / refused |
+| `notice` | `{ text }` |
+| `label`, `draft`, `plan`, `command` | extra detail (`liveReduce` ignores them) |
+
+`state` and `partial` (and any `level` / `meter`) are not kept in `bus.history`. The core does not
+make `listening {on}` or the `{type: hello_ok | control | error}` messages: the adapter that owns the
+microphone and the sign-in sends those to `liveReduce` itself.
