@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nandi Live lab (dev only)</title>
+    <style>
+      body { font: 14px/1.5 system-ui, sans-serif; margin: 24px; background: #101114; color: #d8dbe2; }
+      h1 { font-size: 18px; margin: 0 0 4px; }
+      p { margin: 0 0 16px; color: #9aa0ab; }
+      form { display: grid; grid-template-columns: max-content 22rem; gap: 8px 12px; align-items: center; margin-bottom: 8px; }
+      input { font: inherit; padding: 4px 8px; background: #1a1c21; color: inherit; border: 1px solid #333844; border-radius: 6px; }
+      button { font: inherit; padding: 4px 12px; border-radius: 6px; border: 1px solid #3d6cf0; background: #2b56cf; color: #fff; }
+      #saved { color: #9aa0ab; margin-bottom: 16px; }
+      pre { white-space: pre-wrap; background: #16181d; padding: 12px; border-radius: 8px; min-height: 4em; }
+    </style>
+  </head>
+  <body>
+    <h1>Nandi Live lab</h1>
+    <p>Dev only: <code>npm run dev</code> serves it, <code>scripts/live-lab.mjs</code> drives it. It is not part of the build.</p>
+    <form id="keys" autocomplete="off">
+      <label for="k-eleven">ElevenLabs key</label><input id="k-eleven" type="password" />
+      <label for="k-anthropic">Anthropic key</label><input id="k-anthropic" type="password" />
+      <label for="k-voice">Voice ID (optional)</label><input id="k-voice" type="text" />
+      <span></span><button type="submit">Save</button>
+    </form>
+    <div id="saved"></div>
+    <pre id="log"></pre>
+    <script type="module" src="/src/lib/live/web/lab.js"></script>
+  </body>
+</html>

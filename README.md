@@ -109,6 +109,29 @@ the tasks with their status. **Stop all** stops every task; **Off** turns Live o
 - `src/components/LiveSettings.jsx` and `LivePanel.jsx`.
 - Tests run with `npm test`; none of them need a browser, the network or keys.
 
+### The Live lab (dev only)
+
+`scripts/live-lab.mjs` runs your recordings through Live in a headless Chrome, on `live-lab.html`. It starts
+the Vite dev server on 127.0.0.1:5173 if it isn't running. The page is served only in dev; `npm run build`
+still builds only `index.html`.
+
+The folder you give holds `<name>.wav` files (16 kHz, 16-bit) and a `<name>.json` with a label
+(`{"label": "nandi"}`, or "person", …) for each, as the app's "Run test lines" uses. The recordings are read
+from that folder in place, never copied.
+
+```bash
+node scripts/live-lab.mjs --mode setup                    # once: paste the keys in the window that opens
+node scripts/live-lab.mjs --mode gate --dir ~/live-tests  # speech detector + gate only (free, nothing leaves the page)
+node scripts/live-lab.mjs --mode lines --dir ~/live-tests # each recording through Scribe and the judge: the score
+node scripts/live-lab.mjs --mode pipeline --dir ~/live-tests  # real time through the whole engine: one heard line each
+```
+
+- `lines` and `pipeline` make real calls with the saved keys and cost a little. Nothing is spoken, and the
+  commands are pretend.
+- The browser profile keeps the keys in `node_modules/.cache/live-lab-profile`, outside git. Change it with
+  `--profile`.
+- Other options: `--chrome <path>`, `--url <lab page>`, `--pace <x>` (lines; default 2), `--headed`.
+
 ## Microphone / camera permission
 
 A web page can't grant itself permission. The browser remembers it **per site (origin)**, across restarts and
