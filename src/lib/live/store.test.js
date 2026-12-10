@@ -50,6 +50,17 @@ test('cleanup_drops_old_days', () => {
   assert.deepEqual(JSON.parse(storage.getItem('nandi.live.index')).logs, ['2026-12-10'])
 })
 
+test('a_day_read_before_its_first_line_is_still_kept_for_the_next_page_load', () => {
+  const storage = new MemoryStorage()
+  const s = new LiveStore({ storage, now: at('2026-12-10T09:00:00') })
+  assert.deepEqual(s.recent(), [])                                // Live starts: today's lines (none yet)
+  assert.deepEqual(s.todayMarks(), [new Map(), new Map()])
+  s.log({ id: 'l1', text: 'first line of the day', to: 'skip' })
+  const next = new LiveStore({ storage, now: at('2026-12-10T09:05:00') })
+  assert.deepEqual(next.recent().map(r => r.text), ['first line of the day'])
+  assert.deepEqual(JSON.parse(storage.getItem('nandi.live.index')).logs, ['2026-12-10'])
+})
+
 test('a_dictated_plan_becomes_a_markdown_note', () => {
   const storage = new MemoryStorage()
   const s = new LiveStore({ storage, now: at('2026-12-10T21:05:00') })

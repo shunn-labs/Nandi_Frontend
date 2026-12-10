@@ -109,8 +109,10 @@ export class LiveStore {
 
   append(kind, rec) {
     const day = localDay(this.now())
-    const isNew = !this.days[kind].has(day)
     const recs = this.records(kind, day)
+    // the day's first record lists the day in the index (a day can be read, and so known in
+    // memory, before anything is written to it: Live reads today's lines when it starts)
+    const isNew = recs.length === 0
     recs.push(rec)
     if (this.storage) {
       this.write(this.key(kind, day), recs.map(r => JSON.stringify(r)).join('\n'))
