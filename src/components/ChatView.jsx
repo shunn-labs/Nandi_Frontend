@@ -1949,6 +1949,7 @@ export default function ChatView({ onLogout }) {
           voiceKeep={voiceKeep}
           onVoiceKeepChange={changeVoiceKeep}
           onWakeChange={handleWakeChange}
+          live={liveRef.current}
         />
       )}
 

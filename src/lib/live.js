@@ -17,7 +17,7 @@
 //
 //  One page drives Live (a Web Lock). Another page that presses Live follows
 //  it over a BroadcastChannel: it shows what the driving page hears, and its
-//  Stop all and Off reach the driving page.
+//  Stop all, Off and Check echo reach the driving page.
 //
 //  Plain logic with no browser in it: the engine, the channel and the lock
 //  are injectable; the tests are live.test.js (`npm test`).
@@ -152,7 +152,7 @@ export async function testLiveKeys() {
  *   channel        () → a BroadcastChannel-like { postMessage, onmessage, close }, or null
  *   locks          navigator.locks (a page that follows waits on the lock to see the driver go)
  *
- * Returns { getState, subscribe, start, stop, resume, cancelAll, needsYou, dispose }.
+ * Returns { getState, subscribe, start, stop, resume, cancelAll, needsYou, echoCheck, dispose }.
  */
 export function createLiveClient({
   brain = null, createEngine = loadBrowserEngine, audioAllowed = browserAudioAllowed, channel = browserChannel,
@@ -205,6 +205,8 @@ export function createLiveClient({
         engine.cancelAll()
       } else if (m.t === 'needs_you') {
         engine.needsYou(asText(m.title).slice(0, 200), !!m.open)
+      } else if (m.t === 'echo_check') {
+        engine.echoCheck().catch(() => {})
       }
     } else if (role === 'follower' && m.t === 'msg' && m.msg && typeof m.msg === 'object') {
       let msg = m.msg
@@ -347,6 +349,22 @@ export function createLiveClient({
       const t = asText(title).slice(0, 200)
       if (role === 'follower') post({ t: 'needs_you', title: t, open: !!isOpen })
       else if (engine) engine.needsYou(t, !!isOpen)
+    },
+    /**
+     * Settings › Check echo, on the page that drives Live (a page that follows asks it; the result
+     * then shows as the Live panel's notice). → { text } | { error }
+     */
+    async echoCheck() {
+      if (role === 'follower') {
+        post({ t: 'echo_check' })
+        return { text: 'Asked the page that drives Live: its result shows in the Live panel.' }
+      }
+      if (role !== 'driver' || !engine) return { error: 'Turn Live on first.' }
+      try {
+        return await engine.echoCheck()
+      } catch (e) {
+        return { error: errText(e) }
+      }
     },
     /** The page goes away: Live stops here (a page that followed just lets go). Usable again afterwards. */
     dispose() {

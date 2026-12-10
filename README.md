@@ -69,6 +69,9 @@ desktop app; no PC service is needed.
 - **Voice ID:** optional; the default voice is used without one.
 - **Test keys** makes one tiny call to each service: a transcriber connection, the word "OK" in the voice
   (played here), and an 8-token Claude reply.
+- **Check echo** (with Live on): Nandi says 3 of its saved lines and reports how much of its own voice the mic
+  still hears, over the room level. A few dB is good; +20 dB or more means the echo is barely removed. Each
+  result is also kept in this browser (`nandi.live.echo-checks`), to compare the desktop app, Chrome and speakers.
 - The keys are stored only in this browser, for this site (`localStorage`, `nandi.live.*`), and shown masked.
   Use keys with spend limits: anyone who can run code in this page could read them.
 
@@ -77,7 +80,7 @@ press it again to stop.
 - After a reload while Live was on, Live starts again by itself if the page may play sound. If it may not
   yet, it shows "Tap anywhere to resume Live".
 - Only one page drives Live at a time. Pressing LIVE in a second tab follows the first one: it shows what Live
-  hears, and its Stop all and Off reach the page that drives it.
+  hears, and its Stop all, Off and Check echo reach the page that drives it.
 - Off stops the mic, the voice and the transcriber at once. Tasks already sent to the brain still finish, and
   their results are told at the next pause after Live is on again.
 

@@ -285,6 +285,30 @@ test('Stop all and an Allow card go to the engine on the driving page; with Live
   p.client.stop()
 })
 
+test('Check echo: runs on the driving page; a page that follows asks it; with Live off it says so', async () => {
+  const idle = page()
+  assert.deepEqual(await idle.client.echoCheck(), { error: 'Turn Live on first.' })
+  assert.equal(idle.made(), 0)
+
+  const locks = new FakeLocks()
+  const bus = new FakeBus()
+  const a = page({ locks, bus })
+  const b = page({ locks, bus })
+  a.client.start()
+  await settle()
+  const calls = []
+  a.rig().engine.echoCheck = async () => { calls.push('echo'); return { text: 'Echo check (3 lines): ok' } }
+  assert.deepEqual(await a.client.echoCheck(), { text: 'Echo check (3 lines): ok' })
+  b.client.start()
+  await settle()
+  const res = await b.client.echoCheck()
+  await settle()
+  assert.match(res.text, /page that drives Live/)
+  assert.deepEqual(calls, ['echo', 'echo'], "the following page's press reached the driving page")
+  a.client.stop()
+  await settle()
+})
+
 test('what the panel shows: heard lines, tasks newest first, the brain link', () => {
   let s = initialLive()
   s = liveReduce(s, { type: 'hello_ok', control: true, listening: true, link: 'ok',

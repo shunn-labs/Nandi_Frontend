@@ -116,6 +116,7 @@ export default function SettingsPanel({
   onVoiceKeepChange,
   onWakeChange,
   focus = '',
+  live = null,
 }) {
   const [autoSend, setAutoSend] = useState(() => {
     return localStorage.getItem('nandi_auto_send_stt') !== 'false'
@@ -371,7 +372,7 @@ export default function SettingsPanel({
           </div>
 
           {/* Nandi Live: the owner's own keys (every platform) */}
-          <LiveSettings focus={focus === 'live'} />
+          <LiveSettings focus={focus === 'live'} live={live} />
 
           {/* Appearance */}
           <div>

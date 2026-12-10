@@ -34,6 +34,7 @@
 import { BrainLink } from '../brainLink.js'
 import { LiveBus } from '../bus.js'
 import { Conductor } from '../conductor.js'
+import { IllegalStateError, LiveEchoCheck } from '../echoCheck.js'
 import { LiveEars } from '../ears.js'
 import { LiveGate } from '../gate.js'
 import { LiveMeter } from '../meter.js'
@@ -240,6 +241,9 @@ export class LiveEngine {
       sessionFactory: scribeFactory({ pack, tokens: s.tokens, WebSocket: deps.WebSocket, setTimer: deps.setTimer,
         clearTimer: deps.clearTimer, now: clock }),
       onPartial: t => s.conductor.onPartial(t), onLine: l => s.conductor.onLine(l), onNotice: t => this.notice(t) })
+    s.echo = new LiveEchoCheck({ voice: s.voice, room: () => s.gate.noiseDb, meter: this.meter, lines: n => s.clips.longest(n),
+      storage: this.storage, sleep: (sec, g) => sched.sleep(sec, g), wallMs: this.wallMs })
+    s.echoRunning = false
     s.voice.onChange = (speaking) => {
       s.gate.setBotActive(speaking)
       s.conductor.onVoiceChange(speaking)
@@ -370,12 +374,13 @@ export class LiveEngine {
     }
   }
 
-  /** Kotlin onFrame (the echo check has no button here, so it is not fed). */
+  /** Kotlin onFrame. */
   onFrame(s, f) {
     this.meter.micFrame()
     const out = s.gate.feed(f)
     if (s.gate.isOpen || out.end) this.meter.speechFrame()
     if (out.talking != null) s.conductor.onUserTalking(out.talking)
+    s.echo.onFrame(out.levelDb, out.talking)
     s.ears.feed(out)
     this.sched.pump()
   }
@@ -439,6 +444,41 @@ export class LiveEngine {
     if (c) c.needsYou(title, open)
     else if (open) this.taskList.needsYou(title)
     else this.taskList.answered()
+  }
+
+  // ── the echo check (Settings › Check echo) ──────────────────────────
+  /**
+   * Kotlin echoCheck(): Nandi says its 3 longest saved quick lines while everything listens as usual,
+   * then reports how much of its own voice the mic still heard (to compare the desktop app, Chrome
+   * and speakers). The result is a notice (the panel shows it), an `echo_check` event and a record
+   * under nandi.live.echo-checks. → { text, data } | { error }
+   */
+  async echoCheck() {
+    const s = this.session
+    if (!s) return { error: 'Live is off: turn Live on first.' }
+    // set before the first await, so a second press is refused before the first check starts
+    const why = LiveEchoCheck.blocked({ running: s.echo.running || s.echoRunning, muted: s.gate.muted, conductor: s.conductor })
+    if (why) {
+      this.notice(`Echo check: ${why}`)
+      return { error: why }
+    }
+    s.echoRunning = true
+    this.notice(`Echo check: Nandi says ${LiveEchoCheck.LINES} of its saved lines and listens to its own voice…`)
+    try {
+      const r = await s.echo.run(s.ctl.signal)
+      s.conductor.closeTalk()
+      this.notice(r.text())
+      this.bus.emit('echo_check', r.data())
+      return { text: r.text(), data: r.data() }
+    } catch (e) {
+      if (isCancel(e)) return { error: 'Live was turned off during the check.' }
+      const msg = e instanceof IllegalStateError ? e.message : errMessage(e)
+      if (!(e instanceof IllegalStateError)) this.onError(e)
+      this.notice(`Echo check: ${msg}`)
+      return { error: msg }
+    } finally {
+      s.echoRunning = false
+    }
   }
 
   // ── what a page that opens the panel gets ───────────────────────────
@@ -534,7 +574,8 @@ export async function testKeys({ pack, deps, storage, clock = monotonicNow, play
       }
       out.push([true, text])
     } catch (e) {
-      out.push([false, `ElevenLabs voice: ${errMessage(e)}`])
+      const m = errMessage(e)
+      out.push([false, /^ElevenLabs voice\b/.test(m) ? m : `ElevenLabs voice: ${m}`])   // the voice's own errors already say so
     }
   }
   if (!k.anthropic.trim()) {

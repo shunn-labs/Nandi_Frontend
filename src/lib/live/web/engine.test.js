@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { ScribeProtocol } from '../ears.js'
 import { LiveMeter } from '../meter.js'
 import { LiveStore } from '../store.js'
+import { MemoryClipStore } from '../voice.js'
 import { IDLE_PUMP_MS, LOCK_NAME, LiveEngine, MAX_BACKLOG, acquireLock, testKeys } from './engine.js'
 import { BRAIN_URL, LINE, engineRig } from './test/engineRig.js'
 import { FakeClaude, FakeLocks, FakeNet, FakeSpeaker, MemoryStorage, frame, pack, settle } from './test/fakes.js'
@@ -422,7 +423,7 @@ test('Test keys: what is missing or refused, each on its own line', async () => 
   bad.claude.answer = () => { throw Object.assign(new Error('401 invalid x-api-key'), { name: 'AuthenticationError' }) }
   assert.deepEqual(await testKeys({ pack, deps: bad.deps, storage: bad.storage, play: false }), [
     [false, 'ElevenLabs transcriber: transcriber token: the ElevenLabs key was refused (HTTP 401)'],
-    [false, 'ElevenLabs voice: ElevenLabs voice HTTP 401: {"detail":"eleven_v4_turbo not allowed"}'],
+    [false, 'ElevenLabs voice HTTP 401: {"detail":"eleven_v4_turbo not allowed"}'],
     [false, 'Claude: AuthenticationError: 401 invalid x-api-key'],
   ])
   assert.equal(bad.speakers.length, 0)
@@ -432,6 +433,50 @@ test('Test keys: what is missing or refused, each on its own line', async () => 
   const [, voice] = await testKeys({ pack, deps: mute.deps, storage: mute.storage, clock: mute.clock })
   assert.match(voice[1], /^ElevenLabs voice: OK \(.*\); it could not be played here: tap the page first$/)
   assert.equal(voice[0], true)
+})
+
+test('Check echo: Nandi says its 3 longest saved lines; the result is a notice, an echo_check event and a saved record', async () => {
+  const r = engineRig()
+  assert.deepEqual(await r.engine.echoCheck(), { error: 'Live is off: turn Live on first.' })
+  assert.deepEqual(await r.engine.start(), { ok: true })
+  await r.feed(0.5)
+  const sp = r.speakers[0]
+  const played0 = sp.played.length
+  const running = r.engine.echoCheck()
+  assert.deepEqual(await r.engine.echoCheck(), { error: 'a check is already running' }, 'one check at a time')
+  await r.feed(6)                                     // the gaps and the settle time pass on the mic's frames
+  const res = await running
+  assert.equal(sp.played.length - played0, 3, 'three saved lines played')
+  assert.match(res.text, /^Echo check \(3 lines\): /)
+  assert.equal(res.data.lines, 3)
+  assert.equal(res.data.stopped_itself, 0, 'Nandi never stops itself')
+  assert.deepEqual(r.of('echo_check').map(m => m.lines), [3])
+  const notices = r.of('notice').map(m => m.text)
+  assert.ok(notices.some(t => t.startsWith('Echo check: Nandi says 3 of its saved lines')), notices.join(' | '))
+  assert.ok(notices.includes(res.text), 'the result is the panel notice')
+  const saved = r.storage.getItem('nandi.live.echo-checks').trim().split('\n').map(l => JSON.parse(l))
+  assert.deepEqual(saved.map(x => x.lines), [3])
+  assert.deepEqual(r.errors, [])
+  r.engine.stop()
+  assert.deepEqual(await r.engine.echoCheck(), { error: 'Live is off: turn Live on first.' })
+})
+
+test('Check echo before the saved lines exist, and Off during the check: each says why', async () => {
+  const r = engineRig()
+  const bare = engineRig()
+  bare.engine.clipStore = new MemoryClipStore()                     // nothing made yet…
+  for (const m of [pack.models.tts, pack.models.ttsFallback]) bare.net.ttsStatus.set(m, 500)   // …and the voice fails
+  assert.deepEqual(await bare.engine.start(), { ok: true })
+  const res = await bare.engine.echoCheck()
+  assert.match(res.error, /saved quick lines aren't made yet/)
+  bare.engine.stop()
+
+  assert.deepEqual(await r.engine.start(), { ok: true })
+  const running = r.engine.echoCheck()
+  await r.feed(0.5)
+  r.engine.stop()
+  assert.deepEqual(await running, { error: 'Live was turned off during the check.' })
+  assert.deepEqual(r.errors, [])
 })
 
 test('the engine needs no brain to be constructed, and stop() before start() is harmless', () => {

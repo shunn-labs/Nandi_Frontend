@@ -26,16 +26,21 @@ function KeyField({ id, title, what, current, onSave, inputRef }) {
 /**
  * Settings › Live conversation: the owner's own ElevenLabs and Anthropic keys for Nandi Live
  * (lib/live/web/keys.js keeps them in this browser's storage for this site), an optional voice,
- * and Test keys (a tiny real call to each service). `focus`: the Live button opened Settings
- * because a key is missing, so this section scrolls into view with the missing key's field focused.
+ * Test keys (a tiny real call to each service) and Check echo (with Live on: how much of Nandi's
+ * own voice the mic still hears). `focus`: the Live button opened Settings because a key is
+ * missing, so this section scrolls into view with the missing key's field focused. `live`: the
+ * page's Live client (lib/live.js).
  */
-export default function LiveSettings({ focus = false }) {
+export default function LiveSettings({ focus = false, live = null }) {
   const keys = useMemo(() => new LiveKeys(), [])
   const [k, setK] = useState(() => keys.value)
   const [voice, setVoice] = useState(() => keys.value.voiceId)
   const [checking, setChecking] = useState(false)
   const [results, setResults] = useState([])
   const [pack, setPack] = useState(null)
+  const [liveState, setLiveState] = useState(() => (live ? live.getState() : null))
+  const [echoing, setEchoing] = useState(false)
+  const [echo, setEcho] = useState(null)          // { text } | { error }
   const sectionRef = useRef(null)
   const elevenRef = useRef(null)
   const anthropicRef = useRef(null)
@@ -46,6 +51,8 @@ export default function LiveSettings({ focus = false }) {
     import('../lib/live/web/browserDeps.js').then((b) => { if (alive) setPack(b.livePack()) }).catch(() => {})
     return () => { alive = false }
   }, [])
+
+  useEffect(() => (live ? live.subscribe(setLiveState) : undefined), [live])
 
   useEffect(() => {
     if (!focus) return
@@ -73,6 +80,19 @@ export default function LiveSettings({ focus = false }) {
       setChecking(false)
     }
   }
+
+  const checkEcho = async () => {
+    setEchoing(true)
+    setEcho(null)
+    try {
+      setEcho(await live.echoCheck())
+    } catch (err) {
+      setEcho({ error: err?.message || String(err) })
+    } finally {
+      setEchoing(false)
+    }
+  }
+  const listening = !!(liveState && liveState.on && liveState.conn === 'open' && liveState.listening)
 
   const defaultVoice = pack?.models.defaultVoice || ''
   const customVoice = k.voiceId && k.voiceId !== defaultVoice ? k.voiceId : ''
@@ -126,6 +146,29 @@ export default function LiveSettings({ focus = false }) {
           </ul>
         )}
       </div>
+      {live && (
+        <div className="settings-row settings-row--stack">
+          <span className="settings-row__label">
+            Echo check
+            <span className="settings-row__hint live-keys__note">
+              With Live on: Nandi says 3 of its saved lines and measures how much of its own voice the microphone
+              still hears. A few dB over the room is good; +20 dB or more means the echo is barely removed. Costs a few
+              seconds of transcriber time.
+            </span>
+          </span>
+          <div className="settings-url">
+            <button type="button" className="settings-url__btn" onClick={checkEcho} disabled={!listening || echoing}
+              title={listening ? '' : 'Turn Live on first'}>
+              {echoing ? 'Listening…' : 'Check echo'}
+            </button>
+          </div>
+          {echo && (
+            <ul className="live-keys__results" aria-live="polite">
+              <li className={echo.error ? 'live-keys__bad' : ''}>{echo.error ? `✗ ${echo.error}` : echo.text}</li>
+            </ul>
+          )}
+        </div>
+      )}
       {pack && (
         <p className="settings-row__hint live-keys__note live-keys__uses">
           Hearing: ElevenLabs {pack.models.stt} (only your speech is sent) · Voice: {pack.models.tts} (falls back
