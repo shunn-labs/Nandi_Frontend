@@ -28,8 +28,7 @@ import { playBeep } from '../lib/beeps.js'
 import { THEMES, SCHEMES } from '../lib/themes.js'
 import { isSoundEnabled, setSoundEnabled, playChime } from '../lib/chime.js'
 import { AMBIENT_CHOICES } from '../lib/uiPrefs.js'
-import { isDesktop } from '../lib/desktop.js'
-import DesktopSettings from './desktop/DesktopSettings.jsx'
+import { isDesktop, desktop, canOpenDesktopSettings, openDesktopSettings } from '../lib/desktop.js'
 import LiveSettings from './LiveSettings.jsx'
 
 const PERM_LABEL = { granted: 'allowed ✓', prompt: 'not yet', denied: 'blocked', unknown: '—', unavailable: 'unavailable' }
@@ -201,8 +200,32 @@ export default function SettingsPanel({
             </div>
           </div>
 
-          {/* The Nandi desktop app (only inside it) */}
-          {isDesktop && <DesktopSettings />}
+          {/* The Nandi desktop app (only inside it): its own settings are in its own window. */}
+          {isDesktop && (
+            <div>
+              <div className="settings-section__label">Desktop app</div>
+              <div className="settings-row settings-row--stack">
+                <span className="settings-row__label">
+                  Nandi desktop app{desktop?.version ? ` ${desktop.version}` : ''}
+                  <span className="settings-row__hint">
+                    {canOpenDesktopSettings
+                      ? 'The server (Production or Staging), start at login, updates and the PC tools service are in the app’s own Settings window (Ctrl+, there).'
+                      : 'This desktop app is out of date: install the new version (0.2 or later) for its own Settings window, with the server, start at login, updates and the PC tools service.'}
+                  </span>
+                </span>
+                {canOpenDesktopSettings && (
+                  <div className="settings-url">
+                    <button type="button" className="settings-url__btn" onClick={() => openDesktopSettings('general')}>
+                      Desktop settings…
+                    </button>
+                    <button type="button" className="settings-url__btn" onClick={() => openDesktopSettings('backend')}>
+                      PC tools…
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Voice */}
           <div>
@@ -243,17 +266,19 @@ export default function SettingsPanel({
                 {VOICE_LANGUAGES.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}
               </select>
             </div>
-            <div className="settings-row">
-              <span className="settings-row__label">
-                Wake word “Hey Nandi”
-                <span className="settings-row__hint">
-                  In voice mode (Ctrl+H) Nandi sleeps until you say “Hey Nandi” or “Hi Nandi”,
-                  like the Raspberry Pi. Off: she always listens while voice mode is on.
+            {/* Voice mode's own rows: the desktop app has no voice mode (Live and the globe instead). */}
+            {!isDesktop && (
+              <div className="settings-row">
+                <span className="settings-row__label">
+                  Wake word “Hey Nandi”
+                  <span className="settings-row__hint">
+                    In voice mode (Ctrl+H) Nandi sleeps until you say “Hey Nandi” or “Hi Nandi”,
+                    like the Raspberry Pi. Off: she always listens while voice mode is on.
+                  </span>
                 </span>
-              </span>
-              <Toggle value={wakeOn} onChange={(v) => { setWakeEnabled(v); setWakeOn(v); onWakeChange?.(v) }} label="Wake word" />
-            </div>
-            {/* The desktop app always listens (its own Desktop section pauses it). */}
+                <Toggle value={wakeOn} onChange={(v) => { setWakeEnabled(v); setWakeOn(v); onWakeChange?.(v) }} label="Wake word" />
+              </div>
+            )}
             {!isDesktop && onVoiceKeepChange && (
               <div className="settings-row">
                 <span className="settings-row__label">
@@ -268,7 +293,7 @@ export default function SettingsPanel({
                 <Toggle value={!!voiceKeep && wakeOn} onChange={onVoiceKeepChange} label="Keep voice mode on" disabled={!wakeOn} />
               </div>
             )}
-            {wakeOn && (
+            {!isDesktop && wakeOn && (
               <>
                 <div className="settings-row">
                   <label className="settings-row__label" htmlFor="settings-wake-sens">
@@ -297,7 +322,7 @@ export default function SettingsPanel({
                 </div>
               </>
             )}
-            {!wakeOn && (
+            {!isDesktop && !wakeOn && (
               <div className="settings-row">
                 <span className="settings-row__label">
                   Barge-in

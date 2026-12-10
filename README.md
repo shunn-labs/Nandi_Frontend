@@ -135,6 +135,22 @@ node scripts/live-lab.mjs --mode pipeline --dir ~/live-tests  # real time throug
   `--profile`.
 - Other options: `--chrome <path>`, `--url <lab page>`, `--pace <x>` (lines; default 2), `--headed`.
 
+## In the desktop app
+
+Inside the Nandi desktop app (`Nandi_Desktop_Assistant`, which shows this page in its own window) the page
+runs in desktop mode (`src/lib/desktop.js`). From desktop app 0.2 (contract 2):
+- There is no voice mode, wake word or pop-up in the desktop app. **Live** is the always-listening
+  conversation; the tray, **Ctrl+Alt+L** and `nandi --live` switch it.
+- **Clicking the core is one spoken turn:** the mic listens until you click again (or press Space), the words
+  are sent at once and the reply is read out, whatever "Auto-send after speech" and "Auto-speak" say. While
+  Live is on, the mic and the core say so instead: Live is the ear then.
+- The chat-bar mic and hold-Space dictation work as in a browser.
+- **Settings ▸ Desktop app** opens the app's own Settings window (server, start at login, updates, the PC tools
+  service). An older desktop app (0.1) gets a note to update it instead.
+- The page tells the tray whether it is connected and whether Live is on, listening or stopped with an error.
+
+In a browser nothing changes: voice mode and "Hey Nandi" work as described above.
+
 ## Microphone / camera permission
 
 A web page can't grant itself permission. The browser remembers it **per site (origin)**, across restarts and

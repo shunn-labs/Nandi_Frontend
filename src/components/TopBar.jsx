@@ -31,7 +31,7 @@ const SCHEME_ICON = {
  * menuItems  [{ label, hint, onSelect }]; a `null` entry draws a divider
  * notice     optional { label, title, onClick }: a pill that stays visible
  *            while something needs to be (this device's mic is being shared)
- * assistant  optional (the desktop app, or a browser that keeps voice mode on):
+ * assistant  optional (a browser that keeps voice mode on):
  *            { listening, auto, onToggle } — the "Hey Nandi" switch next to the menu
  * speak      optional { on, onToggle } — the Speak switch, just before it: may Nandi
  *            speak first on this device ("Nandi may speak first" in Settings)
