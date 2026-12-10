@@ -1722,6 +1722,13 @@ kbd {
 
 .settings-url__error { font-size: 0.8rem; color: var(--error); }
 
+/* ── Settings: Live conversation (LiveSettings.jsx) ── */
+.live-keys__note { max-width: none; }
+.live-keys__uses { margin: 10px 0 0; }
+.live-keys__results { display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; list-style: none; font-size: 0.8rem; line-height: 1.4; }
+.live-keys__ok { color: var(--text-secondary); }
+.live-keys__bad { color: var(--error); }
+
 @media (max-width: 640px) {
   .voice-mode { padding: 10px 10px 8px; }
   .voice-mode__mute, .voice-mode__send { width: 36px; height: 36px; }

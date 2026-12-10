@@ -30,6 +30,7 @@ import { isSoundEnabled, setSoundEnabled, playChime } from '../lib/chime.js'
 import { AMBIENT_CHOICES } from '../lib/uiPrefs.js'
 import { isDesktop } from '../lib/desktop.js'
 import DesktopSettings from './desktop/DesktopSettings.jsx'
+import LiveSettings from './LiveSettings.jsx'
 
 const PERM_LABEL = { granted: 'allowed ✓', prompt: 'not yet', denied: 'blocked', unknown: '—', unavailable: 'unavailable' }
 
@@ -88,6 +89,8 @@ export function Toggle({ value, onChange, label, disabled = false }) {
  * first") and `voiceKeep` ("Keep voice mode on"): ChatView acts on both, and the brain can change them (ui_set).
  * `onWakeChange` tells ChatView when the wake word is switched, because keeping voice mode on depends on it.
  *
+ * `focus` = 'live': the Live button opened Settings because a key is missing (the Live section scrolls into view).
+ *
  * `autoSend` stays local: ChatInput reads the key at the moment it needs it, so
  * there is no second copy to fall out of step. The voice settings (language,
  * barge-in, audio server) work the same way: they are read when a request or
@@ -112,6 +115,7 @@ export default function SettingsPanel({
   voiceKeep,
   onVoiceKeepChange,
   onWakeChange,
+  focus = '',
 }) {
   const [autoSend, setAutoSend] = useState(() => {
     return localStorage.getItem('nandi_auto_send_stt') !== 'false'
@@ -365,6 +369,9 @@ export default function SettingsPanel({
               </div>
             )}
           </div>
+
+          {/* Nandi Live: the owner's own keys (every platform) */}
+          <LiveSettings focus={focus === 'live'} />
 
           {/* Appearance */}
           <div>

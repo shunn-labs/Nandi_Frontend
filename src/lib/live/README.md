@@ -21,6 +21,7 @@ Android app's Kotlin core (`core/live/`, itself a port of the agent's Python,
 | `brainLink.js` | `/ws/chat` per task, ChatProtocol (BrainLink, ChatProtocol) |
 | `echoCheck.js`, `testRun.js`, `meter.js`, `store.js`, `bus.js` | echo check, test lines, cost meter, records, events |
 | `scheduler.js`, `queue.js` | time and jobs without page timers; Kotlin's Channel |
+| `web/` | the browser half: mic, Silero VAD, Scribe tokens, the voice, the speaker, the Claude judge, the keys, and `engine.js` that wires it all (LiveEngine.kt). The browser-only files are loaded with `import()`, never by the tests |
 
 ## Time: the page drives it
 
@@ -44,7 +45,7 @@ Kotlin's `scope.launch`: it starts on a microtask and never leaves a rejected pr
 |---|---|
 | clock | `() => seconds` (monotonic; usually `sched.now`) |
 | VAD (Silero) | `{ feed(Int16Array) → probabilities[] (one per 512-sample window), reset() }` |
-| Scribe session factory | `(multilang, onMessage) → { connectMs, isClosed, open(signal), send(Uint8Array), commit(), close() }`. URL: `ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, multilang, pack.micRate)`; send `ScribeProtocol.chunkMessage(bytes)`, commit with `chunkMessage(empty, true)`; hand every JSON message to `onMessage`. A page's WebSocket cannot send the `xi-api-key` header, so the key has to reach Scribe some other way (a short-lived token from a server; not built here) |
+| Scribe session factory | `(multilang, onMessage) → { connectMs, isClosed, open(signal), send(Uint8Array), commit(), close() }`. URL: `ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, multilang, pack.micRate)`; send `ScribeProtocol.chunkMessage(bytes)`, commit with `chunkMessage(empty, true)`; hand every JSON message to `onMessage`. A page's WebSocket cannot send the `xi-api-key` header, so each session carries a single-use token in its URL instead (`web/scribe.js`: `TokenPool`, `scribeFactory`) |
 | speaker | `{ play(AsyncIterable<Int16Array>, signal) → Promise<boolean>, stop() }`; true = played to the end |
 | TTS | `{ voiceId, model, stream(text, signal) → AsyncIterable<Int16Array> }` at `pack.voiceRate` |
 | clip store | `{ get(path) → Int16Array or null, set(path, pcm) }`, synchronous (`MemoryClipStore`; load saved clips into it at start) |

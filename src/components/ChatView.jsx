@@ -39,7 +39,8 @@ import {
 import { playChime } from '../lib/chime.js'
 import { onUiFrame, sendDisplay, sendFeedback, serverHas, onServerFeatures } from '../lib/clientControl.js'
 import { createTalkClient } from '../lib/talk.js'
-import { createLiveClient, DEFAULT_LIVE_URL } from '../lib/live.js'
+import { createLiveClient } from '../lib/live.js'
+import { liveKeysMissing } from '../lib/live/web/keys.js'
 import { setPresence, refreshPresence, needsTap, onNeedsTap } from '../lib/presence.js'
 import { watchPermission } from '../lib/mediaPermission.js'
 import { markNotificationsRead } from '../lib/filesApi.js'
@@ -415,38 +416,58 @@ export default function ChatView({ onLogout }) {
   useEffect(() => clearAllReplyTimers, [clearAllReplyTimers])
 
   // ── Nandi Live (lib/live.js) ───────────────────────────
-  // Live listens through this PC's mic and hands commands to the brain itself;
-  // this page is its button and its window. While Live is on it is Nandi's only
-  // voice and ear here: voice mode stays closed, the mic in the bar waits, and
-  // replies are shown but not read out.
+  // Live runs in this page: it listens through this page's mic with the
+  // owner's own keys (Settings › Live conversation) and hands commands to the
+  // brain as this page. While Live is on it is Nandi's only voice and ear here:
+  // voice mode stays closed, the mic in the bar waits, and replies are shown but
+  // not read out.
   const liveRef = useRef(null)
   if (!liveRef.current) {
     liveRef.current = createLiveClient({
-      url: import.meta.env.VITE_LIVE_URL || DEFAULT_LIVE_URL,
-      hello: () => ({
-        token: localStorage.getItem('user_token') || '', chat_ws: CHAT_WS,
-        client_id: getClientId(), device_name: getDeviceName(),
-      }),
+      brain: {
+        getToken: () => localStorage.getItem('user_token') || '',     // read for every task
+        url: CHAT_WS, clientId: getClientId(), deviceName: getDeviceName(),
+      },
     })
   }
-  const [liveUi, setLiveUi] = useState({ on: false, listening: false, down: false })
+  const [liveUi, setLiveUi] = useState({ on: false, listening: false, tap: false })
   const liveOnRef = useRef(false)
+  // Settings opened by the Live button because a key is missing: scroll to the Live section.
+  const [settingsFocus, setSettingsFocus] = useState('')
   useEffect(() => {
     const client = liveRef.current
+    let lastError = ''
     const off = client.subscribe((st) => {
       liveOnRef.current = st.on
       if (!st.on) {
         try { sessionStorage.removeItem(LIVE_KEY) } catch { /* storage blocked */ }
       }
-      const next = { on: st.on, listening: st.on && st.conn === 'open' && st.listening, down: st.on && st.conn === 'down' }
-      setLiveUi(prev => (prev.on === next.on && prev.listening === next.listening && prev.down === next.down ? prev : next))
+      // Live could not start, or stopped by itself: say why once (a missing key opens its settings).
+      if (!st.on && st.error && st.error !== lastError) {
+        if (st.needKeys) { setSettingsFocus('live'); setSettingsOpen(true) }
+        toast('Live', st.error, 'alert')
+      }
+      lastError = st.error
+      const next = { on: st.on, listening: st.on && st.conn === 'open' && st.listening, tap: st.on && !!st.tap }
+      setLiveUi(prev => (prev.on === next.on && prev.listening === next.listening && prev.tap === next.tap ? prev : next))
     })
-    // Reloaded while Live was on here: follow it again (Live stops by itself if no page does within 10 s).
+    // Reloaded while Live was on here: start it again (after one tap if the page may not play sound yet).
     let wasOn = false
     try { wasOn = sessionStorage.getItem(LIVE_KEY) === '1' } catch { /* storage blocked */ }
     if (wasOn) client.resume()
     return () => { off(); client.dispose() }
-  }, [])
+  }, [toast])
+  // "Tap anywhere to resume Live": the first touch or key on the page starts it.
+  useEffect(() => {
+    if (!liveUi.tap) return undefined
+    const go = () => liveRef.current.start()
+    window.addEventListener('pointerdown', go, true)
+    window.addEventListener('keydown', go, true)
+    return () => {
+      window.removeEventListener('pointerdown', go, true)
+      window.removeEventListener('keydown', go, true)
+    }
+  }, [liveUi.tap])
 
   // ── Speaking ───────────────────────────────────────────
   // onDone(outcome): optional, told how the line ended ('ended' = said to the
@@ -1001,7 +1022,7 @@ export default function ChatView({ onLogout }) {
   const openVoice = useCallback((auto) => {
     if (micPhaseRef.current !== 'idle') return   // dictation has the microphone
     if (liveOnRef.current) {                     // Live already listens here: one ear at a time
-      if (auto !== true) toast('Live is on', 'Nandi already hears you through the PC mic. Turn Live off for voice mode.')
+      if (auto !== true) toast('Live is on', 'Nandi already hears you through Live. Turn Live off for voice mode.')
       return
     }
     const byItself = auto === true
@@ -1047,11 +1068,17 @@ export default function ChatView({ onLogout }) {
 
   // The Live button (top bar, the desktop tray, Ctrl+Alt+L). On: voice mode
   // closes and Nandi stops talking here, so there is one voice; Live takes this
-  // page's sign-in. Off: Live stops listening (tasks already given still finish).
+  // page's mic and sign-in. A key missing: its settings open instead. Off: Live
+  // stops listening (tasks already given still finish).
   const setLive = useCallback((on) => {
     const client = liveRef.current
     if (!on) { client.stop(); return }
-    if (client.getState().on) return
+    if (client.getState().on && !client.getState().tap) return
+    if (liveKeysMissing().length) {
+      setSettingsFocus('live')
+      setSettingsOpen(true)
+      return
+    }
     liveOnRef.current = true
     if (voiceOpenRef.current) closeVoice()
     stopSpeech()
@@ -1059,7 +1086,7 @@ export default function ChatView({ onLogout }) {
     client.start()
   }, [closeVoice])
   const toggleLive = useCallback(() => setLive(!liveRef.current.getState().on), [setLive])
-  const liveMicBlocked = useCallback(() => (liveOnRef.current ? 'Live is on: Nandi already hears you through the PC mic.' : ''), [])
+  const liveMicBlocked = useCallback(() => (liveOnRef.current ? 'Live is on: Nandi already hears you through Live.' : ''), [])
 
   // Nandi's level only: VoiceMode keeps the user's for its own dotted wave.
   const handleVoiceLevel = useCallback((amplitude) => { voiceLevelRef.current = Math.min(1, amplitude) }, [])
@@ -1438,9 +1465,9 @@ export default function ChatView({ onLogout }) {
       talk: talkOn,               // the app then watches for calls (another app using the mic)
       live: liveUi.on,            // the tray's Live switch shows it
       liveListening: liveUi.listening,
-      liveDown: liveUi.on && liveUi.down,   // the tray: "Live isn't running on this PC"
+      liveDown: false,            // Live runs in this page now: there is no PC service to be down
     })
-  }, [voiceOpen, voicePhase, voiceState, desktopPaused, autoPaused, connected, speakFirst, talkOn, liveUi.on, liveUi.listening, liveUi.down])
+  }, [voiceOpen, voicePhase, voiceState, desktopPaused, autoPaused, connected, speakFirst, talkOn, liveUi.on, liveUi.listening])
 
   const openAppAt = useCallback((itemId) => {
     desktop?.showMain()
@@ -1813,7 +1840,7 @@ export default function ChatView({ onLogout }) {
           : keepOn ? { listening: voiceOpen, auto: false, onToggle: toggleListening }
           : undefined}
         speak={{ on: speakFirst, onToggle: () => changeSpeakFirst(!speakFirst) }}
-        live={{ on: liveUi.on, listening: liveUi.listening, down: liveUi.down, onToggle: toggleLive }} />
+        live={{ on: liveUi.on, listening: liveUi.listening, onToggle: toggleLive }} />
 
       <main className="screen__main" ref={mainRef}>
         <Core state={coreState} mode={coreMode} dockRef={globeRef}
@@ -1850,6 +1877,12 @@ export default function ChatView({ onLogout }) {
               {keepOn && !voiceEngaged && (soundNeedsTap || voiceAudioBlocked) && (
                 <button type="button" className="voice-mode__unblock" onClick={unlockSound}>
                   Tap once so Nandi can speak
+                </button>
+              )}
+              {/* Reloaded while Live was on, and the page may not play sound yet: any tap starts it. */}
+              {liveUi.tap && (
+                <button type="button" className="voice-mode__unblock" onClick={() => liveRef.current.start()}>
+                  Tap anywhere to resume Live
                 </button>
               )}
               {/* Hidden rather than unmounted during voice mode, so a half-typed
@@ -1897,7 +1930,8 @@ export default function ChatView({ onLogout }) {
 
       {settingsOpen && (
         <SettingsPanel
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => { setSettingsOpen(false); setSettingsFocus('') }}
+          focus={settingsFocus}
           onLogout={onLogout}
           ttsEnabled={ttsEnabled}
           onTtsChange={setTts}

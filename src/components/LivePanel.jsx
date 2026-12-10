@@ -23,7 +23,6 @@ function heardTag(to) {
 }
 
 function statusLine(s) {
-  if (s.conn === 'down') return 'Not running on this PC'
   if (s.conn !== 'open' || !s.listening) return 'Connecting…'
   if (s.speaking) return 'Speaking'
   if (s.mode === 'busy') return 'Busy mode: say “Nandi” first'
@@ -38,7 +37,7 @@ function detailOf(t) {
 }
 
 /**
- * Nandi Live's window (lib/live.js): what the PC's mic hears and how each line
+ * Nandi Live's window (lib/live.js): what Live's mic hears and how each line
  * was taken, what Nandi said, and the tasks handed to Nandi's brain with how
  * they went. Shown while Live is on; the header folds it.
  */
@@ -59,7 +58,7 @@ export default function LivePanel({ client, onOff }) {
       <header className="live__head">
         <button className="live__title" onClick={() => setFolded(f => !f)} aria-expanded={!folded}
           title={folded ? 'Show what Live hears' : 'Fold'}>
-          <span className={`live__dot live__dot--${on ? 'on' : s.conn === 'down' ? 'bad' : 'wait'}`} aria-hidden="true" />
+          <span className={`live__dot live__dot--${on ? 'on' : 'wait'}`} aria-hidden="true" />
           <b>Live</b>
           <span className="live__status">{statusLine(s)}</span>
           {open > 0 && <span className="live__count">{open} open</span>}
@@ -71,12 +70,6 @@ export default function LivePanel({ client, onOff }) {
 
       {!folded && (
         <div className="live__body">
-          {s.conn === 'down' && (
-            <p className="live__note live__note--bad">
-              Live isn't running on this computer. On the PC run <code>bin/live serve</code> in the
-              Nandi_Conversation_Agent folder, or turn Live off.
-            </p>
-          )}
           {s.error && <p className="live__note live__note--bad">{s.error}</p>}
           {on && !s.control && <p className="live__note">Another Nandi page is driving Live. Stop all and Off work from here.</p>}
           {on && <p className={`live__link live__link--${linkTone}`}>{linkText}</p>}

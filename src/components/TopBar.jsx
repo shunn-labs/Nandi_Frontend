@@ -35,8 +35,8 @@ const SCHEME_ICON = {
  *            { listening, auto, onToggle } — the "Hey Nandi" switch next to the menu
  * speak      optional { on, onToggle } — the Speak switch, just before it: may Nandi
  *            speak first on this device ("Nandi may speak first" in Settings)
- * live       optional { on, listening, down, onToggle } — the Live switch (lib/live.js): Nandi
- *            listens through this PC's mic, always on, and hands commands to her brain
+ * live       optional { on, listening, onToggle } — the Live switch (lib/live.js): Nandi
+ *            listens through this page's mic, always on, and hands commands to her brain
  */
 export default function TopBar({ coreState, menuItems, scheme, onScheme, notice, assistant, speak, live }) {
   const time = useClock()
@@ -80,12 +80,11 @@ export default function TopBar({ coreState, menuItems, scheme, onScheme, notice,
         </div>
         {live && (
           <button
-            className={`icon-btn live-toggle${live.listening ? ' live-toggle--on' : ''}${live.down ? ' live-toggle--down' : ''}`}
+            className={`icon-btn live-toggle${live.listening ? ' live-toggle--on' : ''}`}
             onClick={live.onToggle}
             aria-pressed={live.on}
-            aria-label={live.on ? 'Turn Live off' : 'Turn Live on: Nandi listens through this PC and acts on what is meant for her'}
-            title={live.down ? 'Live isn’t running on this PC (bin/live serve)'
-              : live.on ? 'Live is on: Nandi is listening (click to turn off)'
+            aria-label={live.on ? 'Turn Live off' : 'Turn Live on: Nandi listens through this page and acts on what is meant for her'}
+            title={live.on ? 'Live is on: Nandi is listening (click to turn off)'
               : 'Live: Nandi listens all the time and works on your commands one by one'}
           >
             <span className="live-toggle__dot" aria-hidden="true" />LIVE

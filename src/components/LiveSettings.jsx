@@ -1,0 +1,138 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { LiveKeys, cleanKey, maskKey } from '../lib/live/web/keys.js'
+import { testLiveKeys } from '../lib/live.js'
+
+/** One key: what is saved (masked), a field to paste a new one, Save and Clear (the app's KeyField). */
+function KeyField({ id, title, what, current, onSave, inputRef }) {
+  const [text, setText] = useState('')
+  const ready = cleanKey(text) !== ''
+  return (
+    <form className="settings-row settings-row--stack"
+      onSubmit={(e) => { e.preventDefault(); if (ready) { onSave(text); setText('') } }}>
+      <label className="settings-row__label" htmlFor={id}>
+        {title}
+        <span className="settings-row__hint">{maskKey(current)} · {what}</span>
+      </label>
+      <div className="settings-url">
+        <input id={id} ref={inputRef} className="settings-url__input" type="password" autoComplete="off" spellCheck={false}
+          placeholder={current ? 'Paste a new key' : 'Paste the key'} value={text} onChange={(e) => setText(e.target.value)} />
+        <button type="submit" className="settings-url__btn" disabled={!ready}>Save</button>
+        {current && <button type="button" className="settings-url__btn" onClick={() => onSave('')}>Clear</button>}
+      </div>
+    </form>
+  )
+}
+
+/**
+ * Settings › Live conversation: the owner's own ElevenLabs and Anthropic keys for Nandi Live
+ * (lib/live/web/keys.js keeps them in this browser's storage for this site), an optional voice,
+ * and Test keys (a tiny real call to each service). `focus`: the Live button opened Settings
+ * because a key is missing, so this section scrolls into view with the missing key's field focused.
+ */
+export default function LiveSettings({ focus = false }) {
+  const keys = useMemo(() => new LiveKeys(), [])
+  const [k, setK] = useState(() => keys.value)
+  const [voice, setVoice] = useState(() => keys.value.voiceId)
+  const [checking, setChecking] = useState(false)
+  const [results, setResults] = useState([])
+  const [pack, setPack] = useState(null)
+  const sectionRef = useRef(null)
+  const elevenRef = useRef(null)
+  const anthropicRef = useRef(null)
+
+  // The pack (models, the default voice) comes with the Live engine's files, loaded on demand.
+  useEffect(() => {
+    let alive = true
+    import('../lib/live/web/browserDeps.js').then((b) => { if (alive) setPack(b.livePack()) }).catch(() => {})
+    return () => { alive = false }
+  }, [])
+
+  useEffect(() => {
+    if (!focus) return
+    sectionRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+    const now = keys.value
+    const field = !now.elevenLabs ? elevenRef : !now.anthropic ? anthropicRef : null
+    field?.current?.focus()
+  }, [focus, keys])
+
+  const save = (patch) => {
+    const next = keys.save(patch)
+    setK(next)
+    if ('voiceId' in patch) setVoice(next.voiceId)
+    setResults([])
+  }
+
+  const check = async () => {
+    setChecking(true)
+    setResults([])
+    try {
+      setResults(await testLiveKeys())
+    } catch (err) {
+      setResults([[false, `Check failed: ${err?.message || err}`]])
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  const defaultVoice = pack?.models.defaultVoice || ''
+  const customVoice = k.voiceId && k.voiceId !== defaultVoice ? k.voiceId : ''
+
+  return (
+    <div ref={sectionRef}>
+      <div className="settings-section__label">Live conversation</div>
+      <div className="settings-row settings-row--stack">
+        <span className="settings-row__label">
+          Your own keys
+          <span className="settings-row__hint live-keys__note">
+            Live hears everything here, decides what was meant for Nandi and answers by voice; your commands go to
+            Nandi&apos;s brain. It uses your own keys. Stored only in this browser for this site. Use keys with spend limits.
+          </span>
+        </span>
+      </div>
+      <KeyField id="live-key-eleven" title="ElevenLabs key" what="hearing and the voice" current={k.elevenLabs}
+        inputRef={elevenRef} onSave={(v) => save({ elevenLabs: v })} />
+      <KeyField id="live-key-anthropic" title="Anthropic key" what="the judge and the reports (Claude Haiku)" current={k.anthropic}
+        inputRef={anthropicRef} onSave={(v) => save({ anthropic: v })} />
+      <form className="settings-row settings-row--stack"
+        onSubmit={(e) => { e.preventDefault(); save({ voiceId: voice }) }}>
+        <label className="settings-row__label" htmlFor="live-voice">
+          ElevenLabs voice ID
+          <span className="settings-row__hint">{customVoice || 'George (the default)'} · optional</span>
+        </label>
+        <div className="settings-url">
+          <input id="live-voice" className="settings-url__input" type="text" autoComplete="off" spellCheck={false}
+            placeholder={defaultVoice || 'the default voice'} value={voice} onChange={(e) => setVoice(e.target.value)} />
+          <button type="submit" className="settings-url__btn" disabled={cleanKey(voice) === k.voiceId}>Save</button>
+          {customVoice && <button type="button" className="settings-url__btn" onClick={() => save({ voiceId: '' })}>Reset</button>}
+        </div>
+      </form>
+      <div className="settings-row settings-row--stack">
+        <span className="settings-row__label">
+          Check
+          <span className="settings-row__hint live-keys__note">
+            A transcriber connection, a 2-character voice line (played here) and an 8-token reply.
+          </span>
+        </span>
+        <div className="settings-url">
+          <button type="button" className="settings-url__btn" onClick={check} disabled={checking}>
+            {checking ? 'Checking…' : 'Test keys'}
+          </button>
+        </div>
+        {results.length > 0 && (
+          <ul className="live-keys__results" aria-live="polite">
+            {results.map(([ok, msg], i) => (
+              <li key={i} className={ok ? 'live-keys__ok' : 'live-keys__bad'}>{ok ? '✓' : '✗'} {msg}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {pack && (
+        <p className="settings-row__hint live-keys__note live-keys__uses">
+          Hearing: ElevenLabs {pack.models.stt} (only your speech is sent) · Voice: {pack.models.tts} (falls back
+          to {pack.models.ttsFallback}) · Judge: {pack.models.judge} · Conversation pack {pack.hash} (v{pack.version}).
+          Day logs stay in this browser for {pack.timing.keepDays} days; no audio is stored.
+        </p>
+      )}
+    </div>
+  )
+}

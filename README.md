@@ -55,33 +55,59 @@ recordings: 90 % vs 0 % recall.
 - **Updating it:** copy the new `.onnx`/`.json` into a new versioned folder, and point `WAKE_MODEL_DIR` in
   `src/lib/wakeword/wakeListener.js` at it. The folder name is the cache-buster.
 
-## Live (the always-listening conversation agent on the PC)
+## Live (the always-listening conversation agent, in this page)
 
-The **LIVE** button in the top bar turns on Nandi Live. Live is a separate service on the PC (repo
-`shunn-labs/Nandi_Conversation_Agent`); start it there with `bin/live serve`.
-- Live listens through the PC's own mic, all the time, and works out which lines are meant for Nandi.
+The **LIVE** button in the top bar turns on Nandi Live. Live runs inside this page, in Chrome and in the
+desktop app; no PC service is needed.
+- Live listens through this page's mic, all the time, and works out which lines are meant for Nandi.
 - Commands go to the brain **one at a time**, using this page's sign-in. Results land on this screen as usual.
 - Nandi tells the results in **one spoken report** at your next pause.
 
-This page is only Live's button and window:
-- The panel (top left) shows each heard line as "for Nandi", "ignored" or "skipped", what Nandi said, and the
-  tasks with their status. **Stop all** stops every task; **Off** turns Live off.
+**Your keys.** Live uses your own ElevenLabs and Anthropic keys. Paste them in **Settings ▸ Live conversation**:
+- **ElevenLabs key:** hearing (Scribe) and the voice.
+- **Anthropic key:** the judge and the reports (Claude Haiku).
+- **Voice ID:** optional; the default voice is used without one.
+- **Test keys** makes one tiny call to each service: a transcriber connection, the word "OK" in the voice
+  (played here), and an 8-token Claude reply.
+- The keys are stored only in this browser, for this site (`localStorage`, `nandi.live.*`), and shown masked.
+  Use keys with spend limits: anyone who can run code in this page could read them.
+
+**The button.** With a key missing, LIVE opens those settings. Otherwise it asks for the mic and starts;
+press it again to stop.
+- After a reload while Live was on, Live starts again by itself if the page may play sound. If it may not
+  yet, it shows "Tap anywhere to resume Live".
+- Only one page drives Live at a time. Pressing LIVE in a second tab follows the first one: it shows what Live
+  hears, and its Stop all and Off reach the page that drives it.
+- Off stops the mic, the voice and the transcriber at once. Tasks already sent to the brain still finish, and
+  their results are told at the next pause after Live is on again.
+
+**The panel** (top left) shows each heard line as "for Nandi", "ignored" or "skipped", what Nandi said, and
+the tasks with their status. **Stop all** stops every task; **Off** turns Live off.
 - While Live is on, voice mode and the mic in the chat bar wait, and replies are shown but not read out.
   Nandi has one voice and one ear.
 - An Allow/Deny card for Live's task is passed on to Live, so Nandi says once that she needs your OK.
 
-How it connects:
-- The page connects to `ws://127.0.0.1:8790/ws/live` only after LIVE is pressed. Set `VITE_LIVE_URL` to use
-  another address.
-- The connection works on the PC that runs Live. Live accepts only Nandi's own pages: `localhost:5173`,
-  `127.0.0.1:5173`, `dev.shunnlabs.in` and `app.shunnlabs.in`.
-- The page hands Live its own sign-in and brain address (`CHAT_WS`); Live keeps them in memory only.
-- A reload keeps Live going. If the page that turned Live on is gone for 10 s, Live stops listening.
-- Code: `src/lib/live.js` (tests: `live.test.js`) and `src/components/LivePanel.jsx`.
-- Chrome may ask once whether a shunnlabs.in page may reach apps on this device. Allow it for Live.
+**How it runs:**
+- The mic goes through Silero VAD in the page (`public/live/silero_vad.onnx` on onnxruntime-web, see
+  `public/live/SOURCE.md`). Only stretches of speech are sent to ElevenLabs Scribe; silence and noise never
+  leave the page.
+- Each Scribe connection uses a fresh single-use token, minted with your key, because a browser socket can't
+  send the key header.
+- The judge is Claude Haiku through the official `@anthropic-ai/sdk`. It is loaded only when Live first needs
+  it.
+- The voice is ElevenLabs v4 Turbo, falling back to Flash v2.5 if your account refuses v4 Turbo.
+- The first start makes the saved quick lines ("Okay sir", …) once with your voice, and keeps them in this
+  browser.
 - In the desktop app (`Nandi_Desktop_Assistant`), the tray's **Live conversation**, **Ctrl+Alt+L** and
-  `nandi --live` send the `live` desktop command; the page reports `live`, `liveListening` and `liveDown`
-  back for the tray.
+  `nandi --live` send the `live` desktop command. The page reports `live` and `liveListening` back for the
+  tray; `liveDown` is always false now.
+
+**Where the code is:**
+- `src/lib/live.js`: the button and the panel state.
+- `src/lib/live/`: the core, a port of the Android app's.
+- `src/lib/live/web/`: the browser parts and the engine.
+- `src/components/LiveSettings.jsx` and `LivePanel.jsx`.
+- Tests run with `npm test`; none of them need a browser, the network or keys.
 
 ## Microphone / camera permission
 
