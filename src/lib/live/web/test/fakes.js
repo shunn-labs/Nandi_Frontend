@@ -1,0 +1,330 @@
+// ═══════════════════════════════════════════════════════════
+//  fakes.js  –  the browser, faked, for the web adapters' tests (Node only)
+//
+//    FakeLocks     navigator.locks: request(name, {ifAvailable, signal}, cb)
+//    FakeNet       fetch + WebSocket: ElevenLabs tokens and voice, Scribe
+//                  sessions, Nandi's brain (/ws/chat). Records every request.
+//    FakeClaude    an Anthropic client: messages.create(params, options)
+//    fakeMic, fakeVad, FakeSpeaker, FakeTimers
+//
+//  No network, no keys, no browser: `npm test`.
+// ═══════════════════════════════════════════════════════════
+
+import { setImmediate as nextTurn } from 'node:timers/promises'
+import { MemoryClipStore } from '../../voice.js'
+
+export { MemoryStorage, pack } from '../../test/testRig.js'
+
+/** Lets every queued promise job and immediate run (the fakes answer on microtasks). */
+export async function settle(turns = 4) {
+  for (let i = 0; i < turns; i++) await nextTurn()
+}
+
+// ── Web Locks ───────────────────────────────────────────────────────────
+export class FakeLocks {
+  constructor() {
+    this.held = new Set()
+    this.queue = []
+  }
+
+  request(name, opts, cb) {
+    if (typeof opts === 'function') {
+      cb = opts
+      opts = {}
+    }
+    return new Promise((resolve, reject) => {
+      const grant = () => {
+        this.held.add(name)
+        let r
+        try {
+          r = cb({ name })
+        } catch (e) {
+          this.release(name)
+          reject(e)
+          return
+        }
+        Promise.resolve(r).then((v) => { this.release(name); resolve(v) }, (e) => { this.release(name); reject(e) })
+      }
+      if (!this.held.has(name)) {
+        grant()
+        return
+      }
+      if (opts.ifAvailable) {
+        Promise.resolve().then(() => cb(null)).then(resolve, reject)
+        return
+      }
+      const w = { name, grant }
+      if (opts.signal) {
+        if (opts.signal.aborted) {
+          reject(opts.signal.reason)
+          return
+        }
+        opts.signal.addEventListener('abort', () => {
+          const i = this.queue.indexOf(w)
+          if (i >= 0) {
+            this.queue.splice(i, 1)
+            reject(opts.signal.reason)
+          }
+        }, { once: true })
+      }
+      this.queue.push(w)
+    })
+  }
+
+  release(name) {
+    this.held.delete(name)
+    const i = this.queue.findIndex(w => w.name === name)
+    if (i >= 0) this.queue.splice(i, 1)[0].grant()
+  }
+}
+
+// ── timers the test fires by hand ───────────────────────────────────────
+export class FakeTimers {
+  constructor() {
+    this.ids = 0
+    this.pending = new Map()
+    this.repeats = new Map()
+    this.setTimer = (fn, ms) => { const id = ++this.ids; this.pending.set(id, { fn, ms }); return id }
+    this.clearTimer = (id) => { this.pending.delete(id) }
+    this.setRepeat = (fn, ms) => { const id = ++this.ids; this.repeats.set(id, { fn, ms }); return id }
+    this.clearRepeat = (id) => { this.repeats.delete(id) }
+  }
+
+  /** Fires every pending one-shot timer. */
+  fire() {
+    const due = [...this.pending.values()]
+    this.pending.clear()
+    for (const t of due) t.fn()
+  }
+
+  /** Runs every repeating timer once. */
+  tick() {
+    for (const t of [...this.repeats.values()]) t.fn()
+  }
+}
+
+// ── audio ───────────────────────────────────────────────────────────────
+/** 10 ms of speech-loud tone, or of a quiet room. A fresh array each time. */
+export function frame(loud) {
+  const f = new Int16Array(160)
+  for (let i = 0; i < 160; i++) f[i] = loud ? Math.round(8000 * Math.sin(2 * Math.PI * 220 * i / 16000)) : ((i * 7) % 11) - 5
+  return f
+}
+
+/** The microphone: the test pushes frames through mic.onFrames. */
+export function fakeMic() {
+  const mic = { onFrames: null, onEnded: null, opened: 0, stopped: 0, deny: null }
+  mic.open = async ({ onFrames, onEnded }) => {
+    if (mic.deny) throw mic.deny
+    mic.opened++
+    mic.onFrames = onFrames
+    mic.onEnded = onEnded
+    return {
+      stop() {
+        mic.stopped++
+        mic.onFrames = null
+      },
+      sampleRate: 16000,
+    }
+  }
+  return mic
+}
+
+/** A speech detector: every 512 samples, 0.95 if the frame that completed the window was loud, else 0.02. */
+export function fakeVad() {
+  return {
+    acc: 0,
+    closed: false,
+    async process(f) {
+      let peak = 0
+      for (let i = 0; i < f.length; i++) peak = Math.max(peak, Math.abs(f[i]))
+      this.acc += f.length
+      const out = []
+      while (this.acc >= 512) {
+        this.acc -= 512
+        out.push(peak > 1000 ? 0.95 : 0.02)
+      }
+      return out
+    },
+    reset() {},
+    close() { this.closed = true },
+  }
+}
+
+export class FakeSpeaker {
+  constructor() {
+    this.played = []
+    this.stops = 0
+    this.closed = false
+  }
+
+  async ready() {}
+
+  async play(chunks) {
+    let n = 0
+    for await (const c of chunks) n += c.length
+    this.played.push(n)
+    return true
+  }
+
+  stop() { this.stops++ }
+  close() { this.closed = true }
+}
+
+/** Every quick line of the pack already made for this voice and model (so no clip costs a voice call). */
+export function madeClips(pack, voiceId, model) {
+  const store = new MemoryClipStore()
+  for (const [k, v] of Object.entries(pack.clips)) v.forEach((_, i) => store.set(`${voiceId}/${model}/${k}_${i}.pcm`, new Int16Array(2400)))
+  return store
+}
+
+// ── fetch + WebSocket ───────────────────────────────────────────────────
+const SCRIBE = 'wss://api.elevenlabs.io/v1/speech-to-text/realtime?'
+const OPEN = 1
+const CLOSED = 3
+
+/** A fetch body that hands out the given byte chunks. */
+export function bodyOf(chunks) {
+  let i = 0
+  return {
+    getReader() {
+      return {
+        read: async () => (i < chunks.length ? { done: false, value: chunks[i++] } : { done: true, value: undefined }),
+        releaseLock() {},
+      }
+    },
+  }
+}
+
+export function response(status, { json = null, text = '', chunks = [] } = {}) {
+  return { ok: status >= 200 && status < 300, status, json: async () => json, text: async () => text, body: bodyOf(chunks) }
+}
+
+export class FakeNet {
+  constructor() {
+    this.requests = []                 // fetch: { url, init, body }
+    this.sockets = []
+    this.tokens = 0
+    this.tokenStatus = 200
+    this.ttsStatus = new Map()         // model id → HTTP status
+    this.transcripts = []              // what Scribe "hears" at each commit, in order
+    this.brainAuth = 'ok'              // ok | refuse (closes with 1008)
+    this.brainAnswer = 'auto'          // auto | hold
+    this.brainSpeech = 'Sir, the lights are off.'
+    this.held = []                     // brain queries the test answers by hand
+    const net = this
+    this.fetch = async (url, init = {}) => net.onFetch(String(url), init)
+    this.WebSocket = class FakeWebSocket {
+      constructor(url) {
+        this.url = url
+        this.readyState = 0
+        this.sent = []
+        this.closedWith = null
+        net.sockets.push(this)
+        queueMicrotask(() => {
+          if (this.readyState !== 0) return
+          this.readyState = OPEN
+          if (this.onopen) this.onopen({})
+        })
+      }
+
+      get scribe() { return this.url.startsWith(SCRIBE) }
+
+      send(text) {
+        if (this.readyState !== OPEN) throw new Error('not open')
+        const m = JSON.parse(text)
+        this.sent.push(m)
+        if (this.scribe) net.onScribe(this, m)
+        else net.onBrain(this, m)
+      }
+
+      close(code = 1000, reason = '') {
+        if (this.readyState === CLOSED) return
+        this.readyState = CLOSED
+        this.closedWith = code
+        queueMicrotask(() => { if (this.onclose) this.onclose({ code, reason }) })
+      }
+
+      // test side
+      recv(obj) { if (this.onmessage) this.onmessage({ data: JSON.stringify(obj) }) }
+      drop(code, reason = '') {
+        this.readyState = CLOSED
+        if (this.onclose) this.onclose({ code, reason })
+      }
+    }
+  }
+
+  get scribeSockets() { return this.sockets.filter(s => s.scribe) }
+  get brainSockets() { return this.sockets.filter(s => !s.scribe) }
+  get ttsRequests() { return this.requests.filter(r => r.url.includes('/v1/text-to-')) }
+  get tokenRequests() { return this.requests.filter(r => r.url.includes('/single-use-token/')) }
+
+  async onFetch(url, init) {
+    const body = init.body ? JSON.parse(init.body) : null
+    this.requests.push({ url, init, body })
+    if (url.startsWith('https://api.elevenlabs.io/v1/single-use-token/realtime_scribe')) {
+      if (this.tokenStatus !== 200) return response(this.tokenStatus, { text: '{"detail":"invalid api key"}' })
+      return response(200, { json: { token: `tok-${++this.tokens}` } })
+    }
+    if (url.startsWith('https://api.elevenlabs.io/v1/text-to-')) {
+      const status = this.ttsStatus.get(body.model_id) ?? 200
+      if (status !== 200) return response(status, { text: `{"detail":"${body.model_id} not allowed"}` })
+      return response(200, { chunks: [new Uint8Array(4801), new Uint8Array(4799)] })   // 0.2 s at 24 kHz, odd split
+    }
+    return response(404)
+  }
+
+  onScribe(ws, m) {
+    if (m.message_type !== 'input_audio_chunk') return
+    if (!m.commit) {
+      if (ws.sent.filter(x => !x.commit).length === 1) queueMicrotask(() => ws.recv({ message_type: 'partial_transcript', text: 'Nandi' }))
+      return
+    }
+    const text = this.transcripts.shift() ?? ''
+    queueMicrotask(() => ws.recv({ message_type: 'committed_transcript_with_timestamps', text, language_code: 'en' }))
+  }
+
+  onBrain(ws, m) {
+    if (m.type === 'auth') {
+      queueMicrotask(() => {
+        if (this.brainAuth === 'refuse') ws.drop(1008, 'Invalid or expired token')
+        else ws.recv({ status: 'authenticated', features: ['speech'] })
+      })
+      return
+    }
+    if (m.type === 'cancel') {
+      queueMicrotask(() => ws.recv({ type: 'response', request_id: m.request_id, response: '', status: 'cancelled' }))
+      return
+    }
+    if (m.query) {
+      const answer = (status = 'ok') => ws.recv({ type: 'response', request_id: m.request_id, response: 'Lights off.',
+        speech: this.brainSpeech, status })
+      if (this.brainAnswer === 'auto') queueMicrotask(() => answer())
+      else this.held.push({ query: m, answer })
+    }
+  }
+}
+
+// ── Claude ──────────────────────────────────────────────────────────────
+/** A Messages answer whose first text block is `text`. */
+export function message(text, { stop = 'end_turn', usage = {} } = {}) {
+  return {
+    content: [{ type: 'text', text }],
+    stop_reason: stop,
+    usage: { input_tokens: 900, output_tokens: 40, cache_read_input_tokens: 800, cache_creation_input_tokens: 0, ...usage },
+  }
+}
+
+export class FakeClaude {
+  /** answer(params) → a Messages answer (or throws). */
+  constructor(answer = () => message('{}')) {
+    this.answer = answer
+    this.calls = []
+    this.messages = {
+      create: async (params, options) => {
+        this.calls.push({ params, options })
+        return this.answer(params, options)
+      },
+    }
+  }
+}

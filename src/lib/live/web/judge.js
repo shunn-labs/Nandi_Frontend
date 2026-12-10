@@ -1,0 +1,166 @@
+// ═══════════════════════════════════════════════════════════
+//  judge.js  –  Claude as Live's judge and reporter (the app's ClaudeJudge)
+//
+//  One Messages call per line the free rules can't settle (who was it for,
+//  what kind, the reply), per dictated plan to tidy, and per spoken report of
+//  finished tasks. The core builds each request from the pack (types.js:
+//  judgeRequest / tidyRequest / reportRequest → { model, maxTokens, system,
+//  user, schema, effort, thinking }); this sends it with the official SDK
+//  (@anthropic-ai/sdk, loaded only when Live first needs it):
+//
+//    system  the pack's instructions, cached (cache_control ephemeral: after
+//            the first call they cost about a tenth)
+//    thinking {type: "disabled"}, output_config {effort: "low",
+//            format: {type: "json_schema", schema}}: a short JSON answer
+//
+//  The key is the owner's own, pasted in Settings and kept in this browser
+//  (hence dangerouslyAllowBrowser). 15 s timeout, 1 retry, cancellable.
+// ═══════════════════════════════════════════════════════════
+
+import { cancelReason, errMessage, guard, isCancel, monotonicNow } from '../scheduler.js'
+import { Tidy, Verdict, judgeRequest, parseReportSay, reportRequest, tidyRequest } from '../types.js'
+
+export const TIMEOUT_MS = 15000
+export const MAX_RETRIES = 1
+
+/** The SDK's own constructor, loaded on first use (a separate chunk of the page). */
+export async function loadAnthropic() {
+  const mod = await import('@anthropic-ai/sdk')
+  return mod.default || mod.Anthropic
+}
+
+/** A core request object → the Messages API body. */
+export function messageParams(req) {
+  return {
+    model: req.model,
+    max_tokens: req.maxTokens,
+    system: [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }],
+    messages: [{ role: 'user', content: req.user }],
+    thinking: { type: req.thinking },
+    output_config: { effort: req.effort, format: { type: 'json_schema', schema: req.schema } },
+  }
+}
+
+/** The answer's first text block (Kotlin: the first content block that has text). */
+export function textOf(m) {
+  const blocks = (m && Array.isArray(m.content)) ? m.content : []
+  for (const b of blocks) if (b && b.type === 'text' && typeof b.text === 'string') return b.text
+  return ''
+}
+
+/** Usage as the meter counts it. */
+export function usageOf(m) {
+  const u = (m && m.usage) || {}
+  return { in: u.input_tokens ?? 0, out: u.output_tokens ?? 0, cache_read: u.cache_read_input_tokens ?? 0,
+    cache_write: u.cache_creation_input_tokens ?? 0 }
+}
+
+/** "AuthenticationError: 401 …" (Kotlin: the exception's class name and message). The SDK names its errors. */
+export function errorText(e) {
+  const name = (e && typeof e.name === 'string' && e.name) || 'Error'
+  return `${name}: ${errMessage(e)}`
+}
+
+export class ClaudeJudge {
+  /**
+   * client: an Anthropic client (tests pass a fake with messages.create); otherwise one is made
+   * from apiKey on first use with the SDK that loadSdk() gives.
+   */
+  constructor({ apiKey, pack, meter, client = null, loadSdk = loadAnthropic, now = monotonicNow }) {
+    this.apiKey = apiKey
+    this.pack = pack
+    this.meter = meter
+    this.client = client
+    this.loadSdk = loadSdk
+    this.now = now
+    this.lastError = ''
+  }
+
+  async getClient() {
+    if (!this.client) {
+      const Anthropic = await this.loadSdk()
+      this.client = new Anthropic({ apiKey: this.apiKey, dangerouslyAllowBrowser: true, timeout: TIMEOUT_MS, maxRetries: MAX_RETRIES })
+    }
+    return this.client
+  }
+
+  /** One Messages call; a cancelled signal rejects with CancelledError (the request is aborted). */
+  async call(params, signal) {
+    const client = await guard(this.getClient(), signal)
+    try {
+      return await guard(client.messages.create(params, signal ? { signal } : undefined), signal)
+    } catch (e) {
+      if (isCancel(e) || (signal && signal.aborted)) throw (signal && signal.aborted ? cancelReason(signal) : e)
+      throw e
+    }
+  }
+
+  /** One unclear line → a Verdict, or null (lastError says why). */
+  async judge(ctx, signal) {
+    const t0 = this.now()
+    let m
+    try {
+      m = await this.call(messageParams(judgeRequest(this.pack, ctx)), signal)
+    } catch (e) {
+      if (isCancel(e)) throw e
+      this.lastError = errorText(e)
+      return null
+    }
+    const ms = (this.now() - t0) * 1000
+    const u = usageOf(m)
+    this.meter.llm(u, ms)
+    if (m.stop_reason === 'refusal') {
+      this.lastError = 'refusal'
+      return null
+    }
+    const v = Verdict.parse(textOf(m), ms, u)
+    if (!v) this.lastError = 'bad JSON from the judge'
+    return v
+  }
+
+  /** A dictated plan → Tidy, or null. */
+  async tidy(lines, signal) {
+    let m
+    try {
+      m = await this.call(messageParams(tidyRequest(this.pack, lines)), signal)
+    } catch (e) {
+      if (isCancel(e)) throw e
+      this.lastError = errorText(e)
+      return null
+    }
+    this.meter.llm(usageOf(m), 0)
+    return Tidy.parse(textOf(m))
+  }
+
+  /** Brain mode: one spoken line for several finished tasks (or for "status?"); null when the call fails. */
+  async report(facts, signal) {
+    let m
+    try {
+      m = await this.call(messageParams(reportRequest(this.pack, facts)), signal)
+    } catch (e) {
+      if (isCancel(e)) throw e
+      this.lastError = errorText(e)
+      return null
+    }
+    this.meter.llm(usageOf(m), 0)                       // not mixed into the judge's speed figure
+    return parseReportSay(textOf(m))
+  }
+
+  /** For "Test keys": "Reply with: OK" in at most 8 tokens → [ok, text or why]. */
+  async ping(signal) {
+    try {
+      const m = await this.call({
+        model: this.pack.models.judge,
+        max_tokens: 8,
+        thinking: { type: this.pack.judge.thinking },
+        output_config: { effort: this.pack.judge.effort },
+        messages: [{ role: 'user', content: 'Reply with: OK' }],
+      }, signal)
+      this.meter.llm(usageOf(m), 0)
+      return [true, textOf(m).trim()]
+    } catch (e) {
+      if (isCancel(e)) throw e
+      return [false, errorText(e)]
+    }
+  }
+}
