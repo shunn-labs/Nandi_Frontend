@@ -1,0 +1,94 @@
+// Kotlin LiveRulesTest.kt: the pack, and the rules against every answer the agent's Python gave
+// (test/rule-cases.json, one subtest per case).
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { pyRound } from './pyfmt.js'
+import { LiveRules, Similarity } from './rules.js'
+import { JudgeContext, Tidy, Verdict } from './types.js'
+import { cases, pack } from './test/testRig.js'
+
+const rules = new LiveRules(pack.words, pack.thresholds)
+
+test('pack_reads_the_agents_numbers', () => {
+  assert.equal(pack.version, 2)                                   // 2: without the dip settings (2026-12-09)
+  assert.equal(pack.hash.length, 12)
+  assert.equal(pack.models.stt, 'scribe_v3_live')
+  assert.equal(pack.models.judge, 'claude-haiku-5-5')
+  assert.equal(pack.timing.hangMs, 700)
+  assert.equal(pack.thresholds.idleConf, 0.75)
+  assert.ok(pack.words.name.has('nandi') && pack.words.name.has('नंदी'))
+  assert.ok(pack.clips.presence.length >= 2)
+  assert.equal(pack.judge.verdictSchema.type, 'object')
+  assert.ok(pack.judge.system.length > 1000)
+})
+
+test('every_rule_answers_like_the_python', async (t) => {
+  const lines = cases.lines
+  assert.ok(lines.length >= 80)
+  for (const c of lines) {
+    await t.test(c.text, () => {
+      const text = c.text
+      assert.equal(LiveRules.norm(text), c.norm, `norm: ${text}`)
+      assert.equal(rules.wordCount(text), c.word_count, `word_count: ${text}`)
+      assert.deepEqual(rules.withoutName(text), c.without_name, `without_name: ${text}`)
+      assert.equal(rules.hasName(text), c.has_name, `has_name: ${text}`)
+      assert.equal(rules.isFiller(text), c.is_filler, `is_filler: ${text}`)
+      assert.equal(rules.isStop(text), c.is_stop, `is_stop: ${text}`)
+      assert.equal(rules.isPresence(text), c.is_presence, `is_presence: ${text}`)
+      assert.equal(rules.isDictationEnd(text), c.is_dictation_end, `is_dictation_end: ${text}`)
+      assert.equal(rules.isRemoveLast(text), c.is_remove_last, `is_remove_last: ${text}`)
+      assert.equal(rules.isCancelPlan(text), c.is_cancel_plan, `is_cancel_plan: ${text}`)
+      assert.equal(rules.isBusyOn(text), c.is_busy_on, `is_busy_on: ${text}`)
+      assert.equal(rules.isBusyOff(text), c.is_busy_off, `is_busy_off: ${text}`)
+      assert.equal(rules.isNotForYou(text), c.is_not_for_you, `is_not_for_you: ${text}`)
+      assert.equal(rules.isWasForYou(text), c.is_was_for_you, `is_was_for_you: ${text}`)
+      assert.equal(rules.yesNo(text), c.yes_no, `yes_no: ${text}`)
+    })
+  }
+})
+
+test('echo_scores_match_rapidfuzz', async (t) => {
+  for (const c of cases.echo) {
+    await t.test(c.heard, () => {
+      const score = rules.echoScore(c.heard, c.spoken)
+      assert.equal(pyRound(score, 3), c.score, `score: ${c.heard}`)
+      assert.equal(rules.isEcho(c.heard, c.spoken), c.is_echo, `is_echo: ${c.heard}`)
+    })
+  }
+})
+
+test('judge_input_renders_like_the_python', async (t) => {
+  for (const c of cases.context) {
+    await t.test(c.line, () => {
+      const ctx = new JudgeContext({
+        mode: c.mode, sinceNandiSpoke: c.since_nandi_spoke, nandiLastSaid: c.nandi_last_said,
+        commandRunning: c.command_running, recent: c.recent, line: c.line,
+      })
+      assert.equal(ctx.render(), c.rendered)
+    })
+  }
+})
+
+test('partial_ratio_edges', () => {
+  assert.equal(Similarity.partialRatio('abc', 'xxabcxx'), 100.0)
+  assert.equal(Similarity.partialRatio('', 'abc'), 0.0)
+  assert.equal(Similarity.partialRatio('', ''), 100.0)
+  // longer than 64 code points (Kotlin's bit-parallel limit): the same answer
+  const long = 'a'.repeat(70) + 'b'
+  assert.equal(Similarity.partialRatio(long, `zz${long}`), 100.0)
+})
+
+test('verdict_and_tidy_parse', () => {
+  const v = Verdict.parse('{"to":"nandi","kind":"quick_command","confidence":0.9,"say":"Okay sir.","command":"lights off","lang":"mixed"}',
+    900, { in: 5 })
+  assert.equal(v.to, 'nandi')
+  assert.equal(v.confidence, 0.9)
+  assert.equal(v.command, 'lights off')
+  assert.equal(Verdict.parse('not json', 0, {}), null)
+  const missing = Verdict.parse('{}', 0, {})
+  assert.equal(missing.to, 'unclear')
+  assert.equal(missing.kind, 'none')
+  assert.equal(missing.lang, 'en')
+  const t = Tidy.parse('{"title":"Tomorrow","points":["gym","review"],"say":"Sir, 2 points."}')
+  assert.deepEqual(t.points, ['gym', 'review'])
+})

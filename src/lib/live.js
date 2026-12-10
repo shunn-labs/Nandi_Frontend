@@ -1,0 +1,387 @@
+// ═══════════════════════════════════════════════════════════
+//  live.js  –  Nandi Live: the always-listening conversation agent, in this page
+//
+//  Live runs inside the page (Chrome, or the Nandi desktop app): it listens
+//  through this page's microphone, works out which lines were meant for
+//  Nandi, sends those commands to Nandi's brain one at a time and tells the
+//  results in one spoken report. It uses the owner's own ElevenLabs and
+//  Anthropic keys (Settings › Live conversation). The engine is
+//  lib/live/web/engine.js on the core in lib/live/ (see its README); it is
+//  loaded only when Live is first pressed.
+//
+//  This file is the page's side: the Live button, and what the panel shows.
+//  The engine sends the panel the same messages the PC service used to:
+//  {type: hello_ok | control | error} and its events as
+//  {kind: line | said | partial | state | task | link | listening | notice},
+//  each folded into the panel's state by liveReduce().
+//
+//  One page drives Live (a Web Lock). Another page that presses Live follows
+//  it over a BroadcastChannel: it shows what the driving page hears, and its
+//  Stop all, Off and Check echo reach the driving page.
+//
+//  Plain logic with no browser in it: the engine, the channel and the lock
+//  are injectable; the tests are live.test.js (`npm test`).
+// ═══════════════════════════════════════════════════════════
+
+const KEEP_LINES = 8
+const KEEP_TASKS = 12
+/** The Web Lock and the BroadcastChannel that pages share for Live. */
+const LIVE_NAME = 'nandi-live'
+
+const asText = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v))
+const errText = (e) => asText(e && typeof e === 'object' && 'message' in e ? e.message : e)
+
+/** What the panel shows before anything is known. */
+export function initialLive() {
+  return {
+    on: false,            // Live is pressed on this page (the page wants it running)
+    conn: 'off',          // off | connecting (starting) | open (running here, or followed on another page)
+    control: false,       // this page drives Live: its mic, its sign-in and its brain are the ones used
+    listening: false,     // Live's microphone is on
+    link: 'none',         // Live ↔ Nandi's brain: none | ok | down | refused
+    linkWhy: '',
+    mode: 'idle',         // Live's own mode: idle | talking | dictation | busy
+    speaking: false,      // Nandi is talking through Live
+    partial: '',          // what is being heard right now
+    said: '',             // the last thing Nandi said
+    lines: [],            // [{id, text, to, what}], oldest first
+    tasks: [],            // [{id, text, words, status, step, answer, shown, error, told}], newest first
+    notice: '',
+    error: '',
+  }
+}
+
+export const TASK_FIELDS = ['id', 'text', 'words', 'status', 'step', 'answer', 'shown', 'error']
+
+function taskOf(t) {
+  const out = {}
+  for (const k of TASK_FIELDS) out[k] = asText(t[k])
+  out.told = !!t.told
+  return out
+}
+
+function upsertTask(tasks, msg) {
+  const t = taskOf(msg)
+  if (!t.id) return tasks
+  const i = tasks.findIndex(x => x.id === t.id)
+  if (i < 0) return [t, ...tasks].slice(0, KEEP_TASKS)
+  const next = [...tasks]
+  next[i] = t
+  return next
+}
+
+/** One message from Live → the new state (the same object when nothing changed). */
+export function liveReduce(s, msg) {
+  if (!msg || typeof msg !== 'object') return s
+  switch (msg.type) {
+    case 'hello_ok':
+      return {
+        ...s, control: !!msg.control, listening: !!msg.listening, link: asText(msg.link) || 'none', error: '',
+        tasks: (Array.isArray(msg.tasks) ? msg.tasks : []).filter(t => t && t.id).map(taskOf).reverse().slice(0, KEEP_TASKS),
+      }
+    case 'control':
+      return { ...s, control: !!msg.control, listening: !!msg.listening, partial: msg.listening ? s.partial : '' }
+    case 'error':
+      return { ...s, error: asText(msg.error) }
+    default:
+  }
+  switch (msg.kind) {
+    case 'listening':
+      return { ...s, listening: !!msg.on, partial: msg.on ? s.partial : '' }
+    case 'link':
+      return { ...s, link: asText(msg.state) || 'none', linkWhy: asText(msg.why) }
+    case 'state':
+      return { ...s, mode: asText(msg.mode) || s.mode, speaking: !!msg.speaking }
+    case 'partial':
+      return { ...s, partial: asText(msg.text) }
+    case 'said':
+      return msg.how === 'error' ? s : { ...s, said: asText(msg.text) }
+    case 'line': {
+      if (msg.to === 'echo') return s.partial ? { ...s, partial: '' } : s      // Nandi's own voice
+      const line = { id: asText(msg.id), text: asText(msg.text), to: asText(msg.to), what: asText(msg.what) }
+      return { ...s, partial: '', lines: [...s.lines.filter(l => l.id !== line.id), line].slice(-KEEP_LINES) }
+    }
+    case 'task':
+      return { ...s, tasks: upsertTask(s.tasks, msg) }
+    case 'notice':
+      return { ...s, notice: asText(msg.text) }
+    default:
+      return s
+  }
+}
+
+// ── the real engine, loaded on first use ────────────────────────────────
+function siteStorage() {
+  try {
+    return globalThis.localStorage ?? null
+  } catch {
+    return null                                   // site data blocked: nothing is kept
+  }
+}
+
+async function loadBrowserEngine({ brain, onMessage }) {
+  const [{ LiveEngine }, b] = await Promise.all([import('./live/web/engine.js'), import('./live/web/browserDeps.js')])
+  return new LiveEngine({ pack: b.livePack(), deps: b.browserDeps(), storage: siteStorage(), brain, onMessage })
+}
+
+async function browserAudioAllowed() {
+  const b = await import('./live/web/browserDeps.js')
+  return b.audioAllowed()
+}
+
+function browserChannel() {
+  return typeof globalThis.BroadcastChannel === 'function' ? new globalThis.BroadcastChannel(LIVE_NAME) : null
+}
+
+/**
+ * Settings › Live conversation › Test keys: a tiny real call to each service with the saved keys.
+ * Resolves with [[ok, text], …].
+ */
+export async function testLiveKeys() {
+  const [{ testKeys }, b] = await Promise.all([import('./live/web/engine.js'), import('./live/web/browserDeps.js')])
+  return testKeys({ pack: b.livePack(), deps: b.browserDeps(), storage: siteStorage() })
+}
+
+/**
+ * Live for this page.
+ *
+ *   brain          { getToken, url, clientId, deviceName }: Live's commands go to Nandi's brain as
+ *                  this page (the token is read for every task)
+ *   createEngine   ({ brain, onMessage }) → engine (default: the in-page engine, loaded on first use)
+ *   audioAllowed   () → may the page start sound without a tap (after a reload)
+ *   channel        () → a BroadcastChannel-like { postMessage, onmessage, close }, or null
+ *   locks          navigator.locks (a page that follows waits on the lock to see the driver go)
+ *
+ * Returns { getState, subscribe, start, stop, resume, cancelAll, needsYou, echoCheck, dispose }.
+ */
+export function createLiveClient({
+  brain = null, createEngine = loadBrowserEngine, audioAllowed = browserAudioAllowed, channel = browserChannel,
+  locks = globalThis.navigator ? globalThis.navigator.locks : undefined,
+} = {}) {
+  let state = initialLive()
+  let engine = null
+  let enginePromise = null
+  let role = null               // null | 'driver' | 'follower'
+  let chan = null
+  let watch = null              // a follower's wait for the lock (the driver gone)
+  let starting = false
+  let gen = 0                   // dispose() makes earlier starts moot
+  const subs = new Set()
+
+  const set = (next) => {
+    if (next === state) return
+    state = next
+    for (const fn of [...subs]) {
+      try { fn(state) } catch (err) { console.error('[live] listener failed:', err) }
+    }
+  }
+  const off = (extra = {}) => ({ ...state, on: false, conn: 'off', control: false, listening: false, partial: '', tap: false, ...extra })
+
+  // ── the channel between pages ─────────────────────────────────────────
+  const post = (m) => {
+    if (!chan) return
+    try { chan.postMessage(m) } catch { /* closed */ }
+  }
+  function openChannel() {
+    if (chan) return
+    try { chan = channel() } catch { chan = null }
+    if (chan) chan.onmessage = (ev) => fromPage(ev && ev.data)
+  }
+  function closeChannel() {
+    const c = chan
+    chan = null
+    if (c) {
+      try { c.close() } catch { /* already closed */ }
+    }
+  }
+  function fromPage(m) {
+    if (!m || typeof m !== 'object') return
+    if (role === 'driver' && engine) {
+      if (m.t === 'hello') {
+        for (const msg of engine.snapshot()) post({ t: 'msg', msg })
+      } else if (m.t === 'stop') {
+        client.stop()
+      } else if (m.t === 'cancel_all') {
+        engine.cancelAll()
+      } else if (m.t === 'needs_you') {
+        engine.needsYou(asText(m.title).slice(0, 200), !!m.open)
+      } else if (m.t === 'echo_check') {
+        engine.echoCheck().catch(() => {})
+      }
+    } else if (role === 'follower' && m.t === 'msg' && m.msg && typeof m.msg === 'object') {
+      let msg = m.msg
+      if (msg.type === 'hello_ok' || msg.type === 'control') msg = { ...msg, control: false }   // another page drives
+      const next = liveReduce(state, msg)
+      set(next)
+      const stopped = (msg.type === 'hello_ok' || msg.type === 'control' || msg.kind === 'listening') && !next.listening
+      if (stopped) letGo()
+    }
+  }
+
+  // Another page drives Live: show what it hears; Stop all and Off reach it.
+  function follow() {
+    role = 'follower'
+    set({ ...state, on: true, conn: 'open', control: false, listening: false })
+    openChannel()
+    post({ t: 'hello' })
+    if (locks && typeof locks.request === 'function' && typeof AbortController === 'function') {
+      const w = new AbortController()
+      watch = w
+      // granted only once the driving page lets go (Live off there, or the page closed)
+      Promise.resolve()
+        .then(() => locks.request(LIVE_NAME, { signal: w.signal }, () => {
+          if (watch === w && role === 'follower') letGo()
+        }))
+        .catch(() => {})
+    }
+  }
+  function letGo() {
+    role = null
+    if (watch) {
+      try { watch.abort() } catch { /* done */ }
+      watch = null
+    }
+    closeChannel()
+    set(off())
+  }
+
+  // ── the engine ────────────────────────────────────────────────────────
+  function fromEngine(msg, g) {
+    if (g !== gen) return
+    let next = liveReduce(state, msg)
+    if (msg.type === 'hello_ok' && next.on) next = { ...next, conn: 'open' }
+    set(next)
+    if (role === 'driver') post({ t: 'msg', msg })
+    // Live stopped by itself (the mic went away): this page lets go too
+    if (msg.type === 'control' && !msg.listening && !starting && state.on && role !== 'follower') {
+      role = null
+      closeChannel()
+      set(off())
+    }
+  }
+  function getEngine() {
+    if (!enginePromise) {
+      const g = gen
+      enginePromise = Promise.resolve()
+        .then(() => createEngine({ brain, onMessage: msg => fromEngine(msg, g) }))
+        .then((e) => {
+          if (g === gen) engine = e
+          else e.dispose()
+          return e
+        })
+      enginePromise.catch(() => { enginePromise = null })
+    }
+    return enginePromise
+  }
+
+  async function begin() {
+    const g = gen
+    starting = true
+    set({ ...initialLive(), on: true, conn: 'connecting' })
+    let r
+    try {
+      const e = await getEngine()
+      if (g !== gen || !state.on) {
+        if (g === gen) starting = false
+        return
+      }
+      r = await e.start()
+    } catch (e) {
+      r = { error: `Live couldn't start: ${errText(e)}` }
+    }
+    if (g !== gen) return
+    starting = false
+    if (r.ok) {
+      if (!state.on) {                                  // Off pressed while it started
+        if (engine) engine.stop()
+        return
+      }
+      role = 'driver'
+      openChannel()
+      if (state.conn !== 'open') set({ ...state, conn: 'open' })
+    } else if (r.busy) {
+      if (state.on) follow()
+    } else if (!r.stopped) {
+      set(off({ error: asText(r.error), needKeys: !!r.needKeys }))
+    }
+  }
+
+  const client = {
+    getState: () => state,
+    subscribe(fn) {
+      subs.add(fn)
+      return () => { subs.delete(fn) }
+    },
+    /** The Live button, on (or the tap after a reload): the mic, the speech detector, the keys, then listening. */
+    start() {
+      if (state.on && !state.tap) return
+      begin()
+    },
+    /** The Live button, off: Live stops listening here, or on the page that drives it (tasks already given still finish). */
+    stop() {
+      if (role === 'follower') {
+        post({ t: 'stop' })
+        letGo()
+        return
+      }
+      starting = false
+      if (engine) engine.stop()
+      role = null
+      closeChannel()
+      if (state.on) set(off())
+    },
+    /** After a reload while Live was on: start again, or wait for one tap if the page may not play sound yet. */
+    async resume() {
+      if (state.on) return
+      const g = gen
+      set({ ...initialLive(), on: true, conn: 'connecting' })
+      let ok = false
+      try { ok = !!(await audioAllowed()) } catch { ok = false }
+      if (g !== gen || !state.on || state.conn !== 'connecting' || starting) return
+      if (ok) begin()
+      else set({ ...state, tap: true })
+    },
+    cancelAll() {
+      if (role === 'follower') post({ t: 'cancel_all' })
+      else if (engine) engine.cancelAll()
+    },
+    needsYou(title, isOpen = true) {
+      const t = asText(title).slice(0, 200)
+      if (role === 'follower') post({ t: 'needs_you', title: t, open: !!isOpen })
+      else if (engine) engine.needsYou(t, !!isOpen)
+    },
+    /**
+     * Settings › Check echo, on the page that drives Live (a page that follows asks it; the result
+     * then shows as the Live panel's notice). → { text } | { error }
+     */
+    async echoCheck() {
+      if (role === 'follower') {
+        post({ t: 'echo_check' })
+        return { text: 'Asked the page that drives Live: its result shows in the Live panel.' }
+      }
+      if (role !== 'driver' || !engine) return { error: 'Turn Live on first.' }
+      try {
+        return await engine.echoCheck()
+      } catch (e) {
+        return { error: errText(e) }
+      }
+    },
+    /** The page goes away: Live stops here (a page that followed just lets go). Usable again afterwards. */
+    dispose() {
+      gen++
+      starting = false
+      if (watch) {
+        try { watch.abort() } catch { /* done */ }
+        watch = null
+      }
+      const e = engine
+      engine = null
+      enginePromise = null
+      role = null
+      closeChannel()
+      if (e) e.dispose()
+      state = initialLive()
+    },
+  }
+  return client
+}

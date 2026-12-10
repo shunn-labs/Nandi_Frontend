@@ -3,30 +3,58 @@
 //
 //  shunn-labs/Nandi_Desktop_Assistant is a native shell around this web app.
 //  Its preload script puts `window.nandiDesktop` on the page; when it is there
-//  the app runs in "desktop mode":
+//  the app runs in "desktop mode". The shell's contract number says what it
+//  can do:
 //
-//    * voice mode is always on, listening for "Hey Nandi" (pause from the top
-//      bar, the tray, Ctrl+H, a shortcut or `nandi --pause`);
-//    * when Nandi wakes and this window is not in front, the conversation
-//      shows in a pop-up above every app (DesktopPopup draws it into a window
-//      the shell keeps on top), which clears itself when she is done;
-//    * Google sign-in happens in the system browser (Google refuses embedded
-//      browsers): the browser opens /?desktop_login=<port>&state=<nonce>, signs
-//      in there and hands the token to the app on 127.0.0.1:<port>;
-//    * Settings gets a "Desktop" section (start at login, echo cancellation,
-//      quieter music, shortcut, pop-up position).
+//    contract 2 (desktop app 0.2): a slim shell. No wake word, voice mode or
+//      pop-up: Live (in this page) is the always-listening conversation, the
+//      globe is one spoken turn, and the app has its own Settings window
+//      (server, start at login, updates, the PC tools service) that this page
+//      opens with openDesktopSettings(). Commands from the tray, Ctrl+Alt+L and
+//      `nandi --live`: { command: 'live', on? }.
+//    contract 1 (desktop app 0.1, no number): the old shell. Its voice and
+//      pop-up calls are no longer made; Settings asks to update the app.
+//
+//  Either way Google sign-in happens in the system browser (Google refuses
+//  embedded browsers): the browser opens /?desktop_login=<port>&state=<nonce>,
+//  signs in there and hands the token to the app on 127.0.0.1:<port>.
 //
 //  In a normal browser `window.nandiDesktop` doesn't exist and nothing here
 //  does anything.
 // ═══════════════════════════════════════════════════════════
 
-import { isLiveBox } from '../hooks/useStageItems.js'
-import { viewerFor } from './fileKinds.js'
-
 const bridge = typeof window !== 'undefined' ? window.nandiDesktop || null : null
 
 export const isDesktop = !!bridge
 export const desktop = bridge
+
+/** The shell's contract: 0 in a browser, 1 for the 0.1 shells (they name none), else the number it names. */
+export function contractOf(b) {
+  if (!b) return 0
+  const n = Number(b.contract)
+  return Number.isInteger(n) && n >= 1 ? n : 1
+}
+export const desktopContract = contractOf(bridge)
+
+/** Does this shell have its own Settings window (contract 2)? */
+export function hasSettingsWindow(b) {
+  return contractOf(b) >= 2 && typeof b.openSettings === 'function'
+}
+export const canOpenDesktopSettings = hasSettingsWindow(bridge)
+
+/**
+ * Opens the desktop app's own Settings window at a section ('general' | 'backend', the PC tools
+ * page). → true when it was asked, false when this shell has no such window (a browser, an old app).
+ */
+export function openDesktopSettings(section = '', b = bridge) {
+  if (!hasSettingsWindow(b)) return false
+  try {
+    b.openSettings(typeof section === 'string' ? section : '')
+    return true
+  } catch {
+    return false
+  }
+}
 
 /** The main window right now: { visible, focused }. */
 export function windowState() {
@@ -34,7 +62,7 @@ export function windowState() {
   return bridge.windowState()
 }
 
-/** The app's own window is on screen and focused: Nandi answers here, not in the pop-up. */
+/** The app's own window is on screen and focused. */
 export function appInFront() {
   const s = windowState()
   return s.visible && s.focused
@@ -44,52 +72,30 @@ export function onWindowState(fn) {
   return bridge ? bridge.onWindowState(fn) : () => {}
 }
 
-/** Commands from the shell: { command: 'wake' | 'settings' | 'mic-busy' | 'restart-voice' | 'speak', ... }
- *  ('speak' {on}: the tray's Speak switch.) */
+/**
+ * Commands from the shell: { command: 'live', on? } from the tray, Ctrl+Alt+L and `nandi --live`
+ * (on absent = switch). An older app also sends 'wake' (now one spoken turn) and 'speak' {on}
+ * (its tray's Speak switch); anything else is ignored.
+ */
 export function onDesktopCommand(fn) {
   return bridge ? bridge.onCommand(fn) : () => {}
 }
 
 /**
- * Do Not Disturb as the desktop shell sees it (talk mode: no talk is sent here
- * meanwhile): { dnd: true|false|null, call: bool } — dnd is GNOME's "Do Not
- * Disturb" (null on another desktop), call is another app using the mic.
- * null from a browser, or from a shell too old to say.
+ * What the page is doing, for the tray: { signedIn, connected, live, liveListening, liveError, … }.
+ * Merged with what was sent before and sent only when something changed.
  */
-export function getDesktopDnd() {
-  if (!bridge?.getDnd) return Promise.resolve(null)
-  try {
-    return Promise.resolve(bridge.getDnd()).catch(() => null)
-  } catch {
-    return Promise.resolve(null)
+export function stateReporter(b) {
+  let reported = {}
+  return (patch) => {
+    if (!b) return
+    const next = { ...reported, ...patch }
+    if (Object.keys(next).every(k => next[k] === reported[k])) return
+    reported = next
+    b.setState(next)
   }
 }
-
-/** Calls fn({ dnd, call }) when either changes. Returns an unsubscribe. */
-export function onDesktopDnd(fn) {
-  return bridge?.onDnd ? bridge.onDnd(fn) : () => {}
-}
-
-export function getDesktopSettings() {
-  return bridge ? bridge.getSettings() : Promise.resolve(null)
-}
-
-export function setDesktopSetting(key, value) {
-  return bridge ? bridge.setSetting(key, value) : Promise.resolve({ ok: false })
-}
-
-// What the app is doing, for the tray icon and for lowering other apps'
-// sound; for talk mode also the Speak switch (speakOn) and whether talk mode
-// is on (talk: the app then watches for calls). Merged and sent only when
-// something changed.
-let reported = {}
-export function reportDesktopState(patch) {
-  if (!bridge) return
-  const next = { ...reported, ...patch }
-  if (Object.keys(next).every(k => next[k] === reported[k])) return
-  reported = next
-  bridge.setState(next)
-}
+export const reportDesktopState = stateReporter(bridge)
 
 let readySent = false
 /** The page is up and can take the shell's commands. */
@@ -97,18 +103,6 @@ export function desktopReady() {
   if (!bridge || readySent) return
   readySent = true
   bridge.ready()
-}
-
-/**
- * What the pop-up can't show: live views (a camera, a stream, a live mic, this
- * PC's own camera) and web pages. They open the app instead, and the
- * conversation carries on there.
- */
-export function needsApp(item) {
-  if (item?.type !== 'vision') return false
-  const b = item.data || {}
-  if (isLiveBox(b)) return true
-  return b.type === 'file' && viewerFor(b.file || {}).viewer === 'html'
 }
 
 // ── sign-in handoff (in the system browser) ─────────────────

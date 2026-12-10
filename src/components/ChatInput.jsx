@@ -25,13 +25,18 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
  * onMicPhase(phase)         'idle' | 'recording' | 'transcribing'
  * onVoiceMode()             opens voice mode (a live spoken conversation); the
  *                           mic button is one-shot dictation into this bar
- * ref: focus(), toggleMic(), startMic(), stopMic(), cancelMic(),
+ * micBlocked()              optional: '' or why the mic may not start now (Live listens instead)
+ * onSend(text, attachments, { spoken })   spoken: one spoken turn (below), its reply is read out
+ * ref: focus(), toggleMic(opts), startMic(opts), stopMic(), cancelMic(),
  *      send() → true when something was sent (Enter pressed outside the text box)
+ *      opts { spoken: true }: one spoken turn (the desktop app's globe) — the transcript is
+ *      always sent at once, whatever "Auto-send after speech" says.
  */
 const ChatInput = forwardRef(function ChatInput({
   onSend,
   onMicPhase,
   onVoiceMode,
+  micBlocked,
 }, ref) {
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState([])
@@ -106,8 +111,10 @@ const ChatInput = forwardRef(function ChatInput({
   }
 
   // ── Mic (STT) ───────────────────────────────────────────
-  const startMic = async () => {
+  const startMic = async ({ spoken = false } = {}) => {
     if (phaseRef.current !== 'idle') return
+    const blocked = micBlocked?.()
+    if (blocked) { setMicError(blocked); return }
     if (isSpeechBusy()) stopSpeech()
     setMicError('')
     levelRef.current = 0
@@ -118,10 +125,10 @@ const ChatInput = forwardRef(function ChatInput({
         { onStop: () => setPhase('transcribing') },
       )
       if (transcribed) {
-        // Check auto-send setting
-        const autoSend = localStorage.getItem('nandi_auto_send_stt') !== 'false'
+        // A spoken turn always goes at once; otherwise the auto-send setting decides.
+        const autoSend = spoken || localStorage.getItem('nandi_auto_send_stt') !== 'false'
         if (autoSend) {
-          onSend(transcribed, attachmentsRef.current)
+          onSend(transcribed, attachmentsRef.current, { spoken })
           attachRef.current?.clear()
         } else {
           setText(prev => prev ? `${prev} ${transcribed}` : transcribed)
@@ -152,8 +159,8 @@ const ChatInput = forwardRef(function ChatInput({
   // the microphone is still opening (a quick tap of Space).
   const stopMic = () => { if (phaseRef.current === 'recording') stopRecording() }
   const cancelMic = () => { if (phaseRef.current === 'recording') cancelRecording() }
-  const toggleMic = () => {
-    if (phaseRef.current === 'idle') startMic()
+  const toggleMic = (opts) => {
+    if (phaseRef.current === 'idle') startMic(opts)
     else if (phaseRef.current === 'recording') stopMic()
   }
 
@@ -166,8 +173,8 @@ const ChatInput = forwardRef(function ChatInput({
     // A transcript waiting in the box (auto-send off) goes with Enter even
     // though the focus is not in the box (ChatView's key handler calls this).
     send: () => (phaseRef.current === 'idle' ? micRef.current.send() : false),
-    toggleMic: () => micRef.current.toggleMic(),
-    startMic: () => micRef.current.startMic(),
+    toggleMic: (opts) => micRef.current.toggleMic(opts),
+    startMic: (opts) => micRef.current.startMic(opts),
     stopMic: () => micRef.current.stopMic(),
     cancelMic: () => micRef.current.cancelMic(),
   }), [])

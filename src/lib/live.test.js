@@ -1,0 +1,348 @@
+// Tests for live.js: the page's side of Nandi Live (the Live button, pages that follow, what the panel
+// shows). The engine is the real in-page one (lib/live/web/engine.js) on fakes: no browser, no network,
+// no keys. Run with `npm test`.
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createLiveClient, initialLive, liveReduce } from './live.js'
+import { BRAIN_URL, LINE, engineRig } from './live/web/test/engineRig.js'
+import { FakeLocks, settle } from './live/web/test/fakes.js'
+
+const BRAIN = { getToken: () => 'jwt-test', url: BRAIN_URL, clientId: 'web-test', deviceName: 'Test page' }
+
+/** BroadcastChannel between pages: a message reaches every other open end, never the sender. */
+class FakeBus {
+  constructor() {
+    this.ends = new Set()
+  }
+
+  open() {
+    const bus = this
+    const end = {
+      onmessage: null,
+      closed: false,
+      postMessage(m) {
+        if (end.closed) throw new Error('closed')
+        const data = structuredClone(m)
+        for (const o of bus.ends) if (o !== end) queueMicrotask(() => { if (!o.closed && o.onmessage) o.onmessage({ data }) })
+      },
+      close() {
+        end.closed = true
+        bus.ends.delete(end)
+      },
+    }
+    this.ends.add(end)
+    return end
+  }
+}
+
+/** A page: the client with the real engine on fakes (rig() is that engine's rig once it has been made). */
+function page({ locks = new FakeLocks(), bus = new FakeBus(), allowed = true, ...rigOpts } = {}) {
+  let r = null
+  let made = 0
+  const client = createLiveClient({
+    brain: BRAIN,
+    createEngine: ({ onMessage }) => {
+      made++
+      r = engineRig({ locks, onMessage, ...rigOpts })
+      return r.engine
+    },
+    audioAllowed: async () => (typeof allowed === 'function' ? allowed() : allowed),
+    channel: () => bus.open(),
+    locks,
+  })
+  const states = []
+  client.subscribe(s => states.push(s))
+  return { client, states, rig: () => r, made: () => made, locks, bus }
+}
+
+test('the Live button: connecting, then listening here; Off stops it', async () => {
+  const p = page()
+  p.client.start()
+  assert.deepEqual([p.client.getState().on, p.client.getState().conn], [true, 'connecting'])
+  await settle()
+  const s = p.client.getState()
+  assert.deepEqual([s.on, s.conn, s.control, s.listening, s.link, s.error], [true, 'open', true, true, 'ok', ''])
+  assert.notEqual(s.conn, 'down')
+  assert.ok(p.states.every(x => x.conn !== 'down'), "there is no service to be down: conn is never 'down'")
+
+  p.client.start()                                              // pressed again while on: nothing new
+  assert.equal(p.made(), 1)
+  p.client.stop()
+  const off = p.client.getState()
+  assert.deepEqual([off.on, off.conn, off.control, off.listening, off.partial], [false, 'off', false, false, ''])
+  assert.equal(p.rig().engine.on, false)
+})
+
+test('what Live hears reaches the panel through liveReduce', async () => {
+  const p = page()
+  p.client.start()
+  await settle()
+  const r = p.rig()
+  await r.say(LINE)
+  await r.feed(5)
+  const s = p.client.getState()
+  assert.deepEqual(s.lines.map(l => [l.text, l.to]), [[LINE, 'nandi']])
+  assert.deepEqual(s.tasks.map(t => [t.text, t.status]), [['Turn off the lights', 'done']])
+  assert.equal(s.said, r.net.brainSpeech)
+  p.client.stop()
+})
+
+test('keys missing: Live stays off, says what to paste, and asks for the settings', async () => {
+  const p = page({ keys: false })
+  p.client.start()
+  await settle()
+  const s = p.client.getState()
+  assert.deepEqual([s.on, s.conn, s.needKeys, s.error], [false, 'off', true, 'Paste your ElevenLabs key and Anthropic key in Live settings first.'])
+})
+
+test('a failed start: off, with the reason; the next press tries again', async () => {
+  const p = page()
+  p.client.start()
+  await settle()
+  p.client.stop()
+  p.rig().mic.deny = Object.assign(new Error('denied'), { name: 'NotAllowedError' })
+  p.client.start()
+  await settle()
+  const s = p.client.getState()
+  assert.deepEqual([s.on, s.needKeys, s.error], [false, false, 'Nandi needs the microphone permission.'])
+  p.rig().mic.deny = null
+  p.client.start()
+  await settle()
+  assert.equal(p.client.getState().listening, true)
+  assert.equal(p.client.getState().error, '', 'the old error is cleared')
+  p.client.stop()
+})
+
+test('the engine cannot be loaded: off, with the reason', async () => {
+  const client = createLiveClient({ createEngine: () => { throw new Error('Failed to fetch dynamically imported module') }, channel: () => null })
+  client.start()
+  await settle()
+  assert.deepEqual([client.getState().on, client.getState().error], [false, "Live couldn't start: Failed to fetch dynamically imported module"])
+})
+
+test('Off while Live is still starting: nothing is left on', async () => {
+  const p = page()
+  p.client.start()
+  p.client.stop()
+  await settle()
+  assert.equal(p.client.getState().on, false)
+  assert.ok(!p.rig() || p.rig().engine.on === false)
+  assert.equal(p.locks.held.size, 0)
+})
+
+test('another page drives Live: this one follows, sees what it hears, and its Stop all / Allow / Off reach it', async () => {
+  const locks = new FakeLocks()
+  const bus = new FakeBus()
+  const a = page({ locks, bus })
+  const b = page({ locks, bus })
+  a.client.start()
+  await settle()
+  const ra = a.rig()
+  await ra.say(LINE)
+  ra.net.brainAnswer = 'hold'
+  b.client.start()
+  await settle()
+  let s = b.client.getState()
+  assert.deepEqual([s.on, s.conn, s.control, s.listening], [true, 'open', false, true], 'following: on, but not in control')
+  assert.deepEqual(s.lines.map(l => l.text), [LINE], 'the snapshot: what was heard before this page joined')
+  assert.equal(b.rig().mic.opened, 0, "this page's mic stays off")
+
+  await ra.feed(3)                                               // the task runs on page A
+  s = b.client.getState()
+  assert.equal(ra.net.held.length, 1)
+  assert.equal(s.tasks[0].status, 'running', "page A's task, as page B shows it")
+
+  const calls = []
+  const needsYou = ra.engine.needsYou.bind(ra.engine)
+  ra.engine.needsYou = (title, open) => { calls.push(['needs_you', title, open]); needsYou(title, open) }
+  const cancelAll = ra.engine.cancelAll.bind(ra.engine)
+  ra.engine.cancelAll = () => { calls.push(['cancel_all']); cancelAll() }
+  b.client.needsYou('Allow the camera?', true)
+  b.client.cancelAll()
+  await settle()
+  assert.deepEqual(calls, [['needs_you', 'Allow the camera?', true], ['cancel_all']])
+  assert.equal(b.client.getState().control, false, 'control stays with page A')
+
+  b.client.stop()                                                // Off on the following page stops Live on page A
+  await settle()
+  assert.equal(b.client.getState().on, false)
+  assert.equal(a.client.getState().on, false)
+  assert.equal(ra.engine.on, false)
+})
+
+test('the driving page stops (or closes): the following page lets go', async () => {
+  const locks = new FakeLocks()
+  const bus = new FakeBus()
+  const a = page({ locks, bus })
+  const b = page({ locks, bus })
+  a.client.start()
+  await settle()
+  b.client.start()
+  await settle()
+  assert.equal(b.client.getState().listening, true)
+  a.client.stop()
+  await settle()
+  const s = b.client.getState()
+  assert.deepEqual([s.on, s.conn, s.listening], [false, 'off', false])
+
+  // page A closed without a word: its lock goes, and B notices through the lock alone
+  const c = page({ locks, bus: new FakeBus() })
+  const d = page({ locks, bus: new FakeBus() })
+  c.client.start()
+  await settle()
+  d.client.start()
+  await settle()
+  assert.equal(d.client.getState().on, true)
+  c.client.dispose()
+  await settle()
+  assert.equal(d.client.getState().on, false)
+})
+
+test('after a reload: Live starts again by itself when sound is allowed, else waits for one tap', async () => {
+  let allowed = false
+  const p = page({ allowed: () => allowed })
+  await p.client.resume()
+  let s = p.client.getState()
+  assert.deepEqual([s.on, s.conn, s.tap], [true, 'connecting', true], '"Tap anywhere to resume Live"')
+  assert.equal(p.made(), 0, 'nothing loaded before the tap')
+  p.client.start()                                               // the tap
+  await settle()
+  s = p.client.getState()
+  assert.deepEqual([s.on, s.conn, s.listening, !!s.tap], [true, 'open', true, false])
+  p.client.stop()
+
+  allowed = true
+  const q = page({ allowed: () => allowed })
+  await q.client.resume()
+  await settle()
+  assert.equal(q.client.getState().listening, true)
+  await q.client.resume()                                        // already on: nothing
+  assert.equal(q.made(), 1)
+  q.client.stop()
+})
+
+test('dispose: Live off; a start still loading is dropped; the client works again (React StrictMode)', async () => {
+  let release
+  const made = []
+  const client = createLiveClient({
+    createEngine: ({ onMessage }) => new Promise((resolve) => {
+      release = () => {
+        const r = engineRig({ onMessage })
+        made.push(r)
+        resolve(r.engine)
+      }
+    }),
+    channel: () => null,
+  })
+  client.start()
+  client.dispose()
+  assert.deepEqual(client.getState(), initialLive())
+  await settle(1)                                                // the engine module "arrives" late
+  release()
+  await settle()
+  assert.equal(made[0].engine.root.signal.aborted, true, 'the late engine is disposed')
+  assert.equal(made[0].mic.opened, 0)
+  assert.deepEqual(client.getState(), initialLive())
+
+  client.start()
+  await settle(1)
+  release()
+  await settle()
+  assert.equal(client.getState().listening, true)
+  assert.equal(made[1].mic.opened, 1)
+  client.dispose()
+  assert.equal(made[1].engine.on, false)
+})
+
+test('Live stops by itself (the mic went away): the page shows it off, and why', async () => {
+  const p = page()
+  p.client.start()
+  await settle()
+  p.rig().mic.onEnded()
+  await settle()
+  const s = p.client.getState()
+  assert.deepEqual([s.on, s.conn, s.listening, s.error], [false, 'off', false, 'The microphone stopped (unplugged or taken away), so Live is off.'])
+})
+
+test('Stop all and an Allow card go to the engine on the driving page; with Live never started they do nothing', async () => {
+  const idle = page()
+  idle.client.cancelAll()
+  idle.client.needsYou('x')
+  assert.equal(idle.made(), 0)
+
+  const p = page()
+  p.client.start()
+  await settle()
+  const calls = []
+  const e = p.rig().engine
+  e.cancelAll = () => calls.push(['cancel_all'])
+  e.needsYou = (t, o) => calls.push(['needs_you', t, o])
+  p.client.cancelAll()
+  p.client.needsYou('A'.repeat(300), true)
+  p.client.needsYou('', false)
+  assert.deepEqual(calls, [['cancel_all'], ['needs_you', 'A'.repeat(200), true], ['needs_you', '', false]])
+  p.client.stop()
+})
+
+test('Check echo: runs on the driving page; a page that follows asks it; with Live off it says so', async () => {
+  const idle = page()
+  assert.deepEqual(await idle.client.echoCheck(), { error: 'Turn Live on first.' })
+  assert.equal(idle.made(), 0)
+
+  const locks = new FakeLocks()
+  const bus = new FakeBus()
+  const a = page({ locks, bus })
+  const b = page({ locks, bus })
+  a.client.start()
+  await settle()
+  const calls = []
+  a.rig().engine.echoCheck = async () => { calls.push('echo'); return { text: 'Echo check (3 lines): ok' } }
+  assert.deepEqual(await a.client.echoCheck(), { text: 'Echo check (3 lines): ok' })
+  b.client.start()
+  await settle()
+  const res = await b.client.echoCheck()
+  await settle()
+  assert.match(res.text, /page that drives Live/)
+  assert.deepEqual(calls, ['echo', 'echo'], "the following page's press reached the driving page")
+  a.client.stop()
+  await settle()
+})
+
+test('what the panel shows: heard lines, tasks newest first, the brain link', () => {
+  let s = initialLive()
+  s = liveReduce(s, { type: 'hello_ok', control: true, listening: true, link: 'ok',
+    tasks: [{ id: 'a', text: 'turn off the lights', status: 'done' }, { id: 'b', text: 'what time is it', status: 'running' }] })
+  assert.deepEqual(s.tasks.map(t => t.id), ['b', 'a'])
+  s = liveReduce(s, { kind: 'task', id: 'c', text: 'play music', status: 'waiting' })
+  s = liveReduce(s, { kind: 'task', id: 'b', text: 'what time is it', status: 'done', answer: 'It is 9 pm, sir.' })
+  assert.deepEqual(s.tasks.map(t => [t.id, t.status]), [['c', 'waiting'], ['b', 'done'], ['a', 'done']])
+  assert.equal(s.tasks[1].answer, 'It is 9 pm, sir.')
+
+  s = liveReduce(s, { kind: 'partial', text: 'Nandi lights' })
+  assert.equal(s.partial, 'Nandi lights')
+  s = liveReduce(s, { kind: 'line', id: '1', text: 'Nandi lights off', to: 'nandi', what: 'quick_command' })
+  s = liveReduce(s, { kind: 'line', id: '2', text: 'Okay sir', to: 'echo', what: "Nandi's own voice" })
+  s = liveReduce(s, { kind: 'line', id: '3', text: 'Rahul kal aa jana', to: 'person', what: 'none' })
+  assert.equal(s.partial, '')
+  assert.deepEqual(s.lines.map(l => l.id), ['1', '3'], "Nandi's own echo is not listed")
+
+  s = liveReduce(s, { kind: 'link', state: 'refused', why: 'sign in again' })
+  assert.equal(s.link, 'refused')
+  s = liveReduce(s, { kind: 'said', text: 'Okay sir.', how: 'clip' })
+  assert.equal(s.said, 'Okay sir.')
+  const same = liveReduce(s, { kind: 'level', db: -30 })
+  assert.equal(same, s, 'the mic level does not re-render the panel')
+})
+
+test('only the last lines and tasks are kept', () => {
+  let s = initialLive()
+  for (let i = 0; i < 20; i++) {
+    s = liveReduce(s, { kind: 'line', id: `l${i}`, text: `line ${i}`, to: 'person' })
+    s = liveReduce(s, { kind: 'task', id: `t${i}`, text: `task ${i}`, status: 'done' })
+  }
+  assert.equal(s.lines.length, 8)
+  assert.equal(s.lines.at(-1).id, 'l19')
+  assert.equal(s.tasks.length, 12)
+  assert.equal(s.tasks[0].id, 't19')
+})

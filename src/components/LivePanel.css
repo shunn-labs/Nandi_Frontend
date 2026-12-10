@@ -1,0 +1,82 @@
+/* ── Nandi Live (LivePanel): top-left of the main area, above the stage ── */
+.live {
+  position: absolute; top: 10px; left: 12px; z-index: 13;
+  width: min(340px, calc(100% - 24px)); max-height: calc(100% - 150px);
+  display: flex; flex-direction: column;
+  background: var(--glass); border: 1px solid var(--border); border-radius: var(--radius-md);
+  backdrop-filter: blur(12px); box-shadow: var(--shadow);
+  font-size: 12.5px; color: var(--text-secondary);
+}
+.live__head { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 4px; }
+.live__title {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px;
+  padding: 4px 6px; border: none; border-radius: 6px; background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.live__title:hover { background: var(--hover); }
+.live__title b { font: 600 13px var(--font-display); letter-spacing: 0.06em; color: var(--text-primary); }
+.live__status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live__count {
+  margin-left: auto; padding: 1px 7px; border-radius: 999px;
+  background: var(--cyan-soft); color: var(--cyan); font-size: 11px; white-space: nowrap;
+}
+.live__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
+.live__dot--on { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); animation: live-pulse 2s ease-in-out infinite; }
+@keyframes live-pulse { 50% { opacity: 0.45; } }
+.live__btn {
+  padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px;
+  background: none; color: var(--text-primary); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.live__btn:hover:not(:disabled) { background: var(--hover); }
+.live__btn:disabled { opacity: 0.45; cursor: default; }
+
+.live__body { overflow-y: auto; padding: 0 12px 10px; display: flex; flex-direction: column; gap: 8px; }
+.live__note { margin: 0; color: var(--text-secondary); }
+.live__note--bad { color: var(--error); }
+.live__note code { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-primary); }
+.live__link { margin: 0; font-size: 11.5px; }
+.live__link--ok { color: var(--log-green); }
+.live__link--bad { color: var(--error); }
+.live__link--wait { color: var(--text-muted); }
+.live__empty { margin: 0; color: var(--text-muted); }
+
+.live__heard { display: flex; flex-direction: column; gap: 3px; }
+.live__line, .live__said { margin: 0; line-height: 1.4; overflow-wrap: anywhere; }
+.live__line--nandi { color: var(--text-primary); }
+.live__line--quiet { color: var(--text-muted); }
+.live__line--bad { color: var(--error); }
+.live__line--partial { color: var(--text-muted); font-style: italic; }
+.live__said { color: var(--cyan); }
+.live__tag {
+  display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 4px;
+  background: var(--hover); font-size: 10.5px; letter-spacing: 0.02em; color: var(--text-muted); vertical-align: 1px;
+}
+.live__line--nandi .live__tag { background: var(--cyan-soft); color: var(--cyan); }
+
+.live__tasks { list-style: none; margin: 0; padding: 8px 0 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.live__task { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; row-gap: 2px; align-items: baseline; }
+.live__chip {
+  grid-row: span 2; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; white-space: nowrap;
+  background: var(--hover); color: var(--text-secondary);
+}
+.live__task-text { color: var(--text-primary); overflow-wrap: anywhere; }
+.live__task-detail { grid-column: 2; color: var(--text-muted); font-size: 11.5px; overflow-wrap: anywhere; }
+.live__task--running .live__chip { background: var(--cyan-soft); color: var(--cyan); }
+.live__task--needs_you .live__chip { background: var(--needs-soft); color: var(--needs); }
+.live__task--done .live__chip, .live__task--partial .live__chip { color: var(--log-green); }
+.live__task--error .live__chip, .live__task--unknown .live__chip { color: var(--error); }
+.live__task--cancelled .live__task-text { color: var(--text-muted); text-decoration: line-through; }
+.live__notice { margin: 0; font-size: 11.5px; color: var(--text-muted); }
+
+/* The top bar's Live switch (TopBar). */
+/* .icon-btn.… : App.css loads after this file and sets .icon-btn to a 32 px square. */
+.icon-btn.live-toggle {
+  display: inline-flex; align-items: center; gap: 5px; width: auto; padding: 0 8px;
+  font: 600 11px var(--font-display); letter-spacing: 0.08em;
+}
+.icon-btn.live-toggle--on { color: var(--cyan); }
+.live-toggle__dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.5; }
+.live-toggle--on .live-toggle__dot { opacity: 1; box-shadow: 0 0 6px currentColor; }
+
+.screen--ambient .live { opacity: 0; pointer-events: none; }
+@media (max-width: 640px) { .live { top: 6px; left: 6px; width: calc(100% - 12px); max-height: 45%; } }

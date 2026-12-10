@@ -31,12 +31,14 @@ const SCHEME_ICON = {
  * menuItems  [{ label, hint, onSelect }]; a `null` entry draws a divider
  * notice     optional { label, title, onClick }: a pill that stays visible
  *            while something needs to be (this device's mic is being shared)
- * assistant  optional (the desktop app, or a browser that keeps voice mode on):
+ * assistant  optional (a browser that keeps voice mode on):
  *            { listening, auto, onToggle } — the "Hey Nandi" switch next to the menu
  * speak      optional { on, onToggle } — the Speak switch, just before it: may Nandi
  *            speak first on this device ("Nandi may speak first" in Settings)
+ * live       optional { on, listening, onToggle } — the Live switch (lib/live.js): Nandi
+ *            listens through this page's mic, always on, and hands commands to her brain
  */
-export default function TopBar({ coreState, menuItems, scheme, onScheme, notice, assistant, speak }) {
+export default function TopBar({ coreState, menuItems, scheme, onScheme, notice, assistant, speak, live }) {
   const time = useClock()
   const [open, setOpen] = useState(false)
   const menuRef = useRef(null)
@@ -76,6 +78,18 @@ export default function TopBar({ coreState, menuItems, scheme, onScheme, notice,
             </button>
           ))}
         </div>
+        {live && (
+          <button
+            className={`icon-btn live-toggle${live.listening ? ' live-toggle--on' : ''}`}
+            onClick={live.onToggle}
+            aria-pressed={live.on}
+            aria-label={live.on ? 'Turn Live off' : 'Turn Live on: Nandi listens through this page and acts on what is meant for her'}
+            title={live.on ? 'Live is on: Nandi is listening (click to turn off)'
+              : 'Live: Nandi listens all the time and works on your commands one by one'}
+          >
+            <span className="live-toggle__dot" aria-hidden="true" />LIVE
+          </button>
+        )}
         {speak && (
           <button
             className={`icon-btn speak-toggle${speak.on ? ' speak-toggle--on' : ''}`}
