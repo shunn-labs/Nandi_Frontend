@@ -115,9 +115,10 @@ Tasks given before Live fell asleep still finish, and their results are told in 
 - The first wake makes the saved quick lines ("Okay sir", …) once with your voice, and keeps them in this
   browser.
 - In the desktop app (`Nandi_Desktop_Assistant`), the tray's **Live conversation**, **Ctrl+Alt+L** and
-  `nandi --live` send the `live` desktop command. The `wake` command (the app's talk key) wakes Live when it
-  is on, and is one spoken turn when it is off. The page reports `live` and `liveListening` back for the
-  tray; `liveDown` is always false now.
+  `nandi --live` send the `live` desktop command. The `wake` command is the talk key: from desktop app 0.3 it
+  wakes Live and brings up Live's card (see "In the desktop app" below); from an older app it wakes Live when
+  it is on and is one spoken turn when it is off. The page reports `live`, `liveListening` and (0.3)
+  `liveAsleep` back for the tray; `liveDown` is always false now.
 
 **Where the code is:**
 - `src/lib/live.js`: the button and the panel state.
@@ -167,6 +168,32 @@ runs in desktop mode (`src/lib/desktop.js`). From desktop app 0.2 (contract 2):
 - **Settings ▸ Desktop app** opens the app's own Settings window (server, start at login, updates, the PC tools
   service). An older desktop app (0.1) gets a note to update it instead.
 - The page tells the tray whether it is connected and whether Live is on, listening or stopped with an error.
+
+From desktop app 0.3 (contract 3), Live has a card over the other apps, like the phone's Live pop-up:
+- **When it comes up:** Live wakes ("hey Nandi", or **Ctrl+Alt+N**) while Nandi's own window isn't in front.
+  It sits at the bottom of the screen the mouse is on and doesn't take the keyboard from the app you are in.
+- **What it shows:** Live's state, the mic level (green while the speech gate is open, the only time audio
+  leaves the PC), what is being heard or what you last said to Nandi, Nandi's last words, and any error.
+  **Sleep** (or the X, or Esc) puts Live to sleep and the card away; **Open Nandi** brings the app forward
+  (Live stays awake).
+- **When it goes:** after Live falls asleep ("Nandi, so jao", "bye bye", Sleep) it waits 2.5 s, then for
+  Nandi to stop speaking and for the mouse to have been off it for 10 s (a minute at most), and slides away.
+  It goes at once when Live is switched off, when Nandi's window comes in front, and when something the card
+  can't show arrives (an Allow or a question, a plan, a picture or a file): the app opens on it instead.
+  Closed by the window manager, it stays hidden until Live next wakes.
+- **Ctrl+Alt+N** (also the tray's **Talk to Nandi** and `nandi --wake`): Live on, it wakes Live (awake
+  already, it stays awake and the card comes back up). Live off, it starts Live and wakes it as soon as it
+  listens; with a Live key missing, the app comes forward on Settings › Live conversation instead. The key
+  never puts Live to sleep. **Settings ▸ Desktop app** says whether the key could be set up.
+- Live starts asleep, as everywhere, and never starts by itself when the app starts.
+- The page says `ready({ talk: true })` to the app (it answers the talk key itself, so the app doesn't bring
+  its window forward for it) and reports `liveAsleep` and `talk` for the tray.
+- Where the code is: `src/lib/livePopup.js` (when the card comes and goes, what it says; tested by
+  `npm test`), `src/components/desktop/LivePopup.jsx` and `popupWindow.js` (the window the card is drawn
+  into; this page draws it, the app places it), and the contract-3 calls in `src/lib/desktop.js`.
+
+An older desktop app keeps its behaviour: no card; a `wake` from it wakes Live when Live is on, and is one
+spoken turn when it is off.
 
 In a browser nothing changes: voice mode and "Hey Nandi" work as described above.
 
