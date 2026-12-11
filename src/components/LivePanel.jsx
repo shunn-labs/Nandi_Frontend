@@ -24,7 +24,7 @@ function heardTag(to) {
 
 function statusLine(s) {
   if (s.conn !== 'open' || !s.listening) return 'Connecting…'
-  if (s.asleep) return 'Asleep: say “Hey Nandi”'
+  if (s.asleep) return 'Asleep'                  // the body says the rest ("say “Hey Nandi”"): the header is narrow
   if (s.speaking) return 'Speaking'
   if (s.mode === 'busy') return 'Busy mode: say “Nandi” first'
   if (s.mode === 'dictation') return 'Taking your plan'

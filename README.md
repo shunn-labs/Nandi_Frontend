@@ -94,8 +94,8 @@ press it again to stop.
   their results are told at the next pause after Live is on again.
 
 **The panel** (top left) shows each heard line as "for Nandi", "ignored" or "skipped", what Nandi said, and
-the tasks with their status. Asleep, it says so ("Asleep: say “Hey Nandi”"), and the top bar's LIVE dot is
-hollow. **Wake** / **Sleep** do what the words do; **Stop all** stops every task; **Off** turns Live off.
+the tasks with their status. Asleep, it says so ("Asleep", and "nothing is sent until you say “Hey Nandi”"),
+and the top bar's LIVE dot is hollow. **Wake** / **Sleep** do what the words do; **Stop all** stops every task; **Off** turns Live off.
 Tasks given before Live fell asleep still finish, and their results are told in the brain's own words.
 - While Live is on, voice mode and the mic in the chat bar wait, and replies are shown but not read out.
   Nandi has one voice and one ear.
