@@ -11,6 +11,10 @@
 //  broken pack fails at start, not in the middle of a conversation. The
 //  browser imports the JSON (Vite) and passes the object; the tests read the
 //  file. The hash is the agent's own string: compared, never recomputed.
+//
+//  Pack v3 adds the sleep section (Live can sleep: asleep until "hey Nandi",
+//  like the phone and the Pi). A v2 pack still loads, with `sleep` null and
+//  the Pi's defaults for the sleep timings (Kotlin LivePack dOr / iOr / lOr).
 // ═══════════════════════════════════════════════════════════
 
 function need(o, k, path) {
@@ -47,6 +51,11 @@ function list(o, k, path) {
   if (!Array.isArray(v)) throw new Error(`conversation pack: ${path}${k} is not a list`)
   return v.map(String)
 }
+
+// Kotlin dOr / iOr / lOr: a v3 key, or the Pi's default when an older pack has none.
+const dblOr = (o, k, path, def) => (k in o ? dbl(o, k, path) : def)
+const intOr = (o, k, path, def) => (k in o ? int(o, k, path) : def)
+const listOr = (o, k, path) => (k in o ? list(o, k, path) : [])
 
 /** The pack as the core uses it (the Kotlin LivePack's fields, camelCase). */
 export function parsePack(input) {
@@ -110,6 +119,12 @@ export function parsePack(input) {
       pretendWorkS: dbl(t, 'pretend_work_s', 'timing.'),
       echoTailS: dbl(t, 'echo_tail_s', 'timing.'),
       keepDays: int(t, 'keep_days', 'timing.'),
+      /** Sleep and wake (pack v3; the Pi's config when an older pack has none). */
+      wakePrerollMs: intOr(t, 'wake_preroll_ms', 'timing.', 2000),
+      wakeSkipS: dblOr(t, 'wake_skip_s', 'timing.', 4.0),
+      sleepConfirmS: dblOr(t, 'sleep_confirm_s', 'timing.', 10.0),
+      ownVoiceTailS: dblOr(t, 'own_voice_tail_s', 'timing.', 0.5),
+      wakeOutcomeS: dblOr(t, 'wake_outcome_s', 'timing.', 30.0),
     },
     thresholds: {
       idleConf: dbl(th, 'idle_conf', 'thresholds.'),
@@ -122,6 +137,8 @@ export function parsePack(input) {
       dictationEndMaxWords: int(th, 'dictation_end_max_words', 'thresholds.'),
       saveAnswerMaxWords: int(th, 'save_answer_max_words', 'thresholds.'),
       callSuspectConf: dbl(th, 'call_suspect_conf', 'thresholds.'),
+      sleepConf: dblOr(th, 'sleep_conf', 'thresholds.', 0.85),
+      sleepAnswerMaxWords: intOr(th, 'sleep_answer_max_words', 'thresholds.', 5),
     },
     words: {
       name: new Set(list(w, 'name', 'words.')),
@@ -140,6 +157,9 @@ export function parsePack(input) {
       yes: new Set(list(w, 'yes', 'words.')),
       no: new Set(list(w, 'no', 'words.')),
       yesPhrases: list(w, 'yes_phrases', 'words.'),
+      /** Going to sleep: the name + exactly one of these (fillers removed); see LiveRules.isSleep. */
+      sleepPhrases: listOr(w, 'sleep_phrases', 'words.'),
+      sleepFillers: listOr(w, 'sleep_fillers', 'words.'),
     },
     /** Quick lines by key (presence, ok, go_on, …), each with one or more variants. */
     clips,
@@ -176,5 +196,23 @@ export function parsePack(input) {
         linkTries: int(bt, 'link_tries', 'brain.timing.'),
       },
     },
+    /**
+     * Pack v3: the judge's instructions for a device that can sleep (agent: mind/prompt.py SYSTEM_SLEEP,
+     * SYSTEM_BRAIN_SLEEP and their schemas), with the "sleep" kind and the then_sleep field. Null in an
+     * older pack: Live never sleeps.
+     */
+    sleep: sleepOf(root),
+  }
+}
+
+function sleepOf(root) {
+  const s = root.sleep
+  if (s == null || typeof s !== 'object' || Array.isArray(s)) return null     // Kotlin: root["sleep"] as? JsonObject
+  return {
+    addendum: str(s, 'addendum', 'sleep.'),
+    system: str(s, 'system', 'sleep.'),
+    verdictSchema: obj(s, 'verdict_schema', 'sleep.'),
+    brainSystem: str(s, 'brain_system', 'sleep.'),
+    brainVerdictSchema: obj(s, 'brain_verdict_schema', 'sleep.'),
   }
 }
