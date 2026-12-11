@@ -13,7 +13,8 @@
 //  The engine sends the panel the same messages the PC service used to:
 //  {type: hello_ok | control | error} and its events as
 //  {kind: line | said | partial | state | task | link | listening | notice |
-//  sleep | level}, each folded into the panel's state by liveReduce().
+//  sleep}, each folded into the panel's state by liveReduce(); the mic level
+//  ({kind: level}, while awake) goes only to onLevel() listeners.
 //
 //  Live starts asleep, like the phone and the Pi: only the "hey Nandi" model
 //  in this page listens, and nothing is sent anywhere until it wakes ("hey
