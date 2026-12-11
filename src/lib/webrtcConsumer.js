@@ -11,7 +11,7 @@
 
 // Default follows the build mode instead of always being production — a dev
 // build used to open WebRTC signaling against the live vision server.
-import { getVisionSignalUrl } from './endpoints.js'
+import { getVisionSignalUrl, withVisionToken } from './endpoints.js'
 
 const ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -161,7 +161,7 @@ export function startConsumer(streamId, callbacks = {}) {
     const url = getSignalUrl()
     log(`Connecting → ${url}`, 'info')
     try {
-      ws = new WebSocket(url)
+      ws = new WebSocket(withVisionToken(url))
     } catch (err) {
       log(`WS error: ${err.message}`, 'err')
       scheduleReconnect()
@@ -400,7 +400,7 @@ export async function startProducer({
   // ── Connect signaling ────────────────────────────────────
   const url = getSignalUrl()
   log(`Producer connecting → ${url}`, 'info')
-  ws = new WebSocket(url)
+  ws = new WebSocket(withVisionToken(url))
 
   ws.onopen = () => {
     ws.send(JSON.stringify({
