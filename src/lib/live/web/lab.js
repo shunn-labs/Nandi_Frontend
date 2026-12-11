@@ -13,7 +13,7 @@
 //              Nothing is spoken.
 //    pipeline  each recording in real time through the whole engine (speech
 //              detector, gate, Scribe, the judge, pretend commands, no voice):
-//              exactly one heard line per recording.
+//              exactly one heard line per recording. Always awake (no wake word).
 //    setup     the form on the page: paste the keys once (kept in the lab's
 //              own browser profile, like the app keeps them in this browser).
 //
@@ -156,7 +156,7 @@ async function runPipeline(files) {
   let src = null
   const heard = []
   const engine = new LiveEngine({
-    pack, storage: labStorage(), brain: null, voice: false,
+    pack, storage: labStorage(), brain: null, voice: false, sleeps: false,
     deps: {
       ...deps,
       locks: null,                                  // the lab never competes with an open app page

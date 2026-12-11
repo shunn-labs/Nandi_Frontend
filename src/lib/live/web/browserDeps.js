@@ -86,8 +86,8 @@ export function browserDeps() {
     openMic,
     loadVad: () => loadSileroVad({ loadOrt, modelUrl: VAD_MODEL_URL }),
     // "hey Nandi" while Live sleeps: voice mode's model and its wake sensitivity (Settings), on the same runtime.
-    loadWake: async () => loadLiveWakeWord({
-      loadOrt, modelDir: WAKE_MODEL_DIR, meta: await loadWakeModelMeta(), threshold: wakeThreshold,
+    loadWake: async (opts = {}) => loadLiveWakeWord({
+      loadOrt, modelDir: WAKE_MODEL_DIR, meta: await loadWakeModelMeta(), threshold: wakeThreshold, ...opts,
     }),
     createSpeaker: ({ rate }) => new WebSpeaker({ rate }),
     clips: new SavedClips(),

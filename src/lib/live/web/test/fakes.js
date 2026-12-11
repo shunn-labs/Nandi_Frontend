@@ -5,7 +5,7 @@
 //    FakeNet       fetch + WebSocket: ElevenLabs tokens and voice, Scribe
 //                  sessions, Nandi's brain (/ws/chat). Records every request.
 //    FakeClaude    an Anthropic client: messages.create(params, options)
-//    fakeMic, fakeVad, FakeSpeaker, FakeTimers
+//    fakeMic, fakeVad, fakeWake, FakeSpeaker, FakeTimers
 //
 //  No network, no keys, no browser: `npm test`.
 // ═══════════════════════════════════════════════════════════
@@ -130,12 +130,19 @@ export function fakeMic() {
   return mic
 }
 
-/** A speech detector: every 512 samples, 0.95 if the frame that completed the window was loud, else 0.02. */
+/**
+ * A speech detector: every 512 samples, 0.95 if the frame that completed the window was loud, else 0.02.
+ * `frames` counts the frames it was given; a test may set `hold` to a promise each call waits for.
+ */
 export function fakeVad() {
   return {
     acc: 0,
+    frames: 0,
+    hold: null,
     closed: false,
     async process(f) {
+      this.frames++
+      if (this.hold) await this.hold
       let peak = 0
       for (let i = 0; i < f.length; i++) peak = Math.max(peak, Math.abs(f[i]))
       this.acc += f.length
@@ -151,9 +158,40 @@ export function fakeVad() {
   }
 }
 
+/**
+ * The wake word ({ feed(frame) → score | null, reset(), close() }): it fires once `armed`, on the first quiet
+ * frame after at least 0.3 s of loud ones (the end of "hey Nandi"). Loud speech when not armed never wakes it.
+ */
+export function fakeWake({ score = 0.995 } = {}) {
+  const w = { fed: 0, resets: 0, closed: false, armed: false, loud: 0, score }
+  w.feed = (f) => {
+    w.fed++
+    let peak = 0
+    for (let i = 0; i < f.length; i++) peak = Math.max(peak, Math.abs(f[i]))
+    if (peak > 1000) {
+      w.loud++
+      return null
+    }
+    const fire = w.armed && w.loud >= 30
+    w.loud = 0
+    if (!fire) return null
+    w.armed = false
+    return w.score
+  }
+  w.reset = () => {
+    w.resets++
+    w.loud = 0
+  }
+  w.close = () => { w.closed = true }
+  return w
+}
+
 export class FakeSpeaker {
-  constructor() {
+  /** onPlay() → what to note with each sound played (`notes`), e.g. how many frames the speech detector had by then. */
+  constructor({ onPlay = null } = {}) {
     this.played = []
+    this.notes = []
+    this.onPlay = onPlay
     this.stops = 0
     this.closed = false
   }
@@ -161,6 +199,7 @@ export class FakeSpeaker {
   async ready() {}
 
   async play(chunks) {
+    if (this.onPlay) this.notes.push(this.onPlay())
     let n = 0
     for await (const c of chunks) n += c.length
     this.played.push(n)

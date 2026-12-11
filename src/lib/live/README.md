@@ -105,4 +105,7 @@ sends, so each one can go straight into `liveReduce` in `../live.js`:
 
 `state` and `partial` (and any `level` / `meter`) are not kept in `bus.history`. The core does not
 make `listening {on}` or the `{type: hello_ok | control | error}` messages: the adapter that owns the
-microphone and the sign-in sends those to `liveReduce` itself.
+microphone and the sign-in sends those to `liveReduce` itself. The page's engine (`web/engine.js`) also
+sends `hello_ok.asleep` (so a page that opens later knows), and `{ kind: level, db, open }` at most every
+120 ms while awake (Kotlin's level bar): straight to its listeners, never through the bus, and
+`liveReduce` ignores it so the panel does not re-render for it (`client.onLevel(fn)` in `../live.js`).
