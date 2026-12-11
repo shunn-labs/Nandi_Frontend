@@ -1612,6 +1612,7 @@ export default function ChatView({ onLogout }) {
     { label: 'Files', onSelect: () => openConsole('files') },
     { label: 'Scheduled tasks', onSelect: () => openConsole('tasks') },
     { label: 'Routines', onSelect: () => openConsole('routines') },
+    { label: 'Camera events', onSelect: () => openConsole('events') },
     ...(isDesktop ? [] : [voiceItem('Voice mode')]),
     { label: 'Live audio', onSelect: openStreams },
     { label: vision.cameraOn ? 'Stop sharing camera' : 'Share camera', onSelect: vision.toggleCamera },
