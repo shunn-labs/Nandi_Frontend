@@ -79,6 +79,33 @@ export function getVisionWsBase() {
   return getVisionSignalUrl().replace(/\/ws\/signal\/?$/, '')
 }
 
+// ── Vision server login ─────────────────────────────────────
+// The vision server asks for the same brain login as the audio server (VISION_AUTH).
+// HTTP calls send it as a header; WebSockets can't carry headers from a browser,
+// so it goes in the address as ?token= (the server hides it in its logs).
+
+function visionToken() {
+  try { return localStorage.getItem('user_token') || '' } catch { return '' }
+}
+
+/** Headers for a vision-server fetch: `Authorization: Bearer <login>` when signed in. */
+export function visionHeaders(extra = {}) {
+  const t = visionToken()
+  return t ? { ...extra, Authorization: `Bearer ${t}` } : { ...extra }
+}
+
+/** A vision-server WebSocket address with the login added. Log the plain url, not this. */
+export function withVisionToken(url) {
+  const t = visionToken()
+  if (!t) return url
+  return `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(t)}`
+}
+
+/** The login, for the media hub (WHIP/WHEP) when no separate media key is stored. */
+export function visionLoginToken() {
+  return visionToken()
+}
+
 /** Where this browser's camera frames go (visionFrames.js producer). */
 export function getVisionFramesUrl(streamId) {
   return `${getVisionWsBase()}/ws/frames/${encodeURIComponent(streamId)}`
