@@ -24,6 +24,7 @@ function heardTag(to) {
 
 function statusLine(s) {
   if (s.conn !== 'open' || !s.listening) return 'Connecting…'
+  if (s.asleep) return 'Asleep: say “Hey Nandi”'
   if (s.speaking) return 'Speaking'
   if (s.mode === 'busy') return 'Busy mode: say “Nandi” first'
   if (s.mode === 'dictation') return 'Taking your plan'
@@ -39,7 +40,9 @@ function detailOf(t) {
 /**
  * Nandi Live's window (lib/live.js): what Live's mic hears and how each line
  * was taken, what Nandi said, and the tasks handed to Nandi's brain with how
- * they went. Shown while Live is on; the header folds it.
+ * they went. Shown while Live is on; the header folds it. Live starts asleep
+ * (only “Hey Nandi” is listened for, nothing is sent): Wake and Sleep do what
+ * the words do.
  */
 export default function LivePanel({ client, onOff }) {
   const [s, setS] = useState(() => client.getState())
@@ -58,10 +61,14 @@ export default function LivePanel({ client, onOff }) {
       <header className="live__head">
         <button className="live__title" onClick={() => setFolded(f => !f)} aria-expanded={!folded}
           title={folded ? 'Show what Live hears' : 'Fold'}>
-          <span className={`live__dot live__dot--${on ? 'on' : 'wait'}`} aria-hidden="true" />
+          <span className={`live__dot live__dot--${!on ? 'wait' : s.asleep ? 'sleep' : 'on'}`} aria-hidden="true" />
           <b>Live</b>
           <span className="live__status">{statusLine(s)}</span>
           {open > 0 && <span className="live__count">{open} open</span>}
+        </button>
+        <button className="live__btn" onClick={() => (s.asleep ? client.wake('tap') : client.sleep('tap'))} disabled={!on}
+          title={s.asleep ? 'Wake Nandi without the wake word' : 'Put Nandi to sleep (or say “Nandi, so jao”)'}>
+          {s.asleep ? 'Wake' : 'Sleep'}
         </button>
         <button className="live__btn" onClick={() => client.cancelAll()} disabled={!open || s.conn !== 'open'}
           title="Stop every task (or say “Nandi, ruko”)">Stop all</button>
@@ -76,7 +83,9 @@ export default function LivePanel({ client, onOff }) {
 
           {on && (
             <section className="live__heard" aria-label="Heard">
-              {s.lines.length === 0 && !s.partial && <p className="live__empty">Talk as usual: lines meant for Nandi go to her brain.</p>}
+              {s.asleep && <p className="live__empty">Asleep: nothing is sent until you say “Hey Nandi” (or press Wake).</p>}
+              {!s.asleep && s.lines.length === 0 && !s.partial
+                && <p className="live__empty">Talk as usual: lines meant for Nandi go to her brain.</p>}
               {s.lines.map(l => {
                 const [tone, tag] = heardTag(l.to)
                 return (

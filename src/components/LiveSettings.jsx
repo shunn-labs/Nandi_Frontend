@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { LiveKeys, cleanKey, maskKey } from '../lib/live/web/keys.js'
 import { testLiveKeys } from '../lib/live.js'
+import { WAKE_SENSITIVITIES, getWakeSensitivity, setWakeSensitivity } from '../lib/voicePrefs.js'
 
 /** One key: what is saved (masked), a field to paste a new one, Save and Clear (the app's KeyField). */
 function KeyField({ id, title, what, current, onSave, inputRef }) {
@@ -26,6 +27,7 @@ function KeyField({ id, title, what, current, onSave, inputRef }) {
 /**
  * Settings › Live conversation: the owner's own ElevenLabs and Anthropic keys for Nandi Live
  * (lib/live/web/keys.js keeps them in this browser's storage for this site), an optional voice,
+ * the wake sensitivity (shared with voice mode's wake word: lib/voicePrefs.js),
  * Test keys (a tiny real call to each service) and Check echo (with Live on: how much of Nandi's
  * own voice the mic still hears). `focus`: the Live button opened Settings because a key is
  * missing, so this section scrolls into view with the missing key's field focused. `live`: the
@@ -35,6 +37,7 @@ export default function LiveSettings({ focus = false, live = null }) {
   const keys = useMemo(() => new LiveKeys(), [])
   const [k, setK] = useState(() => keys.value)
   const [voice, setVoice] = useState(() => keys.value.voiceId)
+  const [wakeSens, setWakeSens] = useState(getWakeSensitivity)
   const [checking, setChecking] = useState(false)
   const [results, setResults] = useState([])
   const [pack, setPack] = useState(null)
@@ -93,6 +96,7 @@ export default function LiveSettings({ focus = false, live = null }) {
     }
   }
   const listening = !!(liveState && liveState.on && liveState.conn === 'open' && liveState.listening)
+  const awake = listening && !liveState.asleep
 
   const defaultVoice = pack?.models.defaultVoice || ''
   const customVoice = k.voiceId && k.voiceId !== defaultVoice ? k.voiceId : ''
@@ -104,8 +108,10 @@ export default function LiveSettings({ focus = false, live = null }) {
         <span className="settings-row__label">
           Your own keys
           <span className="settings-row__hint live-keys__note">
-            Live hears everything here, decides what was meant for Nandi and answers by voice; your commands go to
-            Nandi&apos;s brain. It uses your own keys. Stored only in this browser for this site. Use keys with spend limits.
+            Live starts asleep: only “Hey Nandi” is listened for, in this browser, and nothing is sent until then.
+            Awake, it hears everything here, decides what was meant for Nandi and answers by voice; your commands go
+            to Nandi&apos;s brain, and “Nandi, so jao” or “bye bye” puts it back to sleep. It uses your own keys.
+            Stored only in this browser for this site. Use keys with spend limits.
           </span>
         </span>
       </div>
@@ -126,6 +132,19 @@ export default function LiveSettings({ focus = false, live = null }) {
           {customVoice && <button type="button" className="settings-url__btn" onClick={() => save({ voiceId: '' })}>Reset</button>}
         </div>
       </form>
+      <div className="settings-row">
+        <label className="settings-row__label" htmlFor="live-wake-sens">
+          Wake sensitivity
+          <span className="settings-row__hint">
+            How easily “Hey Nandi” wakes Live (the same setting as voice mode&apos;s wake word). Raise it if she misses
+            you; lower it if she wakes by herself.
+          </span>
+        </label>
+        <select id="live-wake-sens" className="settings-select" value={wakeSens}
+          onChange={(e) => { setWakeSensitivity(e.target.value); setWakeSens(getWakeSensitivity()) }}>
+          {WAKE_SENSITIVITIES.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      </div>
       <div className="settings-row settings-row--stack">
         <span className="settings-row__label">
           Check
@@ -151,14 +170,14 @@ export default function LiveSettings({ focus = false, live = null }) {
           <span className="settings-row__label">
             Echo check
             <span className="settings-row__hint live-keys__note">
-              With Live on: Nandi says 3 of its saved lines and measures how much of its own voice the microphone
+              With Live on and awake: Nandi says 3 of its saved lines and measures how much of its own voice the microphone
               still hears. A few dB over the room is good; +20 dB or more means the echo is barely removed. Costs a few
               seconds of transcriber time.
             </span>
           </span>
           <div className="settings-url">
-            <button type="button" className="settings-url__btn" onClick={checkEcho} disabled={!listening || echoing}
-              title={listening ? '' : 'Turn Live on first'}>
+            <button type="button" className="settings-url__btn" onClick={checkEcho} disabled={!awake || echoing}
+              title={awake ? '' : listening ? 'Wake Live first (say “Hey Nandi” or press Wake)' : 'Turn Live on first'}>
               {echoing ? 'Listening…' : 'Check echo'}
             </button>
           </div>

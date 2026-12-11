@@ -22,6 +22,8 @@
 }
 .live__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
 .live__dot--on { background: var(--cyan); box-shadow: 0 0 8px var(--cyan); animation: live-pulse 2s ease-in-out infinite; }
+/* asleep: on, but only "Hey Nandi" is listened for — a hollow, unlit dot */
+.live__dot--sleep { background: transparent; box-shadow: inset 0 0 0 1.5px var(--cyan); opacity: 0.75; }
 @keyframes live-pulse { 50% { opacity: 0.45; } }
 .live__btn {
   padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px;
@@ -77,6 +79,8 @@
 .icon-btn.live-toggle--on { color: var(--cyan); }
 .live-toggle__dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.5; }
 .live-toggle--on .live-toggle__dot { opacity: 1; box-shadow: 0 0 6px currentColor; }
+.icon-btn.live-toggle--asleep { color: var(--cyan); opacity: 0.75; }
+.live-toggle--asleep .live-toggle__dot { opacity: 1; background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
 
 .screen--ambient .live { opacity: 0; pointer-events: none; }
 @media (max-width: 640px) { .live { top: 6px; left: 6px; width: calc(100% - 12px); max-height: 45%; } }
