@@ -24,7 +24,7 @@ const NEAR_MISSES = ['Nandi PC shut down kar do', 'Nandi shut down the PC', 'Nan
   'Nandi chup raho', 'Nandi ruko', 'Nandi quiet', 'so jao', 'you can sleep now', 'Nandi bas',
   "Nandi, that's all", 'Nandi sleep timer laga do', 'Nandi laptop ko sleep mode mein daal do',
   'Nandi do you ever sleep?', 'Nandi shut down the Raspberry Pi',
-  'Okay bye, rakhta hoon, baad mein baat karte hain', 'bye bye', 'Nandi, say bye to Aryan for me']
+  'Okay bye, rakhta hoon, baad mein baat karte hain', 'bye bye', 'Nandi, say bye to Mummy for me']
 
 const make = (s, clock = new Clock(), verdicts = () => null) => makeConductor(s, clock, verdicts)
 const l = (text, at = 1000) => heard(text, at)

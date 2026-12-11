@@ -2796,14 +2796,14 @@
    "ends_with_sleep": false
   },
   {
-   "text": "Nandi, say bye to Aryan for me",
-   "norm": "nandi say bye to aryan for me",
+   "text": "Nandi, say bye to Mummy for me",
+   "norm": "nandi say bye to mummy for me",
    "word_count": 7,
    "without_name": [
     "say",
     "bye",
     "to",
-    "aryan",
+    "mummy",
     "for",
     "me"
    ],
