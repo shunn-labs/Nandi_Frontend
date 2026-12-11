@@ -18,6 +18,9 @@ import { loadAnthropic } from './judge.js'
 import { openMic } from './mic.js'
 import { WebSpeaker } from './speaker.js'
 import { loadSileroVad } from './vad.js'
+import { loadLiveWakeWord } from './wake.js'
+import { WAKE_MODEL_DIR, loadWakeModelMeta } from '../../wakeword/model.js'
+import { getWakeThreshold } from '../../voicePrefs.js'
 
 /** Silero VAD v6.2 (public/live/SOURCE.md). */
 export const VAD_MODEL_URL = `${import.meta.env.BASE_URL}live/silero_vad.onnx`
@@ -67,12 +70,25 @@ export async function audioAllowed() {
   }
 }
 
+/** The wake sensitivity chosen in Settings (null = the model's own); the model's own if storage is blocked. */
+function wakeThreshold() {
+  try {
+    return getWakeThreshold()
+  } catch {
+    return null
+  }
+}
+
 /** The engine's `deps` in a browser. */
 export function browserDeps() {
   return {
     locks: (globalThis.navigator && navigator.locks) || null,
     openMic,
     loadVad: () => loadSileroVad({ loadOrt, modelUrl: VAD_MODEL_URL }),
+    // "hey Nandi" while Live sleeps: voice mode's model and its wake sensitivity (Settings), on the same runtime.
+    loadWake: async () => loadLiveWakeWord({
+      loadOrt, modelDir: WAKE_MODEL_DIR, meta: await loadWakeModelMeta(), threshold: wakeThreshold,
+    }),
     createSpeaker: ({ rate }) => new WebSpeaker({ rate }),
     clips: new SavedClips(),
     WebSocket: globalThis.WebSocket,
