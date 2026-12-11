@@ -77,6 +77,7 @@ td.cev__sev--notable, td.cev__sev--alert { background: none; }
 .cev__events { width: 100%; }
 .cev__events td { padding: 3px 12px 3px 0; }
 .cev__events td:first-child { color: var(--text-muted); }
+.cev__events td:not(:nth-child(4)) { width: 1%; }   /* the event text takes the spare width */
 .cev__snap { display: block; width: 72px; height: 40px; object-fit: cover; border-radius: 3px; cursor: zoom-in; }
 .cev__evtype { white-space: nowrap; color: var(--text-primary); }
 .cev__conf { color: var(--text-muted); }
