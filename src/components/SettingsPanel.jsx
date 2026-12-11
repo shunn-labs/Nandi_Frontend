@@ -28,10 +28,12 @@ import { playBeep } from '../lib/beeps.js'
 import { THEMES, SCHEMES } from '../lib/themes.js'
 import { isSoundEnabled, setSoundEnabled, playChime } from '../lib/chime.js'
 import { AMBIENT_CHOICES } from '../lib/uiPrefs.js'
-import { isDesktop, desktop, canOpenDesktopSettings, openDesktopSettings } from '../lib/desktop.js'
+import { isDesktop, desktop, canOpenDesktopSettings, openDesktopSettings, talkShortcut } from '../lib/desktop.js'
 import LiveSettings from './LiveSettings.jsx'
 
 const PERM_LABEL = { granted: 'allowed ✓', prompt: 'not yet', denied: 'blocked', unknown: '—', unavailable: 'unavailable' }
+// The desktop app's talk key (desktop app 0.3 and later), as it registered it.
+const TALK_KEY = talkShortcut(desktop)
 
 function getDeviceId() {
   const match = document.cookie.match(/(?:^|;\s*)nandi_device_id=([^;]+)/)
@@ -212,6 +214,13 @@ export default function SettingsPanel({
                       ? 'The server (Production or Staging), start at login, updates and the PC tools service are in the app’s own Settings window (Ctrl+, there).'
                       : 'This desktop app is out of date: install the new version (0.2 or later) for its own Settings window, with the server, start at login, updates and the PC tools service.'}
                   </span>
+                  {TALK_KEY && (
+                    <span className="settings-row__hint">
+                      {TALK_KEY.ok
+                        ? `${TALK_KEY.label} talks to Nandi from any app: Live wakes (it starts if it is off) and its card comes up at the bottom of the screen.`
+                        : `The talk key${TALK_KEY.label ? ` (${TALK_KEY.label})` : ''} could not be set up on this desktop: the tray's Talk to Nandi does the same.`}
+                    </span>
+                  )}
                 </span>
                 {canOpenDesktopSettings && (
                   <div className="settings-url">
