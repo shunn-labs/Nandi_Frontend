@@ -14,6 +14,10 @@
 //    pipeline  each recording in real time through the whole engine (speech
 //              detector, gate, Scribe, the judge, pretend commands, no voice):
 //              exactly one heard line per recording. Always awake (no wake word).
+//    wake      the "hey Nandi" model only, as Live hears while asleep: which
+//              recordings woke it and their top score. Free: nothing leaves
+//              the page. Labels are optional; a recording whose words (the
+//              .json "text") hold "hey Nandi" / "hi Nandi" should wake it.
 //    setup     the form on the page: paste the keys once (kept in the lab's
 //              own browser profile, like the app keeps them in this browser).
 //
@@ -36,6 +40,8 @@ import { syncVad } from './vad.js'
 import { openWavSource } from './wavSource.js'
 
 const WAV_PATH = '/__live-lab/wav/'
+/** Words that should wake Live (a recording's .json "text"). */
+const WAKE_WORDS = /\b(hey|hi)\s+nandi\b/i
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 const logEl = document.getElementById('log')
@@ -197,6 +203,59 @@ async function runPipeline(files) {
   }
 }
 
+// ── wake: the "hey Nandi" model only, free ──────────────────────────────
+async function runWake(files) {
+  const pack = livePack()
+  const recs = await loadRecordings(files, pack.micRate)
+  const word = await browserDeps().loadWake()
+  const model = word.baseThreshold
+  let top = 0
+  word.onScore = (x) => { if (x > top) top = x }
+  const tops = []
+  let woke = 0
+  let falseWakes = 0
+  let missed = 0
+  let expected = 0
+  let worstFalse = 0
+  // one detector for all of them, as Live hears them while asleep: each recording, then a second of quiet
+  for (const rec of recs) {
+    const all = joinPcm([rec.pcm, new Int16Array(pack.micRate)])
+    top = 0
+    let at = null
+    for (let i = 0; i + FRAME <= all.length; i += FRAME) {
+      const score = word.feed(all.slice(i, i + FRAME))
+      if (score != null && at == null) at = i / pack.micRate
+      if ((i / FRAME) % 8 === 7) await word.idle()             // each 80 ms chunk runs before the next (no backlog)
+    }
+    await word.idle()
+    if (word.feed(new Int16Array(0)) != null && at == null) at = all.length / pack.micRate
+    const should = WAKE_WORDS.test(rec.text || '') || rec.label === 'wake' ? true : (rec.text || rec.label ? false : null)
+    const fired = at != null
+    if (fired) {
+      woke++
+      word.reset()                                            // Live would be awake now, and asleep again later: fresh
+    }
+    if (should === true) {
+      expected++
+      if (!fired) missed++
+    } else if (should === false) {
+      if (fired) falseWakes++
+      worstFalse = Math.max(worstFalse, top)
+    }
+    tops.push(top)
+    const mark = should == null ? '·' : fired === should ? '✓' : '✗'
+    log(`${mark} ${rec.name}  top ${top.toFixed(4)}${fired ? `  woke at ${at.toFixed(2)} s` : ''}` +
+      `${should ? '  (says “hey Nandi”)' : ''}`)
+  }
+  const used = word.detector.opts.threshold
+  word.close()
+  const at = t => tops.filter(x => x >= t).length
+  return `\n${recs.length} recordings · ${woke} woke Live (threshold ${used}) · false wakes ${falseWakes} · ` +
+    `missed ${missed} of ${expected} that say “hey Nandi” · highest score without it ${worstFalse.toFixed(4)}\n` +
+    `would wake at strict (${model}) ${at(model)} · normal (0.95) ${at(0.95)} · sensitive (0.9) ${at(0.9)} · ` +
+    `chunks dropped ${word.dropped} · free: nothing left the page\n${footer(pack)}\n`
+}
+
 // ── setup: the key form ─────────────────────────────────────────────────
 function showKeys() {
   const pack = livePack()
@@ -231,6 +290,7 @@ window.liveLab = {
     if (mode === 'gate') return runGate(files)
     if (mode === 'lines') return runLines(files, opts)
     if (mode === 'pipeline') return runPipeline(files)
+    if (mode === 'wake') return runWake(files)
     throw new Error(`unknown mode ${mode}`)
   },
 }

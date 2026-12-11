@@ -141,7 +141,12 @@ node scripts/live-lab.mjs --mode setup                    # once: paste the keys
 node scripts/live-lab.mjs --mode gate --dir ~/live-tests  # speech detector + gate only (free, nothing leaves the page)
 node scripts/live-lab.mjs --mode lines --dir ~/live-tests # each recording through Scribe and the judge: the score
 node scripts/live-lab.mjs --mode pipeline --dir ~/live-tests  # real time through the whole engine: one heard line each
+node scripts/live-lab.mjs --mode wake --dir ~/live-tests  # the "hey Nandi" model only, as Live hears asleep (free)
 ```
+
+- `wake` needs no labels. It lists which recordings woke Live and the top score of each; a recording whose
+  `.json` "text" holds "hey Nandi" / "hi Nandi" should wake it, any other wake is a false wake. It also says how
+  many would wake at each wake sensitivity.
 
 - `lines` and `pipeline` make real calls with the saved keys and cost a little. Nothing is spoken, and the
   commands are pretend.
