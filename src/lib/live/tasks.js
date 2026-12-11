@@ -336,6 +336,14 @@ export class TaskList {
       if (status === 'duplicate') err = 'another of your devices already asked for this'
       else if (quiet) err = err || 'stopped by you'
       this.finish(task, mapped, { answer: frame.speech, shown: cpTake(frame.response, SHOWN_CHARS), error: err, notify: !quiet })
+      // What the brain wrote to be shown (a list, a table, a story) goes to the page whole, once, for
+      // its Answer card. Only when there is more than the spoken line: the brain sends the same text
+      // in both when it has nothing else. Not kept: the task's stored copy is the cut one.
+      const shownText = String(frame.response ?? '').trim()
+      if (!quiet && (mapped === 'done' || mapped === 'partial') && shownText
+          && shownText !== String(frame.speech ?? '').trim()) {
+        this.bus.emit('answer', { id: task.id, text: shownText, asked: task.text })
+      }
     } catch (e) {
       if (e instanceof LinkRefused) {
         task.status = 'waiting'                // nothing was sent; waits for a new sign-in

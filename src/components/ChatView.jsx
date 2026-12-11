@@ -444,7 +444,18 @@ export default function ChatView({ onLogout }) {
     let wasOn = false
     try { wasOn = sessionStorage.getItem(LIVE_KEY) === '1' } catch { /* storage blocked */ }
     if (wasOn) client.resume()
-    return () => { off(); client.dispose() }
+    // What the brain wrote for a Live task (a list, a table, more than its spoken line) comes
+    // back only to Live's own connection: it gets the same Answer card a typed long answer gets.
+    const offAnswer = client.onAnswer(({ id, text }) => {
+      const shown = stripEmotionTag(splitSpeak(text).display).trim()
+      if (!shown) return
+      const reply = {
+        role: 'ai', id: `live-answer-${id}`, text: shown, ts: Date.now(),
+        isError: false, fromServer: true, errors: [], panel: true, feedbackRef: id,
+      }
+      setMessages(prev => (prev.some(m => m.id === reply.id) ? prev : [...prev, reply]))
+    })
+    return () => { off(); offAnswer(); client.dispose() }
   }, [toast])
   // "Tap anywhere to resume Live": the first touch or key on the page starts it.
   useEffect(() => {

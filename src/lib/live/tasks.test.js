@@ -290,6 +290,37 @@ test('brain_errors_partials_and_duplicates', () => runTest(async (s) => {
   r.stop()
 }))
 
+test('the_text_to_show_goes_to_the_page_whole_once_and_only_when_there_is_more_than_the_spoken_line', () => runTest(async (s) => {
+  const brain = new FakeBrain()
+  const folders = Array.from({ length: 40 }, (_, i) => `- Folder number ${i + 1}`).join('\n')   // well past 600 characters
+  const answers = [
+    new BrainAnswer('ok', 'Your folders are on the screen.', folders, []),
+    new BrainAnswer('ok', 'The bulb is off.', 'The bulb is off.', []),          // nothing more than what is said
+    new BrainAnswer('partial', 'I found two of three.', '- one\n- two', []),
+    new BrainAnswer('error', '', 'half a list', ['Drive offline']),
+    new BrainAnswer('duplicate', '', 'a list', []),
+  ]
+  brain.reply = () => answers.shift()
+  const r = rig(s)
+  const shown = []
+  r.bus.subscribe(ev => { if (ev.kind === 'answer') shown.push(ev) })
+  r.tl.setLink(brain)
+  r.start()
+  const a = r.tl.add('show my drive folders', 'drive folders dikhao', 'hi', { holdS: 0 })
+  r.tl.add('turn off the bulb', 'bulb off', 'en', { holdS: 0 })
+  const c = r.tl.add('find the three bills', 'bills', 'en', { holdS: 0 })
+  r.tl.add('take a photo', 'photo', 'en', { holdS: 0 })
+  r.tl.add('what time is it', 'time?', 'en', { holdS: 0 })
+  await s.advanceUntilIdle()
+  assert.deepEqual(shown.map(e => [e.id, e.text, e.asked]), [
+    [a.id, folders, 'show my drive folders'],
+    [c.id, '- one\n- two', 'find the three bills'],
+  ])
+  assert.ok(a.shown.length <= 600 && folders.startsWith(a.shown), "the task's own (stored) copy stays cut")
+  assert.ok(!r.bus.history.some(e => e.kind === 'answer'), 'not kept for pages that join later')
+  r.stop()
+}))
+
 test('an_allow_card_makes_the_task_wait_for_you', () => runTest(async (s) => {
   const brain = new FakeBrain()
   brain.gate = deferred()
