@@ -1,0 +1,98 @@
+/* ── Camera events (CameraEventsPanel): console tab, demo of the vision server's activity timeline ── */
+.cev {
+  height: 100%; display: grid; grid-template-columns: minmax(220px, 280px) 1fr;
+  font: 400 12px/1.6 var(--font-mono); color: var(--text-secondary);
+}
+.cev__side { overflow: auto; padding: 6px 12px 10px 16px; border-right: 1px solid var(--border); }
+.cev__main { overflow: auto; padding: 6px 16px 10px 12px; min-width: 0; }
+
+.cev__cam { padding: 5px 0 6px; border-bottom: 1px solid var(--border); }
+.cev__camrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cev__switch { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-primary); cursor: pointer; }
+.cev__switch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cev__switch input { accent-color: var(--cyan); margin: 0; }
+.cev__cam--on .cev__switch span { color: var(--cyan); }
+.cev__camnow { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding-left: 20px; font-size: 11.5px; }
+.cev__link {
+  flex: none; padding: 0; border: none; background: none; color: var(--cyan);
+  font: inherit; cursor: pointer; text-decoration: underline dotted;
+}
+.cev__acc { margin-top: 2px; font-size: 11.5px; }
+.cev__acc td { padding-right: 10px; }
+.cev__bad { color: var(--red) !important; }
+.cev__status { margin-top: 8px; font-size: 11px; color: var(--text-muted); }
+
+.cev__filters { display: flex; gap: 8px; margin-bottom: 8px; }
+.cev__filters select {
+  height: 24px; padding: 0 6px; border: 1px solid var(--border-light); border-radius: 4px;
+  background: var(--bg-base); color: var(--text-primary); font: inherit;
+}
+
+.cev__list { display: flex; flex-direction: column; gap: 6px; }
+.cev__seg {
+  display: flex; gap: 10px; width: 100%; padding: 6px; text-align: left;
+  border: 1px solid var(--border); border-left: 3px solid var(--border-light); border-radius: var(--radius-sm);
+  background: var(--bg-surface); color: inherit; font: inherit; cursor: pointer;
+}
+.cev__seg:hover { border-color: var(--border-light); background: var(--bg-raised); }
+.cev__seg--notable { border-left-color: var(--amber); }
+.cev__seg--alert { border-left-color: var(--red); }
+.cev__seg img, .cev__nothumb {
+  flex: none; width: 128px; height: 72px; object-fit: cover; border-radius: 4px; background: var(--bg-deep);
+}
+.cev__segtext { min-width: 0; flex: 1; }
+.cev__segtop { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 11px; }
+.cev__time { color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cev__camname { color: var(--text-secondary); }
+.cev__liveseg { color: var(--cyan); }
+.cev__liveseg::before { content: '● '; }
+.cev__title { margin: 2px 0; font: 600 13px/1.4 var(--font-body); color: var(--text-primary); }
+.cev__meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-muted); }
+
+.cev__sev {
+  padding: 0 6px; border-radius: 999px; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em;
+  background: var(--hover); color: var(--text-secondary);
+}
+.cev__sev--notable { background: var(--needs-soft); color: var(--amber); }
+.cev__sev--alert { background: rgba(239, 68, 68, 0.14); color: var(--red); }
+td.cev__sev--notable, td.cev__sev--alert { background: none; }
+
+.cev__detail { display: flex; flex-direction: column; gap: 8px; }
+.cev__detailhead { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.cev__detailbody { display: flex; flex-wrap: wrap; gap: 12px; }
+.cev__media { position: relative; flex: 0 1 480px; min-width: 260px; }
+.cev__media video { width: 100%; max-height: 300px; border-radius: var(--radius-sm); background: #000; }
+.cev__noclip {
+  display: flex; align-items: center; justify-content: center; height: 160px; padding: 10px;
+  border: 1px dashed var(--border-light); border-radius: var(--radius-sm); color: var(--text-muted); text-align: center;
+}
+.cev__big {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+  background: #000; border-radius: var(--radius-sm); cursor: zoom-out;
+}
+.cev__about { flex: 1 1 260px; min-width: 0; }
+.cev__desc { margin: 4px 0 6px; font: 400 13px/1.55 var(--font-body); color: var(--text-secondary); }
+.cev__about .cev__meta { white-space: normal; }
+
+.cev__events { width: 100%; }
+.cev__events td { padding: 3px 12px 3px 0; }
+.cev__events td:first-child { color: var(--text-muted); }
+.cev__events td:not(:nth-child(4)) { width: 1%; }   /* the event text takes the spare width */
+.cev__snap { display: block; width: 72px; height: 40px; object-fit: cover; border-radius: 3px; cursor: zoom-in; }
+.cev__evtype { white-space: nowrap; color: var(--text-primary); }
+.cev__conf { color: var(--text-muted); }
+.cev__marks { white-space: nowrap; }
+.cev__mark {
+  width: 24px; height: 22px; margin-right: 4px; padding: 0;
+  border: 1px solid var(--border-light); border-radius: 4px; background: none;
+  color: var(--text-muted); font: inherit; cursor: pointer;
+}
+.cev__mark:hover { border-color: var(--text-muted); color: var(--text-primary); }
+.cev__mark--ok { border-color: var(--green); background: rgba(16, 185, 129, 0.15); color: var(--green); }
+.cev__mark--wrong { border-color: var(--red); background: rgba(239, 68, 68, 0.15); color: var(--red); }
+
+@media (max-width: 720px) {
+  .cev { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .cev__side { max-height: 40%; border-right: none; border-bottom: 1px solid var(--border); }
+  .cev__seg img, .cev__nothumb { width: 96px; height: 54px; }
+}
