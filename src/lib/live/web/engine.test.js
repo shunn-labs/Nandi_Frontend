@@ -29,6 +29,7 @@ test('a spoken command, as the panel sees it: heard, judged, "Okay sir", the bra
     'state', 'task', 'line',        // talking mode; the task (waiting); the line, judged
     'state', 'said', 'state',       // "Okay sir." in the voice
     'task', 'task',                 // 2 s later to the brain (running), its answer (done)
+    'answer',                       // what it wrote to be shown (more than its spoken line): the page's card
     'state', 'said', 'state',       // the brain's own spoken line, at your pause
     'task',                         // told
   ])

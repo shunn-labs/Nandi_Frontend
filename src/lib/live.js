@@ -14,7 +14,9 @@
 //  {type: hello_ok | control | error} and its events as
 //  {kind: line | said | partial | state | task | link | listening | notice |
 //  sleep}, each folded into the panel's state by liveReduce(); the mic level
-//  ({kind: level}, while awake) goes only to onLevel() listeners.
+//  ({kind: level}, while awake) goes only to onLevel() listeners, and what the
+//  brain wrote to be shown ({kind: answer, id, text, asked}, once per task) only
+//  to onAnswer() listeners: the page makes it an Answer card.
 //
 //  Live starts asleep, like the phone and the Pi: only the "hey Nandi" model
 //  in this page listens, and nothing is sent anywhere until it wakes ("hey
@@ -172,7 +174,7 @@ export async function testLiveKeys() {
  *   channel        () → a BroadcastChannel-like { postMessage, onmessage, close }, or null
  *   locks          navigator.locks (a page that follows waits on the lock to see the driver go)
  *
- * Returns { getState, subscribe, onLevel, start, stop, resume, wake, sleep, cancelAll, needsYou, echoCheck, dispose }.
+ * Returns { getState, subscribe, onLevel, onAnswer, start, stop, resume, wake, sleep, cancelAll, needsYou, echoCheck, dispose }.
  */
 export function createLiveClient({
   brain = null, createEngine = loadBrowserEngine, audioAllowed = browserAudioAllowed, channel = browserChannel,
@@ -188,6 +190,19 @@ export function createLiveClient({
   let gen = 0                   // dispose() makes earlier starts moot
   const subs = new Set()
   const levelSubs = new Set()
+  const answerSubs = new Set()
+  /** What the brain wrote for a task, to the page's Answer card: once per task id. */
+  const answered = new Set()
+  function toAnswerSubs(msg) {
+    const id = asText(msg.id)
+    const text = asText(msg.text)
+    if (!id || !text.trim() || answered.has(id)) return
+    answered.add(id)
+    if (answered.size > 50) answered.delete(answered.values().next().value)
+    for (const fn of [...answerSubs]) {
+      try { fn({ id, text, asked: asText(msg.asked) }) } catch (err) { console.error('[live] answer listener failed:', err) }
+    }
+  }
 
   const set = (next) => {
     if (next === state) return
@@ -235,6 +250,7 @@ export function createLiveClient({
       }
     } else if (role === 'follower' && m.t === 'msg' && m.msg && typeof m.msg === 'object') {
       let msg = m.msg
+      if (msg.kind === 'answer') { toAnswerSubs(msg); return }
       if (msg.type === 'hello_ok' || msg.type === 'control') msg = { ...msg, control: false }   // another page drives
       const next = liveReduce(state, msg)
       set(next)
@@ -277,6 +293,11 @@ export function createLiveClient({
       for (const fn of [...levelSubs]) {
         try { fn({ db: msg.db, open: !!msg.open }) } catch (err) { console.error('[live] level listener failed:', err) }
       }
+      return
+    }
+    if (msg.kind === 'answer') {                      // a card for this page (and the pages that follow), not state
+      toAnswerSubs(msg)
+      if (role === 'driver') post({ t: 'msg', msg })
       return
     }
     let next = liveReduce(state, msg)
@@ -347,6 +368,11 @@ export function createLiveClient({
     onLevel(fn) {
       levelSubs.add(fn)
       return () => { levelSubs.delete(fn) }
+    },
+    /** What the brain wrote to be shown for a finished task (more than its spoken line): fn({ id, text, asked }), once per task. */
+    onAnswer(fn) {
+      answerSubs.add(fn)
+      return () => { answerSubs.delete(fn) }
     },
     /** The Live button, on (or the tap after a reload): the mic, the speech detector, the keys, then listening. */
     start() {

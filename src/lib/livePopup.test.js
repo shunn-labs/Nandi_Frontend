@@ -171,6 +171,6 @@ test('what opens the app instead: an Allow or a question waiting, a plan, a pict
   assert.equal(needsApp({ type: 'notification', data: { fileIds: ['f1'] } }), true)
   assert.equal(needsApp({ type: 'notification', data: { fileIds: [] } }), false)
   assert.equal(needsApp({ type: 'job' }), false, 'a job is the status line')
-  assert.equal(needsApp({ type: 'answer' }), false)
+  assert.equal(needsApp({ type: 'answer' }), true, 'the text Nandi wrote to be read')
   assert.equal(needsApp(null), false)
 })

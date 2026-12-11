@@ -351,6 +351,38 @@ test('asleep and awake, as the panel sees it: Wake and Sleep here, and from a pa
   assert.equal(b.client.getState().on, false)
 })
 
+test('what the brain wrote to be shown reaches onAnswer once, here and on a page that follows, and is not state', async () => {
+  const locks = new FakeLocks()
+  const bus = new FakeBus()
+  const a = page({ locks, bus })
+  const b = page({ locks, bus })
+  a.client.start()
+  await settle()
+  b.client.start()
+  await settle()
+  const got = { a: [], b: [] }
+  const offA = a.client.onAnswer(x => got.a.push(x))
+  const offB = b.client.onAnswer(x => got.b.push(x))
+  const r = a.rig()
+  await r.say(LINE)
+  await r.feed(5)
+  await settle()
+  const task = a.client.getState().tasks[0]
+  assert.equal(task.status, 'done')
+  assert.deepEqual(got.a, [{ id: task.id, text: 'Lights off.', asked: 'Turn off the lights' }])
+  assert.deepEqual(got.b, got.a, 'the page that follows gets the card too')
+  assert.ok(!('answer' in a.client.getState()), 'kept out of the panel state')
+
+  r.net.brainSpeech = 'Lights off.'                              // the text is only the spoken line: no card
+  await r.say('Turn on the fan')
+  await r.feed(5)
+  await settle()
+  assert.equal(got.a.length, 1)
+  offA()
+  offB()
+  a.client.stop()
+})
+
 test('what the panel shows: heard lines, tasks newest first, the brain link', () => {
   let s = initialLive()
   s = liveReduce(s, { type: 'hello_ok', control: true, listening: true, link: 'ok',
