@@ -14,7 +14,8 @@
 //    speaker  { play(chunks: AsyncIterable<Int16Array>, signal) → Promise<boolean>, stop() }
 //             true when it played to the end, false when stopped
 //    tts      { voiceId, model, stream(text, signal) → AsyncIterable<Int16Array> } at the pack's voice rate
-//    store    (clips) { get(path) → Int16Array | null, set(path, pcm) } – default: in memory
+//    store    (clips) { get(path) → Int16Array | null, set(path, pcm), keys()?, delete(path)? }
+//             – default: in memory
 // ═══════════════════════════════════════════════════════════
 
 import { pyStrip } from './pyfmt.js'
@@ -87,6 +88,29 @@ export class LiveVoice {
     return this.play(text, () => chunksOf(pcm), 'clip', signal)
   }
 
+  /** A short sound of Nandi's own (a chime): the gate treats it as Nandi speaking; nothing is remembered or shown. */
+  async sound(pcm, signal) {
+    const release = await this.mutex.lock(signal)
+    try {
+      this.set(true)
+      try {
+        throwIfCancelled(signal)
+        return await guard(this.speaker.play(chunksOf(pcm), signal), signal)
+      } catch (e) {
+        if (isCancel(e)) {
+          this.speaker.stop()
+          throw e
+        }
+        return false
+      } finally {
+        this.lastEnded = this.clock()
+        this.set(false)
+      }
+    } finally {
+      release()
+    }
+  }
+
   async play(text, make, how, signal) {
     const release = await this.mutex.lock(signal)
     try {
@@ -138,11 +162,21 @@ export class MemoryClipStore {
   get(path) { return this.map.get(path) ?? null }
   set(path, pcm) { this.map.set(path, pcm) }
   has(path) { return this.map.has(path) }
+  keys() { return [...this.map.keys()] }
+  delete(path) { this.map.delete(path) }
+}
+
+/** Java's String.hashCode() as unsigned hex (Integer.toHexString): the phone's clip names. */
+export function textHashHex(text) {
+  let h = 0
+  for (let i = 0; i < text.length; i++) h = (Math.imul(31, h) + text.charCodeAt(i)) | 0
+  return (h >>> 0).toString(16)
 }
 
 /**
  * Saved quick lines: the texts come from the pack; the audio is kept by `store` under
- * <voice>/<model>/<key>_<n>.pcm, so a new voice or model gets its own set.
+ * <voice>/<model>/<key>_<n>_<text hash>.pcm, so a new voice, model or wording gets its own set
+ * (a line changed in the pack is made again; the old one is dropped). Phone: LiveClips, a1100b0.
  */
 export class LiveClips {
   constructor({ tts, texts, store = new MemoryClipStore() }) {
@@ -152,8 +186,17 @@ export class LiveClips {
     this.next = new Map()
   }
 
+  dir() {
+    return `${this.tts.voiceId}/${this.tts.model}/`
+  }
+
+  name(key, i) {
+    const text = this.texts[key]?.[i] ?? ''
+    return `${key}_${i}_${textHashHex(text)}.pcm`
+  }
+
   path(key, i) {
-    return `${this.tts.voiceId}/${this.tts.model}/${key}_${i}.pcm`
+    return this.dir() + this.name(key, i)
   }
 
   has(key, i) {
@@ -194,6 +237,16 @@ export class LiveClips {
       }
       this.store.set(this.path(key, i), pcm)
       made++
+    }
+    if (made > 0 && typeof this.store.keys === 'function' && typeof this.store.delete === 'function') {
+      // lines whose wording changed: the old clips go (only this voice and model's own set)
+      const keep = new Set(this.all().map(([k, i]) => this.name(k, i)))
+      const dir = this.dir()
+      for (const p of this.store.keys()) {
+        if (!p.startsWith(dir)) continue
+        const rest = p.slice(dir.length)
+        if (!rest.includes('/') && !keep.has(rest)) this.store.delete(p)
+      }
     }
     return made
   }

@@ -12,9 +12,16 @@
 //
 //  - One page drives Live: a Web Lock ("nandi-live", ifAvailable). Another
 //    page that presses Live gets { busy: true } and follows (lib/live.js).
-//  - Start: keys → speech detector → speaker and mic → the first Scribe
-//    token (checks the key and the network) → the parts → brain mode. Any
-//    failure undoes what was opened and says why.
+//  - Start: keys → speech detector and wake word → speaker and mic → the
+//    first Scribe token (checks the key and the network) → the parts →
+//    brain mode. Any failure undoes what was opened and says why.
+//  - Live starts ASLEEP, like the phone and the Pi (../sleeper.js): the mic
+//    feeds only the "hey Nandi" model in this page (wake.js), and nothing is
+//    sent anywhere. "hey Nandi" (or Wake) hands the last 2 s and the mic to
+//    the pipeline above: the kept frames go through the speech detector
+//    before the mic's, and the wake chime waits for them. "Nandi, so jao" /
+//    "bye bye" (or Sleep) hands it back. The quick lines are made and the
+//    brain is checked at the first wake, not at start.
 //  - Time comes from the audio: each 10 ms frame pumps the scheduler. A slow
 //    page timer pumps only while no audio flows (Live off with tasks still
 //    open, a stalled mic), so brain tasks, holds and retries keep moving.
@@ -27,12 +34,15 @@
 //
 //  Everything browser-specific comes in through `deps` (browserDeps.js in a
 //  page, fakes in engine.test.js). What the panel reads goes to onMessage:
-//  the core's bus events plus { type: hello_ok | control | error } and
-//  { kind: listening } from here (README "Bus events").
+//  the core's bus events plus { type: hello_ok | control | error },
+//  { kind: listening } and, ~8 times a second while awake, { kind: level }
+//  from here (README "Bus events").
 // ═══════════════════════════════════════════════════════════
 
+import { AsleepEars } from '../asleepEars.js'
 import { BrainLink } from '../brainLink.js'
 import { LiveBus } from '../bus.js'
+import { chime } from '../chimes.js'
 import { Conductor } from '../conductor.js'
 import { IllegalStateError, LiveEchoCheck } from '../echoCheck.js'
 import { LiveEars } from '../ears.js'
@@ -40,6 +50,7 @@ import { LiveGate } from '../gate.js'
 import { LiveMeter } from '../meter.js'
 import { Reporter } from '../reporter.js'
 import { CancelledError, cancelReason, childController, createScheduler, errMessage, isCancel, launch, monotonicNow } from '../scheduler.js'
+import { Sleeper } from '../sleeper.js'
 import { LiveStore } from '../store.js'
 import { KEEP_TASKS, TaskList } from '../tasks.js'
 import { LiveClips, LiveVoice, MemoryClipStore, PretendExecutor, chunksOf } from '../voice.js'
@@ -57,6 +68,8 @@ export const MAX_BACKLOG = 500
 /** The page timer's period, and how long without audio counts as "no audio flowing". */
 export const IDLE_PUMP_MS = 1000
 const NO_AUDIO_S = 0.5
+/** The mic level for the panel, at most this often (Kotlin: 120 ms), and only while awake. */
+export const LEVEL_EVERY_S = 0.12
 
 /** No voice at all (the lab's pipeline mode): nothing is spent on speech. */
 const SILENT_TTS = Object.freeze({ voiceId: 'silent', model: 'silent', async *stream() {} })
@@ -94,21 +107,24 @@ export function acquireLock(locks, name = LOCK_NAME) {
 export class LiveEngine {
   /**
    * pack        the parsed conversation pack
-   * deps        the page: { locks, openMic, loadVad, createSpeaker, clips, WebSocket, fetch, loadSdk?,
+   * deps        the page: { locks, openMic, loadVad, loadWake?, createSpeaker, clips, WebSocket, fetch, loadSdk?,
    *             judgeClient?, setTimer, clearTimer, setRepeat, clearRepeat, online }
    * storage     localStorage (keys, meter, day logs, task records), or a fake
    * brain       { getToken, url, clientId, deviceName } – commands go to Nandi's brain; null = the
    *             test build's pretend commands (the lab)
    * voice       false = Live never speaks (the lab's pipeline mode: no voice credits)
+   * sleeps      true (default) = Live starts asleep and wakes on "hey Nandi" (deps.loadWake) or wake();
+   *             false = always awake, as before (the lab's pipeline mode)
    * onMessage   (msg) for liveReduce: every bus event and the adapter's own messages
    */
-  constructor({ pack, deps, storage = null, brain = null, voice = true, onMessage = () => {}, clock = monotonicNow,
+  constructor({ pack, deps, storage = null, brain = null, voice = true, sleeps = true, onMessage = () => {}, clock = monotonicNow,
     wallMs = () => Date.now(), onError = (e) => console.error('[live]', e) }) {
     this.pack = pack
     this.deps = deps
     this.storage = storage
     this.brainOpts = brain
     this.speaks = voice
+    this.sleeps = sleeps
     this.onMessage = onMessage
     this.clock = clock
     this.wallMs = wallMs
@@ -169,7 +185,8 @@ export class LiveEngine {
   /** Live on: { ok } | { busy } (another page drives it) | { error, needKeys? } | { stopped } (Off meanwhile). */
   async start() {
     if (this.session || this.starting) return { ok: true }
-    const s = { ctl: childController(this.root.signal), lock: null, n: 0, frames: [], draining: false, ready: false, ran: false }
+    const s = { ctl: childController(this.root.signal), lock: null, n: 0, frames: [], replay: [], replayLeft: 0, replayWaits: [],
+      draining: false, ready: false, ran: false, levelAt: -1e9 }
     this.starting = s
     const check = () => {
       if (s.ctl.signal.aborted) throw cancelReason(s.ctl.signal)
@@ -191,7 +208,12 @@ export class LiveEngine {
         return { error: 'No internet connection.' }
       }
       this.restore()
-      s.vad = await this.deps.loadVad()
+      const wake = this.sleeps ? this.loadWake(s) : Promise.resolve(null)      // with the speech detector; null = Wake button only
+      try {
+        s.vad = await this.deps.loadVad()
+      } finally {
+        s.wake = await wake
+      }
       check()
       s.speaker = this.speaks ? this.deps.createSpeaker({ rate: this.pack.voiceRate }) : new SilentSpeaker()
       await s.speaker.ready()
@@ -206,6 +228,8 @@ export class LiveEngine {
       }
       check()
       this.build(s)
+      if (s.sleeper) await s.sleeper.startAsleep()                 // asleep before the first frame is taken
+      check()
       this.run(s)
       return { ok: true }
     } catch (e) {
@@ -253,6 +277,54 @@ export class LiveEngine {
       s.conductor.tasks = this.taskList                           // brain mode: commands go to Nandi's brain
       s.conductor.reporter = this.reporter
     }
+    if (this.sleeps) {
+      s.chimes = { wake: chime('wake', pack.voiceRate), sleep: chime('sleep', pack.voiceRate) }
+      /** Asleep: the mic goes here (the wake word), not to the gate. */
+      s.asleepEars = new AsleepEars({ word: s.wake, prerollMs: pack.timing.wakePrerollMs, ownVoiceTailS: pack.timing.ownVoiceTailS,
+        clock, wall: () => this.wallMs() / 1000, frameMs: pack.frameMs })
+      s.sleeper = new Sleeper({ conductor: s.conductor, gate: s.gate, ears: s.ears, asleepEars: s.asleepEars,
+        voice: this.sleeperVoice(s), clips: key => s.clips.pick(key), store: this.store, meter: this.meter, bus: this.bus,
+        feedAwake: f => this.feedAwake(s, f), reporter: this.reporter, scheduler: sched, signal: sig, onError: this.onError,
+        chime: kind => s.chimes[kind], onFirstWake: g => this.firstWake(s, g), wakeOutcomeS: pack.timing.wakeOutcomeS, clock })
+    }
+  }
+
+  /**
+   * The voice as the sleeper uses it. The phone hands the kept 2 s to the gate before the wake chime starts;
+   * here they first go through the (async) speech detector, so the wake chime waits for them, and is left
+   * out if Live went back to sleep meanwhile.
+   */
+  sleeperVoice(s) {
+    return {
+      playPcm: (text, pcm, signal) => s.voice.playPcm(text, pcm, signal),
+      sound: async (pcm, signal) => {
+        if (pcm === s.chimes.wake) {
+          await this.replayed(s, signal)
+          if (s.sleeper.asleep) return false
+        }
+        return s.voice.sound(pcm, signal)
+      },
+    }
+  }
+
+  /** The wake word for this session, or null (it could not load: Live wakes by the Wake button only). */
+  async loadWake(s) {
+    if (typeof this.deps.loadWake !== 'function') {
+      s.wakeWhy = 'none in this build'
+      return null
+    }
+    try {
+      return await this.deps.loadWake({
+        onError: (e) => {
+          if (s.wakeFailed) return
+          s.wakeFailed = true
+          this.notice(`Wake word problem: ${errMessage(e)}`)
+        },
+      })
+    } catch (e) {
+      s.wakeWhy = errMessage(e)
+      return null
+    }
   }
 
   run(s) {
@@ -261,8 +333,10 @@ export class LiveEngine {
     this.store.cleanup(pack.timing.keepDays)
     launch(g => s.conductor.run(g), { signal: sig, onError: this.onError })
     s.ticker = sched.every(0.25, () => this.tick(s))
-    if (this.speaks) launch(g => this.makeClips(s, g), { signal: sig, onError: this.onError })
-    s.ears.start()
+    if (!s.sleeper) {                                // always awake (the lab): the ears, the quick lines and the brain check now
+      if (this.speaks) launch(g => this.makeClips(s, g), { signal: sig, onError: this.onError })
+      s.ears.start()
+    }
     this.session = s
     s.ran = true
     s.ready = true
@@ -273,14 +347,51 @@ export class LiveEngine {
       this.refreshLink()
     }
     const where = this.link ? "commands go to Nandi's brain" : 'commands are pretend (no brain)'
-    this.notice(`Live is on (${pack.models.stt} · ${s.tts.model} · ${pack.models.judge}). Say “Nandi …”; ${where}.`)
-    if (this.link) {
-      launch(async () => {
-        if (!(await this.taskList.checkLink())) this.notice(this.linkProblem())
-      }, { signal: sig, onError: this.onError })
+    if (s.sleeper) {
+      if (!s.wake) this.notice(`The wake word model couldn't load (${s.wakeWhy || 'unknown'}): wake Nandi with the Wake button.`)
+      const how = s.wake ? 'say “hey Nandi” to wake it' : 'the wake word model is missing, so press Wake'
+      this.notice(`Live is on, asleep: ${how}; nothing is sent until then. Awake: ${pack.models.stt} · ${s.tts.model} · ` +
+        `${pack.models.judge}; ${where}.`)
+    } else {
+      this.notice(`Live is on (${pack.models.stt} · ${s.tts.model} · ${pack.models.judge}). Say “Nandi …”; ${where}.`)
+      if (this.link) launch(() => this.checkLink(), { signal: sig, onError: this.onError })
     }
     this.lastAudio = this.clock()
     this.startIdlePump()
+  }
+
+  /** The brain answers the sign-in check, or Live says why commands will wait. */
+  async checkLink() {
+    if (!(await this.taskList.checkLink())) this.notice(this.linkProblem())
+  }
+
+  /** Kotlin firstWake(): the first wake of a session makes the quick lines and checks the brain (nothing goes out before). */
+  async firstWake(s) {
+    if (this.speaks) launch(g => this.makeClips(s, g), { signal: s.ctl.signal, onError: this.onError })
+    if (this.link) await this.checkLink()
+  }
+
+  // ── asleep / awake ──────────────────────────────────────────────────
+  /** Wakes Live without the wake word (the Wake button, the desktop app's key). → true if it woke now. */
+  async wake(reason = 'tap') {
+    const s = this.session
+    if (!s || !s.sleeper) return false
+    const w = s.sleeper.wakeNow(reason)
+    if (!w) return false
+    return s.sleeper.wake(w)
+  }
+
+  /** Puts Live to sleep without the words (the Sleep button). → true if it went to sleep now. */
+  async sleep(reason = 'tap') {
+    const s = this.session
+    if (!s || !s.sleeper || s.sleeper.asleep) return false
+    await s.sleeper.sleep(reason)
+    return true
+  }
+
+  get asleep() {
+    const s = this.session
+    return !!(s && s.sleeper && s.sleeper.asleep)
   }
 
   /** Live off: everything that hears, speaks or costs stops; tasks already given still finish. */
@@ -304,6 +415,8 @@ export class LiveEngine {
     if (this.session === s) this.session = null
     s.ready = false
     s.frames.length = 0
+    s.replay.length = 0
+    try { if (s.sleeper) s.sleeper.close() } catch (e) { this.onError(e) }
     if (s.ticker) s.ticker.cancel()
     try { if (s.mic) s.mic.stop() } catch (e) { this.onError(e) }
     try { if (s.voice) s.voice.stop() } catch (e) { this.onError(e) }
@@ -314,6 +427,7 @@ export class LiveEngine {
     if (s.tokens) s.tokens.close()
     if (s.ran) this.meter.save()                     // only a session that ran has counted anything
     try { if (s.vad) s.vad.close() } catch (e) { this.onError(e) }
+    try { if (s.wake) s.wake.close() } catch (e) { this.onError(e) }
     try { if (s.speaker) s.speaker.close() } catch (e) { this.onError(e) }
     if (s.lock) s.lock.release()
     s.lock = null
@@ -345,12 +459,56 @@ export class LiveEngine {
     if (!s.draining) this.drain(s)
   }
 
-  /** The frames in order, each through the (async) speech detector and then the core. */
+  /** The kept audio handed over at a wake (the sleeper's feedAwake): into Live ahead of the mic's frames. */
+  feedAwake(s, f) {
+    s.replay.push(f)
+    s.replayLeft++
+    if (!s.draining && this.session === s) this.drain(s)
+  }
+
+  /** Resolves once the kept audio handed over so far has gone through (at once if there is none). */
+  replayed(s, signal) {
+    if (s.replayLeft === 0) return Promise.resolve()
+    return new Promise((resolve, reject) => {
+      s.replayWaits.push(resolve)
+      if (signal) {
+        if (signal.aborted) reject(cancelReason(signal))
+        else signal.addEventListener('abort', () => reject(cancelReason(signal)), { once: true })
+      }
+    })
+  }
+
+  replayStep(s) {
+    if (--s.replayLeft > 0) return
+    s.replayLeft = 0
+    for (const done of s.replayWaits.splice(0)) done()
+  }
+
+  /**
+   * The frames in order (the kept ones from a wake first). Asleep, a frame goes to the wake word only (Kotlin
+   * onFrame): no speech detector, nothing sent. Awake, each goes through the (async) speech detector, then
+   * the core.
+   */
   async drain(s) {
     s.draining = true
     try {
-      while (s.frames.length && this.session === s) {
-        const f = s.frames.shift()
+      while ((s.replay.length || s.frames.length) && this.session === s) {
+        const replayed = s.replay.length > 0
+        const f = replayed ? s.replay.shift() : s.frames.shift()
+        if (!replayed) {
+          this.meter.micFrame()
+          if (s.asleepEars && s.asleepEars.asleep) {
+            const [taken, w] = s.asleepEars.feed(f, s.voice.speaking)
+            if (taken) {
+              if (w) launch(() => s.sleeper.wake(w), { signal: s.ctl.signal, onError: this.onError })
+              this.sched.pump()
+              continue
+            }
+          }
+        } else if (s.sleeper.asleep) {             // back to sleep before the kept audio went through: dropped
+          this.replayStep(s)
+          continue
+        }
         let probs
         try {
           probs = await s.vad.process(f)
@@ -362,27 +520,34 @@ export class LiveEngine {
           }
         }
         if (this.session !== s) break
-        s.facade.set(probs)
-        try {
-          this.onFrame(s, f)
-        } catch (e) {
-          this.onError(e)
+        if (!(s.sleeper && s.sleeper.asleep)) {    // put to sleep meanwhile: the frame is never gated or sent
+          s.facade.set(probs)
+          try {
+            this.awakeFrame(s, f)
+          } catch (e) {
+            this.onError(e)
+          }
         }
+        if (replayed) this.replayStep(s)
+        else this.sched.pump()
       }
     } finally {
       s.draining = false
     }
   }
 
-  /** Kotlin onFrame. */
-  onFrame(s, f) {
-    this.meter.micFrame()
+  /** Kotlin awakeFrame: one frame into Live (the speech gate, then the ears); also the kept 2 s replayed at a wake. */
+  awakeFrame(s, f) {
     const out = s.gate.feed(f)
     if (s.gate.isOpen || out.end) this.meter.speechFrame()
     if (out.talking != null) s.conductor.onUserTalking(out.talking)
     s.echo.onFrame(out.levelDb, out.talking)
     s.ears.feed(out)
-    this.sched.pump()
+    const now = this.clock()
+    if (now - s.levelAt >= LEVEL_EVERY_S) {        // the panel's level bar (not kept in the bus history)
+      s.levelAt = now
+      this.send({ kind: 'level', db: Math.round(out.levelDb * 10) / 10, open: s.gate.isOpen })
+    }
   }
 
   tick(s) {
@@ -457,7 +622,8 @@ export class LiveEngine {
     const s = this.session
     if (!s) return { error: 'Live is off: turn Live on first.' }
     // set before the first await, so a second press is refused before the first check starts
-    const why = LiveEchoCheck.blocked({ running: s.echo.running || s.echoRunning, muted: s.gate.muted, conductor: s.conductor })
+    const why = this.asleep ? 'Live is asleep: wake it first (say “hey Nandi” or press Wake)'
+      : LiveEchoCheck.blocked({ running: s.echo.running || s.echoRunning, muted: s.gate.muted, conductor: s.conductor })
     if (why) {
       this.notice(`Echo check: ${why}`)
       return { error: why }
@@ -492,8 +658,8 @@ export class LiveEngine {
 
   /** The panel's opening message (control = this page drives Live). */
   hello(control) {
-    return { type: 'hello_ok', control, listening: this.session != null, link: this.link ? this.taskList.linkState : 'none',
-      tasks: this.tasks() }
+    return { type: 'hello_ok', control, listening: this.session != null, asleep: this.asleep,
+      link: this.link ? this.taskList.linkState : 'none', tasks: this.tasks() }
   }
 
   /** For a page that follows: the opening message and the last lines, said and notices. */

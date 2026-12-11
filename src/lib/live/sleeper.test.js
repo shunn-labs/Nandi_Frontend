@@ -1,0 +1,277 @@
+// The agent's tests/test_asleep.py (the Sleeper half), via the phone's Kotlin SleeperTest.kt: the order
+// of things at a wake and at a sleep.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { AsleepEars } from './asleepEars.js'
+import { chime } from './chimes.js'
+import { LiveMode } from './conductor.js'
+import { LiveEars } from './ears.js'
+import { LiveGate } from './gate.js'
+import { localDay } from './meter.js'
+import { Sleeper } from './sleeper.js'
+import { LiveStore } from './store.js'
+import { HeardLine, liveData } from './types.js'
+import { Clock, MemoryStorage, Word, brainMode, fr, makeConductor, num, pack, runTest, v, verdictMap } from './test/testRig.js'
+
+const last = xs => xs[xs.length - 1]
+
+class Gate {
+  constructor() { this.resets = [] }
+  reset(noiseDb = null) { this.resets.push(noiseDb) }
+}
+
+class Ears {
+  constructor() {
+    this.started = 0
+    this.stopped = 0
+  }
+
+  start() { this.started++ }
+  async stop() { this.stopped++ }
+}
+
+function rig(s, { verdicts = () => null, made = true, word = [], outcomeS = 30 } = {}) {
+  const clock = new Clock()
+  const m = makeConductor(s, clock, verdicts)
+  const c = m.c
+  const b = brainMode(s, m, clock)                                // brain mode: the reporter's asleep flag is what the sleeper flips
+  const gate = new Gate()
+  const ears = new Ears()
+  const asleep = new AsleepEars({ word: new Word(word), prerollMs: pack.timing.wakePrerollMs, clock: () => clock.t, wall: () => clock.t })
+  const heard = []
+  const first = []
+  const sl = new Sleeper({
+    conductor: c, gate, ears, asleepEars: asleep, voice: m.voice,
+    clips: key => [pack.clips[key][0], made ? new Int16Array(100) : null],
+    store: m.store, meter: c.meter, bus: c.bus, feedAwake: f => heard.push(num(f)), reporter: b.rep,
+    scheduler: s.sched, signal: s.signal, onError: s.onError,
+    onFirstWake: async () => { first.push(1) }, wakeOutcomeS: outcomeS, clock: () => clock.t,
+  })
+  const r = { s: sl, c, voice: m.voice, judge: m.judge, gate, ears, store: m.store, meter: c.meter, rep: b.rep, heard, first, clock,
+    asleepEars: asleep }
+  r.wakes = (type = null) => m.store.wakesOn().filter(x => type == null || x.type === type)
+  r.allAsleep = () => sl.asleep && c.asleep && asleep.asleep && b.rep.asleep
+  r.allAwake = () => !sl.asleep && !c.asleep && !asleep.asleep && !b.rep.asleep
+  return r
+}
+
+async function asleepRig(s, opts) {
+  const r = rig(s, opts)
+  await r.s.startAsleep()
+  return r
+}
+
+test('live_starts_asleep', () => runTest(async (s) => {
+  const r = await asleepRig(s)
+  assert.ok(r.allAsleep())
+  const recs = r.wakes()
+  assert.equal(recs.length, 1)
+  assert.equal(recs[0].type, 'sleep')
+  assert.equal(recs[0].reason, 'start')
+  assert.ok(!('awake_s' in recs[0]))
+  assert.ok('time' in recs[0])
+  assert.equal(r.voice.played.length, 0)                          // no goodnight at start
+  assert.equal(r.ears.stopped, 1)
+  assert.deepEqual(r.gate.resets, [null])
+}))
+
+test('a_wake_hands_live_the_audio_and_opens_a_conversation', () => runTest(async (s) => {
+  const r = await asleepRig(s, { word: [240] })
+  const ws = []
+  for (let k = 0; k < 250; k++) {
+    const [, w] = r.asleepEars.feed(fr(k, 300))
+    if (w) ws.push(w)
+  }
+  assert.ok(await r.s.wake(ws[0]))
+  await s.runCurrent()
+  assert.deepEqual(r.heard, Array.from({ length: 250 - 41 }, (_, i) => 41 + i))
+  assert.ok(Math.abs(last(r.gate.resets) - LiveGate.levelDb(fr(1, 300))) < 0.2)     // the room's level, measured asleep
+  assert.equal(r.ears.started, 1)
+  assert.ok(r.allAwake())
+  assert.ok(r.c.talkUntil > 0)
+  assert.equal(r.c.mode, LiveMode.TALKING)
+  assert.deepEqual(r.voice.played, ['chime'])
+  const rec = last(r.wakes('wake'))
+  assert.equal(rec.reason, 'word')
+  assert.equal(rec.score, 0.97)
+  assert.ok(!('bug' in rec))
+  assert.deepEqual(r.first, [1])
+  assert.deepEqual(r.asleepEars.feed(fr(999)), [false, null])
+  assert.equal(r.s.wakes.word, 1)
+  assert.equal(r.s.lastWake.reason, 'word')
+  assert.ok(r.c.bus.history.some(e => e.kind === 'sleep' && e.asleep === false))
+}))
+
+test('the_owners_words_put_it_to_sleep', () => runTest(async (s) => {
+  const r = await asleepRig(s)
+  assert.ok(await r.s.wake(r.s.wakeNow()))
+  await s.runCurrent()
+  await r.c.handle(new HeardLine('Nandi, ab tum so jao', 'hi', 999, 1000, 300))
+  await s.advanceUntilIdle()
+  assert.ok(r.allAsleep())
+  assert.equal(r.ears.stopped, 2)                                 // once at start, once now
+  assert.deepEqual(r.voice.played.slice(-2), [pack.clips.sleep[0], 'chime'])
+  const rec = last(r.wakes('sleep'))
+  assert.equal(rec.reason, 'rule')
+  assert.ok('awake_s' in rec)
+  assert.equal(r.s.lastSleep, 'rule')
+}))
+
+test('no_saved_goodnight_means_only_the_chime', () => runTest(async (s) => {
+  const r = await asleepRig(s, { made: false })
+  await r.s.wake(r.s.wakeNow())
+  await r.s.sleep('rule')
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.voice.played, ['chime', 'chime'])
+  assert.equal(r.voice.said.length, 0)                            // nothing spoken live
+}))
+
+test('a_stale_wake_does_nothing', () => runTest(async (s) => {
+  const r = await asleepRig(s, { word: [3] })
+  let w = null
+  for (let k = 0; k < 5; k++) {
+    const [, x] = r.asleepEars.feed(fr(k))
+    if (x && !w) w = x
+  }
+  r.asleepEars.sleep()                                            // put back to sleep before Live got to it
+  assert.ok(!(await r.s.wake(w)))
+  assert.ok(r.allAsleep())
+  assert.equal(r.heard.length, 0)
+  assert.equal(r.wakes('wake').length, 0)
+}))
+
+test('waking_twice_is_one_wake', () => runTest(async (s) => {
+  const r = await asleepRig(s)
+  const w = r.s.wakeNow()
+  assert.ok(await r.s.wake(w))
+  assert.ok(!(await r.s.wake(w)))
+  assert.equal(r.s.wakeNow(), null)
+  assert.equal(r.wakes('wake').length, 1)
+}))
+
+test('only_the_first_wake_makes_the_quick_lines', () => runTest(async (s) => {
+  const r = await asleepRig(s)
+  for (let i = 0; i < 3; i++) {
+    assert.ok(await r.s.wake(r.s.wakeNow()))
+    await r.s.sleep('rule')
+  }
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.first, [1])
+  assert.equal(r.s.wakes.manual, 3)
+  assert.equal(r.s.woken, 3)
+}))
+
+test('audio_sent_while_asleep_is_flagged', () => runTest(async (s) => {
+  const r = await asleepRig(s)
+  r.meter.sttSent(32000)
+  await r.s.wake(r.s.wakeNow())
+  const rec = last(r.wakes('wake'))
+  assert.equal(rec.bug, 'sent while asleep')
+  assert.equal(rec.while_asleep.stt_sent_s, 1.0)
+  assert.ok(r.c.bus.history.some(e => e.kind === 'notice' && String(e.text).startsWith('BUG')))
+}))
+
+test('reports_while_asleep_are_not_a_bug', () => runTest(async (s) => {
+  const r = await asleepRig(s)
+  r.meter.ttsChars(120)
+  await r.s.wake(r.s.wakeNow())
+  const rec = last(r.wakes('wake'))
+  assert.ok(!('bug' in rec))
+  assert.equal(rec.while_asleep.tts_chars, 120)
+}))
+
+test('a_wake_with_nothing_for_nandi_is_suspect', () => runTest(async (s) => {
+  const r = await asleepRig(s, { outcomeS: 0 })
+  await r.s.wake(r.s.wakeNow())
+  await s.advanceUntilIdle()
+  const out = last(r.wakes('wake_outcome'))
+  assert.equal(out.suspect, true)
+  assert.equal(out.for_nandi, 0)
+  assert.equal(r.s.suspect, 1)
+}))
+
+test('a_wake_used_for_nandi_is_not_suspect', () => runTest(async (s) => {
+  const r = await asleepRig(s, { verdicts: verdictMap([['what time is it', v('nandi', 'question', 0.95, 'Sir, 10 baje hain.')]]), outcomeS: 0.05 })
+  await r.s.wake(r.s.wakeNow())
+  await r.c.handle(new HeardLine('what time is it', 'en', 999, 1000, 300))
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.voice.said, ['Sir, 10 baje hain.'])
+  const out = last(r.wakes('wake_outcome'))
+  assert.equal(out.suspect, false)
+  assert.equal(out.for_nandi, 1)
+  assert.equal(r.s.suspect, 0)
+}))
+
+test('command_then_sleep_lets_the_answer_finish', () => runTest(async (s) => {
+  const r = await asleepRig(s)
+  await r.s.wake(r.s.wakeNow())
+  r.voice.speaking = true
+  await r.s.sleep('then')
+  assert.equal(r.voice.stopped, 0)
+  assert.ok(r.s.asleep)
+  r.voice.speaking = false
+  await s.advanceUntilIdle()
+}))
+
+test('a_sleep_while_asleep_does_nothing', () => runTest(async (s) => {
+  const r = await asleepRig(s)
+  await r.s.sleep('rule')
+  await s.advanceUntilIdle()
+  assert.equal(r.wakes('sleep').length, 1)
+  assert.equal(r.voice.played.length, 0)
+}))
+
+test('close_takes_nothing_more', () => runTest(async (s) => {
+  const r = await asleepRig(s)
+  r.s.close()
+  assert.equal(r.s.wakeNow(), null)
+  assert.deepEqual(r.asleepEars.feed(fr(1)), [false, null])
+}))
+
+// ── the store, the ears, the chimes ─────────────────────────────────────
+test('old_wake_logs_are_cleaned_up', () => {
+  const storage = new MemoryStorage()
+  storage.setItem('nandi.live.index', JSON.stringify({ wakes: ['2020-01-01'] }))
+  storage.setItem('nandi.live.wakes.2020-01-01', '{}')
+  const store = new LiveStore({ storage })
+  store.wake(liveData({ type: 'sleep', reason: 'start' }))
+  assert.equal(store.cleanup(pack.timing.keepDays), 1)
+  assert.equal(storage.getItem('nandi.live.wakes.2020-01-01'), null)
+  assert.deepEqual(JSON.parse(storage.getItem('nandi.live.index')).wakes, [localDay(new Date())])
+  assert.equal(store.wakesOn().length, 1)
+})
+
+test('ears_start_twice_is_one_listener', () => runTest(async (s) => {
+  const sessions = []
+  const e = new LiveEars({
+    meter: { sttConnected() {}, sttSent() {}, sttFinal() {} }, timing: pack.timing,
+    onPartial: () => {}, onLine: () => {}, onNotice: () => {}, clock: () => 0,
+    sessionFactory: () => {
+      sessions.push(1)
+      return { isClosed: false, connectMs: 1, async open() {}, async send() {}, async commit() {}, async close() { this.isClosed = true } }
+    },
+    scheduler: s.sched, signal: s.backgroundSignal, onError: s.onError,
+  })
+  assert.ok(!e.listening)
+  e.start()
+  e.start()
+  await s.runCurrent()
+  assert.ok(e.listening)
+  await e.stop()
+  assert.ok(!e.listening)
+  assert.equal(sessions.length, 0)                                // no speech, no connection
+}))
+
+test('the_chimes', () => {
+  for (const kind of ['wake', 'sleep']) {
+    const pcm = chime(kind)
+    const sec = pcm.length / 24000
+    assert.ok(sec > 0.25 && sec < 0.4, `${kind}: ${sec} s`)
+    let peak = 0
+    for (const x of pcm) peak = Math.max(peak, Math.abs(x))
+    assert.ok(Math.abs(peak - 5193) <= 3, `${kind}: peak ${peak}`)    // -16 dBFS
+  }
+  const a = chime('wake')
+  const b = chime('sleep')
+  assert.ok(a.length !== b.length || a.some((x, i) => x !== b[i]))
+})

@@ -402,7 +402,7 @@ export default function ChatView({ onLogout }) {
       },
     })
   }
-  const [liveUi, setLiveUi] = useState({ on: false, listening: false, tap: false, error: '' })
+  const [liveUi, setLiveUi] = useState({ on: false, listening: false, asleep: false, tap: false, error: '' })
   const liveOnRef = useRef(false)
   // Settings opened by the Live button because a key is missing: scroll to the Live section.
   const [settingsFocus, setSettingsFocus] = useState('')
@@ -420,10 +420,11 @@ export default function ChatView({ onLogout }) {
         toast('Live', st.error, 'alert')
       }
       lastError = st.error
-      const next = { on: st.on, listening: st.on && st.conn === 'open' && st.listening, tap: st.on && !!st.tap,
+      const listening = st.on && st.conn === 'open' && st.listening
+      const next = { on: st.on, listening, asleep: listening && !!st.asleep, tap: st.on && !!st.tap,
         error: st.on ? '' : asText(st.error) }
-      setLiveUi(prev => (prev.on === next.on && prev.listening === next.listening && prev.tap === next.tap
-        && prev.error === next.error ? prev : next))
+      setLiveUi(prev => (prev.on === next.on && prev.listening === next.listening && prev.asleep === next.asleep
+        && prev.tap === next.tap && prev.error === next.error ? prev : next))
     })
     // Reloaded while Live was on here: start it again (after one tap if the page may not play sound yet).
     let wasOn = false
@@ -1287,14 +1288,19 @@ export default function ChatView({ onLogout }) {
     chatInputRef.current?.startMic({ spoken: true })
   }, [])
 
-  // Its commands: Live on/off (the tray, Ctrl+Alt+L, `nandi --live`); from an
-  // older app also `wake` and its tray's Speak switch. Anything else is ignored.
+  // Its commands: Live on/off (the tray, Ctrl+Alt+L, `nandi --live`); `wake`
+  // (the app's talk key; an older app's too) and an older app's Speak switch.
+  // Anything else is ignored. `wake` with Live on wakes Live (awake already, it
+  // stays awake); with Live off it is one spoken turn, as before.
   useEffect(() => {
     if (!isDesktop) return undefined
     return onDesktopCommand((c) => {
       switch (c?.command) {
         case 'live': setLive(typeof c.on === 'boolean' ? c.on : !liveRef.current.getState().on); break
-        case 'wake': spokenTurn(); break
+        case 'wake':
+          if (liveRef.current.getState().on) liveRef.current.wake('shortcut')
+          else spokenTurn()
+          break
         case 'speak': changeSpeakFirst(!!c.on); break
         default:
       }
@@ -1753,7 +1759,7 @@ export default function ChatView({ onLogout }) {
       <TopBar coreState={coreState} menuItems={menuItems} scheme={scheme} onScheme={setScheme} notice={micNotice}
         assistant={keepOn ? { listening: voiceOpen, auto: false, onToggle: toggleListening } : undefined}
         speak={{ on: speakFirst, onToggle: () => changeSpeakFirst(!speakFirst) }}
-        live={{ on: liveUi.on, listening: liveUi.listening, onToggle: toggleLive }} />
+        live={{ on: liveUi.on, listening: liveUi.listening, asleep: liveUi.asleep, onToggle: toggleLive }} />
 
       <main className="screen__main" ref={mainRef}>
         <Core state={coreState} mode={coreMode} dockRef={globeRef}

@@ -18,6 +18,15 @@ export class LiveRules {
   constructor(words, th) {
     this.w = words
     this.th = th
+    // Going to sleep (pack v3): the name, then the sleep fillers removed (several-word ones first,
+    // the longest first), then what is left must be EXACTLY one of the listed phrases: "Nandi PC shut
+    // down kar do", "Nandi mujhe sona hai" or "so jao beta" never match and go to the judge.
+    const sleepPhrases = words.sleepPhrases ?? []
+    const sleepFillers = words.sleepFillers ?? []
+    this.sleepSet = new Set(sleepPhrases.map(x => LiveRules.norm(x)))
+    this.sleepMulti = sleepFillers.filter(x => LiveRules.norm(x).includes(' '))
+      .sort((a, b) => b.length - a.length).map(x => LiveRules.norm(x))      // stable, by the raw length (Kotlin)
+    this.sleepSingle = new Set(sleepFillers.filter(x => !LiveRules.norm(x).includes(' ')).map(x => LiveRules.norm(x)))
   }
 
   /** Lower case, punctuation (incl. the Devanagari danda) → spaces. Python's `\w`, exactly. */
@@ -89,6 +98,30 @@ export class LiveRules {
   isBusyOff(text) { return this.hasName(text) && this.hasPhrase(text, this.w.busyOff) }
   isNotForYou(text) { return this.hasName(text) && this.hasPhrase(text, this.w.notForYou) }
   isWasForYou(text) { return this.hasName(text) && this.hasPhrase(text, this.w.wasForYou) }
+
+  /**
+   * "Nandi, you can sleep now", "Nandi ek kaam karo tum so jao", "नंदी, अब सो जाओ": the name and
+   * nothing else but a listed sleep phrase (and fillers).
+   */
+  isSleep(text) {
+    if (!this.hasName(text)) return false
+    let rest = ` ${this.withoutName(text).join(' ')} `
+    for (const f of this.sleepMulti) rest = rest.replaceAll(` ${f} `, ' ')
+    const ws = rest.split(' ').filter(x => x !== '')
+    while (ws.length && this.sleepSingle.has(ws[0])) ws.shift()               // one-word fillers only around the
+    while (ws.length && this.sleepSingle.has(ws[ws.length - 1])) ws.pop()     // phrase ("go to sleep" keeps its "to")
+    return ws.length > 0 && this.sleepSet.has(ws.join(' '))
+  }
+
+  /** A command line that ends by telling Nandi to sleep: "Nandi lights off karo aur tum so jao". */
+  endsWithSleep(text) {
+    if (!this.hasName(text)) return false
+    const ws = this.withoutName(text)
+    while (ws.length && this.sleepSingle.has(ws[ws.length - 1])) ws.pop()
+    const tail = ' ' + ws.join(' ')
+    for (const p of this.sleepSet) if (tail.endsWith(` ${p}`)) return true
+    return false
+  }
 
   /** true = yes, false = no, null = neither (or both). */
   yesNo(text) {

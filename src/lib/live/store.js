@@ -6,6 +6,7 @@
 //    logs  YYYY-MM-DD   every heard line with its decision, plus {"type":"label"}
 //                       records when you mark a decision right or wrong
 //    tasks YYYY-MM-DD   brain mode: every task status change and what was told
+//    wakes YYYY-MM-DD   every wake (word / button), whether it was used, every sleep
 //    notes              dictated plans: { name: "<time>_<slug>.md", title, text }
 //
 //  With an injected key/value `storage` ({ getItem, setItem, removeItem? } –
@@ -44,7 +45,7 @@ export class LiveStore {
     this.prefix = prefix
     this.now = now
     this.onError = onError
-    this.days = { logs: new Map(), tasks: new Map() }
+    this.days = { logs: new Map(), tasks: new Map(), wakes: new Map() }
     this.noteList = []
     this.loadIndex()
   }
@@ -58,7 +59,7 @@ export class LiveStore {
     if (!this.storage) return
     try {
       const idx = JSON.parse(this.storage.getItem(`${this.prefix}index`) || '{}')
-      for (const kind of ['logs', 'tasks']) {
+      for (const kind of ['logs', 'tasks', 'wakes']) {
         for (const day of Array.isArray(idx[kind]) ? idx[kind] : []) {
           if (DAY.test(day) && !this.days[kind].has(day)) this.days[kind].set(day, null)     // read when first used
         }
@@ -72,7 +73,8 @@ export class LiveStore {
 
   saveIndex() {
     if (!this.storage) return
-    this.write(`${this.prefix}index`, JSON.stringify({ logs: [...this.days.logs.keys()], tasks: [...this.days.tasks.keys()] }))
+    this.write(`${this.prefix}index`, JSON.stringify({ logs: [...this.days.logs.keys()], tasks: [...this.days.tasks.keys()],
+      wakes: [...this.days.wakes.keys()] }))
   }
 
   write(key, value) {
@@ -140,7 +142,17 @@ export class LiveStore {
     this.append('tasks', { time: this.stamp(), ...rec })
   }
 
+  /** Live sleeps: a wake, a sleep or a wake's outcome (the agent's store.wake). */
+  wake(rec) {
+    this.append('wakes', { time: this.stamp(), ...rec })
+  }
+
   // ── what Live reads back ────────────────────────────────────────────
+  /** The wake log of one day (YYYY-MM-DD, today by default), oldest first. */
+  wakesOn(day = localDay(this.now())) {
+    return [...this.records('wakes', day)]
+  }
+
   /** Every task record kept, oldest first. */
   taskRecords() {
     return [...this.days.tasks.keys()].sort().flatMap(day => this.records('tasks', day))
@@ -181,11 +193,11 @@ export class LiveStore {
       ? { ...t, status: 'unknown', error: 'the app stopped while it ran; it may have run' } : t)).slice(-keep)
   }
 
-  /** Deletes day logs and task records older than keepDays. Returns how many days went. */
+  /** Deletes day logs, task records and wake logs older than keepDays. Returns how many days went. */
   cleanup(keepDays, today = localDay(this.now())) {
     const cutoff = minusDays(today, keepDays)
     let gone = 0
-    for (const kind of ['logs', 'tasks']) {
+    for (const kind of ['logs', 'tasks', 'wakes']) {
       for (const day of [...this.days[kind].keys()]) {
         if (day < cutoff) {
           this.days[kind].delete(day)

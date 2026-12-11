@@ -17,7 +17,7 @@ test('a spoken command, as the panel sees it: heard, judged, "Okay sir", the bra
   const r = engineRig()
   assert.deepEqual(await r.engine.start(), { ok: true })
   assert.deepEqual(r.kinds(), ['hello_ok', 'listening', 'link', 'notice'])
-  assert.deepEqual(r.msgs[0], { type: 'hello_ok', control: true, listening: true, link: 'none', tasks: [] })
+  assert.deepEqual(r.msgs[0], { type: 'hello_ok', control: true, listening: true, asleep: false, link: 'none', tasks: [] })
   assert.equal(r.msgs[3].text, LIVE_ON)
   assert.equal(r.locks.held.has(LOCK_NAME), true)
 

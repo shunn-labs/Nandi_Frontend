@@ -6,10 +6,12 @@
 //    node scripts/live-lab.mjs --mode gate --dir <folder>       speech detector + gate only (free)
 //    node scripts/live-lab.mjs --mode lines --dir <folder>      Scribe + the judge per recording
 //    node scripts/live-lab.mjs --mode pipeline --dir <folder>   the whole engine in real time
+//    node scripts/live-lab.mjs --mode wake --dir <folder>       the "hey Nandi" model only (free)
 //
 //  <folder> holds <name>.wav (16 kHz, 16-bit) + <name>.json ({"label": "nandi" | "person" | …})
-//  pairs, as the app's "Run test lines" uses. The recordings are served to the
-//  page straight from that folder: never copied into the repo or the profile.
+//  pairs, as the app's "Run test lines" uses (wake: the .json is optional; its
+//  "text" says whether the recording should wake Live). The recordings are served
+//  to the page straight from that folder: never copied into the repo or the profile.
 //
 //  Options: --profile <dir>   the browser profile (keeps the keys; default
 //                             node_modules/.cache/live-lab-profile, outside git)
@@ -20,7 +22,7 @@
 //           --headed          show the window
 //
 //  lines and pipeline make real ElevenLabs and Anthropic calls with the keys
-//  saved in the profile (a little money per run); gate makes none.
+//  saved in the profile (a little money per run); gate and wake make none.
 // ═══════════════════════════════════════════════════════════
 
 import { spawn } from 'node:child_process'
@@ -30,7 +32,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const MODES = ['setup', 'gate', 'lines', 'pipeline']
+const MODES = ['setup', 'gate', 'lines', 'pipeline', 'wake']
 const CHROMES = ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
 
@@ -62,24 +64,27 @@ function usage() {
   return lines.slice(rules[0] + 1, rules[1]).map(l => l.replace(/^\/\/ ?/, '')).join('\n')
 }
 
-/** <name>.wav + <name>.json with a label, sorted by name (the app's loadLines). */
-function recordings(dir) {
+/** <name>.wav + <name>.json with a label, sorted by name (the app's loadLines); needLabel false: the .json is optional. */
+function recordings(dir, needLabel = true) {
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`no such folder: ${dir}`)
   const out = []
   for (const file of fs.readdirSync(dir).filter(f => f.toLowerCase().endsWith('.wav')).sort()) {
     const name = file.slice(0, -4)
     const meta = path.join(dir, `${name}.json`)
     let label = ''
+    let text = ''
     try {
-      label = String(JSON.parse(fs.readFileSync(meta, 'utf8')).label || '')
+      const m = JSON.parse(fs.readFileSync(meta, 'utf8'))
+      label = String(m.label || '')
+      text = String(m.text || '')
     } catch { /* no label */ }
-    if (!label) {
+    if (!label && needLabel) {
       console.log(`skipped ${file}: no ${name}.json with a "label"`)
       continue
     }
-    out.push({ name, file, label })
+    out.push({ name, file, label, text })
   }
-  if (!out.length) throw new Error(`no usable recordings in ${dir} (16 kHz WAV + JSON label)`)
+  if (!out.length) throw new Error(`no usable recordings in ${dir} (16 kHz WAV${needLabel ? ' + JSON label' : ''})`)
   return out
 }
 
@@ -119,7 +124,7 @@ async function main() {
     console.log(usage())
     process.exit(o.help ? 0 : 2)
   }
-  const files = o.mode === 'setup' ? [] : recordings(o.dir || (() => { throw new Error('--dir <folder> is needed') })())
+  const files = o.mode === 'setup' ? [] : recordings(o.dir || (() => { throw new Error('--dir <folder> is needed') })(), o.mode !== 'wake')
   const chrome = o.chrome || CHROMES.find(p => fs.existsSync(p))
   if (!chrome) throw new Error('no Chrome found: give --chrome <path>')
   const stopVite = await devServer(o.url)

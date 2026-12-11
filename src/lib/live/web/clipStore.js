@@ -5,7 +5,8 @@
 //  with the chosen voice and replays it for free. The core reads clips
 //  synchronously, so they live in memory (MemoryClipStore); this keeps them
 //  in IndexedDB too (database nandi-live, store clips, key = the core's path
-//  <voice>/<model>/<key>_<n>.pcm), so a reload doesn't pay for them again.
+//  <voice>/<model>/<key>_<n>_<text hash>.pcm), so a reload doesn't pay for them
+//  again; a clip whose line changed in the pack is deleted once it is remade.
 //  load() before Live starts. Without IndexedDB (or when it fails) the clips
 //  are made again in the next session: Live itself never stops for this.
 // ═══════════════════════════════════════════════════════════
@@ -65,12 +66,21 @@ export class SavedClips extends MemoryClipStore {
 
   set(path, pcm) {
     super.set(path, pcm)
+    this.write(store => store.put(pcm, path))
+  }
+
+  delete(path) {
+    super.delete(path)
+    this.write(store => store.delete(path))
+  }
+
+  write(change) {
     if (!this.idb) return
     this.open()
       .then((db) => {
         if (!db) return undefined
         const tx = db.transaction(STORE, 'readwrite')
-        tx.objectStore(STORE).put(pcm, path)
+        change(tx.objectStore(STORE))
         return new Promise((resolve, reject) => {
           tx.oncomplete = () => resolve()
           tx.onerror = () => reject(tx.error)

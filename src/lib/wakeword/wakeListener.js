@@ -21,14 +21,15 @@
 
 import { WakeWordDetector } from './oww.js'
 import { LevelHistory, levelDb } from '../wakeLevel.js'
+import { WAKE_MODEL_DIR, loadWakeModelMeta } from './model.js'
 import workletUrl from './worklet.js?url'
 // onnxruntime-web doesn't export its WASM build files; imported by path so
 // Vite serves/emits them from our own origin (no CDN at runtime).
 import ortWasmUrl from '../../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url'
 import ortMjsUrl from '../../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs?url'
 
-/** Folder (under public/) of the wake-word model in use; the name carries its version. */
-export const WAKE_MODEL_DIR = `${import.meta.env.BASE_URL}wakeword/hey_nandi-2026-11-26/`
+// The model's folder and settings are shared with Live (model.js); re-exported for older imports.
+export { WAKE_MODEL_DIR, loadWakeModelMeta }
 
 // Faint dither (±3 LSB of 16-bit audio): exact digital silence makes the
 // log-mel front end misbehave and can produce false wakes (Pi client finding).
@@ -47,17 +48,6 @@ function loadOrt() {
     })
   }
   return ortPromise
-}
-
-let metaPromise = null
-/** The model's own settings (threshold, patience, debounce_s), from its .json. */
-export function loadWakeModelMeta() {
-  if (!metaPromise) {
-    metaPromise = fetch(`${WAKE_MODEL_DIR}hey_nandi.json`)
-      .then((r) => (r.ok ? r.json() : {}))
-      .catch(() => ({}))
-  }
-  return metaPromise
 }
 
 export class WakeListener {
