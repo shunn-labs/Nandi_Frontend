@@ -118,6 +118,24 @@ export class LiveGate {
     return this.open
   }
 
+  /**
+   * A clean start (Live woke up): no half-open stretch, no old pre-roll, a fresh voice detector,
+   * and the room's level as measured while asleep (null keeps the current floor).
+   */
+  reset(noiseDb = null) {
+    this.short.length = 0
+    this.long.length = 0
+    this.peaks.length = 0
+    this.preroll.length = 0
+    this.levels.length = 0
+    this.open = false
+    this.quiet = 0
+    this.talking = false
+    this.barged = false
+    if (noiseDb != null) this.noiseDb = noiseDb
+    this.vad.reset()
+  }
+
   guarding() {
     return this.bot || (this.clock() - this.botStopped) < this.echoTailS
   }

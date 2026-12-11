@@ -10,6 +10,8 @@
 //    the fakes             Clock, FakeVoice, FakeJudge, FakeExec, MemoryStorage
 //    makeConductor         Kotlin ConductorRig.kt: a conductor with fakes, its
 //                          timers on a Clock and its replies in the test scope
+//    brainMode, FakeLink   the conductor in brain mode: a task list and a reporter
+//    fr, num, Word         asleep: numbered 10 ms frames and a wake word that fires on cue
 //    pack, cases           the conversation pack and rule-cases.json
 // ═══════════════════════════════════════════════════════════
 
@@ -21,8 +23,10 @@ import { LiveBus } from '../bus.js'
 import { Conductor } from '../conductor.js'
 import { LiveMeter } from '../meter.js'
 import { parsePack } from '../pack.js'
+import { Reporter } from '../reporter.js'
 import { createScheduler, deferred, launch, throwIfCancelled } from '../scheduler.js'
 import { LiveStore } from '../store.js'
+import { TaskList } from '../tasks.js'
 import { HeardLine, Tidy, Verdict } from '../types.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -159,6 +163,8 @@ export class FakeVoice {
     this.stopped = 0
     this.echoTexts = []
     this.overlap = false
+    /** The sleeper's audio (Kotlin SleeperTest.SleepVoice): a goodnight text, or "chime". */
+    this.played = []
   }
 
   overlaps() { return this.overlap }
@@ -167,6 +173,8 @@ export class FakeVoice {
   stop() { this.stopped++; this.speaking = false }
   async say(text) { this.said.push(text); return true }
   async clip(key) { this.clips.push(key); return true }
+  async playPcm(text) { this.played.push(text); return true }
+  async sound() { this.played.push('chime'); return true }
 }
 
 export class FakeJudge {
@@ -240,6 +248,65 @@ export function makeConductor(s, clock = new Clock(), verdicts = () => null) {
     signal: s.signal, onError: s.onError,
   })
   return { c, voice, judge, ex, hangs, storage, store }
+}
+
+/** Only the cancel matters here: the worker that sends tasks is not running in these tests (Kotlin ConductorBrainTest.FakeLink). */
+export class FakeLink {
+  constructor() {
+    this.cancelled = []
+  }
+
+  async run() { throw new Error('not used') }
+  async cancel(task) { this.cancelled.push(task.id) }
+  async check() { return [true, 'ok'] }
+}
+
+/** Brain mode for a makeConductor() rig: a task list (its link a FakeLink) and a reporter, enabled. */
+export function brainMode(s, m, clock, report = 'Sir, the lights are off.') {
+  m.judge.reportLine = report
+  let rep = null
+  const tl = new TaskList({
+    bus: m.c.bus, store: new LiveStore({ storage: m.storage }), timing: pack.brain.timing, defaultHoldS: pack.timing.holdS,
+    onFinished: (t) => rep.add(t), clock: () => clock.t, scheduler: s.sched,
+  })
+  rep = new Reporter({ voice: () => m.voice, judge: () => m.judge, tasks: tl, timing: pack.brain.timing,
+    needsYouText: pack.brain.needsYou, clock: () => clock.t, signal: s.signal, onError: s.onError })
+  rep.enabled = true
+  const link = new FakeLink()
+  tl.setLink(link)
+  m.c.tasks = tl
+  m.c.reporter = rep
+  return { tl, rep, link }
+}
+
+// ── asleep (Kotlin AsleepEarsTest's helpers) ────────────────────────────
+
+/** Frame number k (its first two samples), otherwise quiet (or a steady level). */
+export function fr(k, level = 0) {
+  const f = new Int16Array(160).fill(level)
+  f[0] = k & 0xffff
+  f[1] = k >>> 16
+  return f
+}
+
+export function num(f) {
+  return (f[0] & 0xffff) | ((f[1] & 0xffff) << 16)
+}
+
+/** A wake word that fires on the frames it is told to. */
+export class Word {
+  constructor(fireOn = []) {
+    this.fireOn = new Set(fireOn)
+    this.seen = 0
+    this.resets = 0
+  }
+
+  feed(frame) {
+    this.seen++
+    return this.fireOn.has(num(frame)) ? 0.97 : null
+  }
+
+  reset() { this.resets++ }
 }
 
 export function v(to, kind = 'none', conf = 0.9, say = '', command = '', lang = 'en') {

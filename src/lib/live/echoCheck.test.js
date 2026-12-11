@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { IllegalStateError, LiveEchoCheck } from './echoCheck.js'
 import { LiveMeter } from './meter.js'
-import { LiveClips, MemoryClipStore } from './voice.js'
+import { LiveClips, MemoryClipStore, textHashHex } from './voice.js'
 import { LiveMode } from './conductor.js'
 import { MemoryStorage, makeConductor, pack, runTest } from './test/testRig.js'
 
@@ -117,3 +117,21 @@ test('clips_longest_picks_the_longest_made', () => {
   assert.deepEqual(picked.map(p => p[0]), ["Go on sir, I'm noting it.", 'ठीक है sir, मैं चुप रहूँगा।', 'Done, sir.'])
   assert.equal(picked[0][1].length, 450)                          // 900 bytes of PCM16
 })
+
+test('saved_clips_are_named_by_their_wording_and_old_ones_go', () => runTest(async () => {
+  // phone a1100b0 (LiveClips): <key>_<n>_<Java hashCode of the text, hex>.pcm, so a line changed in the
+  // pack is made again; once anything is made, files of this voice and model that no line names are dropped
+  const tts = { voiceId: 'V', model: 'M', async* stream() { yield new Int16Array(10) } }
+  const store = new MemoryClipStore()
+  const texts = { ok: ['Okay sir.'], sleep: ['Okay sir, मैं सो रहा हूँ। ज़रूरत हो तो मेरा नाम लीजिए।'] }
+  const clips = new LiveClips({ tts, texts, store })
+  assert.equal(clips.path('sleep', 0), 'V/M/sleep_0_4d71d7a.pcm')   // the same name the phone gives (checked with Java)
+  assert.equal(textHashHex('polygenelubricants'), '80000000')        // a negative hash, as Integer.toHexString shows it
+  store.set('V/M/sleep_0.pcm', new Int16Array(5))                    // the old name, before the hash
+  store.set('V/M/sleep_0_1234abcd.pcm', new Int16Array(5))           // the Pi's goodnight line, with the clap
+  store.set('W/M/ok_0.pcm', new Int16Array(5))                       // another voice keeps its own set
+  assert.equal(await clips.ensure(), 2)
+  assert.deepEqual(store.keys().sort(), ['V/M/ok_0_' + textHashHex('Okay sir.') + '.pcm', 'V/M/sleep_0_4d71d7a.pcm', 'W/M/ok_0.pcm'])
+  assert.equal(await clips.ensure(), 0)                              // all made: nothing made, nothing dropped
+  assert.equal(store.keys().length, 3)
+}))

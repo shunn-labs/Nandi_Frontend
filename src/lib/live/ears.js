@@ -141,16 +141,25 @@ export class LiveEars {
     if (out.end) this.queue.send({ kind: 'end', t: this.clock(), frames: [] })
   }
 
+  /** Listening: stretches from the gate go to the transcriber (false while asleep). */
+  get listening() {
+    return this.task?.isActive === true
+  }
+
   start() {
+    if (this.listening) return                                  // already listening (a wake after a wake)
     this.task = launch(sig => this.run(sig), { signal: this.signal, onError: this.onError })
   }
 
+  /** Stops listening. A later start() begins clean: an open stretch is cut, never sent. */
   async stop() {
     if (this.task) this.task.cancel()
+    this.task = null
     if (this.linger) this.linger.cancel()
-    const s = this.session
-    this.session = null
-    if (s) await s.close()
+    this.linger = null
+    this.queue.clear()                                          // dropped
+    this.pending.length = 0
+    await this.dropSession()
   }
 
   async run(signal) {

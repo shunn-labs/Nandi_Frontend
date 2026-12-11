@@ -11,7 +11,7 @@
 // ═══════════════════════════════════════════════════════════
 
 import { setImmediate as nextTurn } from 'node:timers/promises'
-import { MemoryClipStore } from '../../voice.js'
+import { MemoryClipStore, textHashHex } from '../../voice.js'
 
 export { MemoryStorage, pack } from '../../test/testRig.js'
 
@@ -174,7 +174,7 @@ export class FakeSpeaker {
 /** Every quick line of the pack already made for this voice and model (so no clip costs a voice call). */
 export function madeClips(pack, voiceId, model) {
   const store = new MemoryClipStore()
-  for (const [k, v] of Object.entries(pack.clips)) v.forEach((_, i) => store.set(`${voiceId}/${model}/${k}_${i}.pcm`, new Int16Array(2400)))
+  for (const [k, v] of Object.entries(pack.clips)) v.forEach((text, i) => store.set(`${voiceId}/${model}/${k}_${i}_${textHashHex(text)}.pcm`, new Int16Array(2400)))
   return store
 }
 
