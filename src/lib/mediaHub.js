@@ -20,7 +20,7 @@
 //                   into a <video> element
 // ═══════════════════════════════════════════════════════════
 
-import { getVisionApiBase } from './endpoints.js'
+import { getVisionApiBase, visionHeaders, visionLoginToken } from './endpoints.js'
 import { openCamera, switchFacing } from './cameraFacing.js'
 
 const CONFIG_TTL_MS = 30000
@@ -37,12 +37,13 @@ function backoff(attempt) {
   return Math.round(base * (0.7 + Math.random() * 0.6))
 }
 
-/** Optional key for a hub that requires one (MEDIA_CLIENT_KEY on the server). */
+/** What the hub checks: a stored media key if one was set by hand, else the owner's
+ *  Nandi login (the vision server accepts it on the hub too since 2026-12-11). */
 function mediaKey() {
   try {
-    return localStorage.getItem(MEDIA_KEY_STORAGE) || import.meta.env.VITE_VISION_MEDIA_KEY || ''
+    return localStorage.getItem(MEDIA_KEY_STORAGE) || import.meta.env.VITE_VISION_MEDIA_KEY || visionLoginToken()
   } catch {
-    return import.meta.env.VITE_VISION_MEDIA_KEY || ''
+    return import.meta.env.VITE_VISION_MEDIA_KEY || visionLoginToken()
   }
 }
 
@@ -51,7 +52,7 @@ export async function getMediaConfig(force = false) {
   if (!force && configCache && Date.now() - configCache.at < CONFIG_TTL_MS) return configCache.value
   let value = { enabled: false, usable: false }
   try {
-    const r = await fetch(`${getVisionApiBase()}/api/media/config`, { cache: 'no-store' })
+    const r = await fetch(`${getVisionApiBase()}/api/media/config`, { cache: 'no-store', headers: visionHeaders() })
     if (r.ok) value = await r.json()
   } catch { /* an old vision server or offline: stay on the WebSocket path */ }
   configCache = { at: Date.now(), value }
@@ -62,7 +63,7 @@ export async function getMediaConfig(force = false) {
 export async function resolveStream(streamId) {
   try {
     const r = await fetch(`${getVisionApiBase()}/api/media/resolve/${encodeURIComponent(streamId)}`,
-      { cache: 'no-store' })
+      { cache: 'no-store', headers: visionHeaders() })
     if (r.ok) return await r.json()
   } catch { /* fall through */ }
   return { transport: 'ws', whep: '' }

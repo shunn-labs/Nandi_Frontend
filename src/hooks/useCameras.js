@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { getVisionApiBase } from '../lib/endpoints.js'
+import { getVisionApiBase, visionHeaders } from '../lib/endpoints.js'
 
 const REFRESH_MS = 5000
 
@@ -18,7 +18,7 @@ export default function useCameras(active) {
 
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch(`${getVisionApiBase()}/api/vision/cameras`, { signal: AbortSignal.timeout(5000) })
+      const res = await fetch(`${getVisionApiBase()}/api/vision/cameras`, { headers: visionHeaders(), signal: AbortSignal.timeout(5000) })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const data = await res.json()
       setCameras(Array.isArray(data.cameras) ? data.cameras : [])

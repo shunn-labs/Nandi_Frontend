@@ -29,7 +29,7 @@
 //    newest, so a slow tab sees fewer frames, never a growing delay.
 // ═══════════════════════════════════════════════════════════
 
-import { getVisionFramesUrl, getVisionViewUrl } from './endpoints.js'
+import { getVisionFramesUrl, getVisionViewUrl, withVisionToken } from './endpoints.js'
 import { getClientId } from './clientId.js'
 import { openCamera, switchFacing } from './cameraFacing.js'
 
@@ -186,7 +186,7 @@ export async function startFrameProducer({ streamId, facingMode = 'environment',
       + (fallback ? `?fallback=${encodeURIComponent(String(fallback).slice(0, 200))}` : '')
     log(`Producer connecting → ${url}`, 'info')
     let sock
-    try { sock = new WebSocket(url) } catch (err) {
+    try { sock = new WebSocket(withVisionToken(url)) } catch (err) {
       log(`WS error: ${err.message}`, 'err')
       scheduleReconnect()
       return
@@ -421,7 +421,7 @@ export function startFrameConsumer(streamId, callbacks = {}) {
     const url = getVisionViewUrl(streamId)
     log(`Connecting → ${url}`, 'info')
     let sock
-    try { sock = new WebSocket(url) } catch (err) {
+    try { sock = new WebSocket(withVisionToken(url)) } catch (err) {
       log(`WS error: ${err.message}`, 'err')
       scheduleReconnect()
       return
