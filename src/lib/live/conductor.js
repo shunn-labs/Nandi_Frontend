@@ -27,6 +27,17 @@
 //  drops a command given seconds ago); "Nandi, ruko" or "cancel" while it is
 //  silent stops the work. "status?" is answered from the list.
 //
+//  Sleep (Live can sleep, like the phone and the Pi: its Sleeper sets `sleeper`;
+//  null = never sleeps): asleep, nothing heard is acted on and nothing is sent:
+//  only "hey Nandi", on this device, wakes it (wake()). It goes to sleep only
+//  when told, never on a timer:
+//    the name + a listed phrase ("Nandi, so jao", "Nandi, you can sleep now") → at once, no model call
+//    Haiku is sure (>= sleep_conf) it heard "go to sleep" in other words → "Sir, क्या मैं सो जाऊँ?",
+//      and sleeps on yes; no answer or anything else → stays awake
+//    a command that ends with a listed phrase, and Haiku agrees ("lights off karo aur tum so jao")
+//      → the command is handed over first, then it sleeps
+//  Tasks already given are not cancelled by sleep (that is "ruko"): their results are still told.
+//
 //  Injected (README.md): voice { speaking, overlaps, textsBetween, lastText,
 //  stop, say(text, signal), clip(key, signal) }, judge { lastError,
 //  judge(ctx, signal), tidy(lines, signal), report(facts, signal) }, executor
@@ -117,6 +128,16 @@ export class Conductor {
     this.thinking = 0
     /** Dictation is wrapping up (tests set it to keep the dictation timers quiet). */
     this.finishing = false
+    // sleep: set by a device that can sleep (the Sleeper); null = never sleeps (a build without one)
+    /** Puts Live to sleep: async (reason) with reason = "rule", "asked" or "then". */
+    this.sleeper = null
+    this.asleep = false
+    /** "Should I sleep, sir?" waits for an answer until then (0 = no question open). */
+    this.pendingSleep = 0
+    /** A first line of only "hey Nandi" this soon after a word wake is the wake word itself. */
+    this.wakeSkipUntil = 0
+    /** Lines decided, by who they were for (the wake log asks "was anything for Nandi?"). */
+    this.counts = {}
   }
 
   // ── inputs ──────────────────────────────────────────────────────────
@@ -134,6 +155,7 @@ export class Conductor {
   }
 
   onPartial(text) {
+    if (this.asleep) return
     const now = this.clock()
     this.bus.emit('partial', { text })
     const speaking = this.voice.speaking
@@ -164,7 +186,7 @@ export class Conductor {
   onVoiceChange(speaking) {
     if (!speaking) {
       this.talkOver = ''
-      if (this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING) this.openTalk()
+      if ((this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING) && !this.asleep) this.openTalk()
     }
     this.state()
   }
@@ -172,6 +194,53 @@ export class Conductor {
   onSaid(text, how) {
     if (how !== 'error') this.remember({ t: this.clock(), who: 'nandi', label: 'said', text })
     this.bus.emit('said', { text, how })
+  }
+
+  // ── sleep and wake (a device that can sleep) ────────────────────────
+  /** Live woke up ("word" or a button): a conversation is open, so the next line needs no name. */
+  wake(reason) {
+    const now = this.clock()
+    this.asleep = false
+    this.pendingSleep = 0
+    this.wakeSkipUntil = reason === 'word' ? now + this.t.wakeSkipS : 0
+    this.talkOver = ''
+    this.openTalk()
+    this.state()
+  }
+
+  /**
+   * Live goes to sleep (its sleeper calls this). Lines still queued are dropped; a plan being
+   * dictated is kept as heard; tasks already given are NOT cancelled (sleep is not "ruko").
+   */
+  async fallAsleep({ stopVoice = true } = {}) {
+    this.asleep = true
+    this.pendingSleep = 0
+    this.wakeSkipUntil = 0
+    this.talkOver = ''
+    this.queue.clear()                                           // dropped
+    if (stopVoice && this.voice.speaking) {
+      this.voice.stop()
+      if (this.reporter) this.reporter.hush()
+    }
+    if (this.pendingSave != null) this.finishSave(true, true)
+    if (this.mode === LiveMode.DICTATION) {
+      const draft = this.endDictation().filter(x => !isBlank(x))
+      this.finishing = false
+      if (draft.length) {
+        const f = this.store.saveNote('Plan', draft, draft)
+        this.bus.emit('notice', { text: `Going to sleep: saved the plan as heard (${f.name})` })
+        if (this.tasks) this.tasks.add('Save this plan in my notes. Points: ' + draft.join('; '), draft.join(' '), 'mixed', { holdS: 0 })
+      }
+    }
+    this.talkUntil = 0
+    this.switchMode(LiveMode.IDLE)
+    this.onUserTalking(false)
+    this.state()
+  }
+
+  askSleep() {
+    this.pendingSleep = this.clock() + this.t.sleepConfirmS
+    this.clip('sleep_ask')
   }
 
   // ── controls from the screen ────────────────────────────────────────
@@ -256,6 +325,10 @@ export class Conductor {
     if (this.mode === LiveMode.BUSY && now - Math.max(this.busyLast, this.lastUserEnd) > this.t.busyTimeoutS) {
       this.switchMode(LiveMode.IDLE)
     }
+    if (this.pendingSleep > 0 && now > this.pendingSleep && !this.voice.speaking) {
+      this.pendingSleep = 0                                      // no answer to "Should I sleep?": stays awake
+      this.bus.emit('notice', { text: 'No answer, so I stay awake' })
+    }
     if (this.reporter) {                                         // brain mode: results, at your pause
       this.reporter.tick(this.userTalking, this.lastUserEnd,
         this.thinking > 0 || this.mode === LiveMode.BUSY || this.mode === LiveMode.DICTATION || this.pendingSave != null)
@@ -264,6 +337,7 @@ export class Conductor {
 
   // ── one line ────────────────────────────────────────────────────────
   async handle(line, signal = this.signal) {
+    if (this.asleep) return                                      // nothing heard while asleep is acted on (none should arrive)
     const now = this.clock()
     const text = line.text
     const rec = { id: `${this.wallMs()}-${++this.ids}`, text, lang: line.lang, mode: this.mode, stt_ms: roundHalfEven(line.sttMs) }
@@ -271,6 +345,35 @@ export class Conductor {
     if (this.voice.overlaps(line.started, line.ended) && this.rules.isEcho(text, this.voice.textsBetween(line.started, line.ended))) {
       this.meter.add('echo_dropped')
       return this.done(rec, 'echo', "Nandi's own voice", 'rule')
+    }
+
+    const sl = this.sleeper
+    if (sl != null) {                                            // a device that can sleep
+      if (this.rules.isSleep(text)) {                            // "Nandi, so jao": at once
+        this.done(rec, 'nandi', 'sleep', 'rule')
+        await sl('rule')
+        return
+      }
+      if (this.pendingSleep > 0) {                               // the answer to "Should I sleep, sir?"
+        this.pendingSleep = 0
+        const yn = this.rules.yesNo(text)
+        if (yn != null && this.rules.wordCount(text) <= this.th.sleepAnswerMaxWords) {
+          if (this.voice.speaking) this.voice.stop()
+          if (yn) {
+            this.done(rec, 'nandi', 'sleep', 'rule (sleep answer)')
+            await sl('asked')
+            return
+          }
+          this.clip('ok')
+          return this.done(rec, 'nandi', 'chat', 'rule (sleep answer: no)')
+        }
+      }
+      if (now < this.wakeSkipUntil) {                            // the wake word itself, heard again
+        this.wakeSkipUntil = 0
+        if (this.rules.hasName(text) && this.rules.withoutName(text).every(w => this.fillers.has(w))) {
+          return this.done(rec, 'skip', 'the wake word (the chime answered it)', 'rule')
+        }
+      }
     }
 
     const named = this.rules.hasName(text)
@@ -361,6 +464,7 @@ export class Conductor {
       recent: this.recent(now),
       line: judgedText,
       tasks: this.tasks ? this.tasks.summary() : null,
+      canSleep: this.sleeper != null,
     })
     this.thinking++
     let v
@@ -370,6 +474,7 @@ export class Conductor {
       this.thinking--
     }
     this.meter.add('judged')
+    if (this.asleep) return this.done(rec, 'skip', 'asleep before the answer came', 'rule')   // put to sleep while Haiku was thinking
     if (v == null) {
       if (named) this.clip('sorry')
       return this.done(rec, 'error', cpTake(this.judge.lastError, 80), 'judge')
@@ -399,6 +504,15 @@ export class Conductor {
   }
 
   async act(v, text, rec) {
+    const sl = this.sleeper
+    if (v.kind === 'sleep' && sl != null) {
+      const sure = v.to === 'nandi' && v.confidence >= this.th.sleepConf
+      if (sure) this.askSleep()
+      else this.bus.emit('notice', { text: 'Did you ask me to sleep? Say "Nandi, so jao" to be sure.' })
+      this.done(rec, 'nandi', sure ? 'sleep: asked first' : 'sleep: not sure, stays awake', 'judge')
+      this.lastActed = rec
+      return
+    }
     this.openTalk()
     rec.say = v.say
     if (this.tasks != null && await this.actBrain(v, text, rec)) {
@@ -419,6 +533,10 @@ export class Conductor {
     }
     this.done(rec, 'nandi', v.kind, 'judge')
     this.lastActed = rec
+    if (v.thenSleep && sl != null && v.to === 'nandi' && v.confidence >= this.th.sleepConf) {
+      if (this.rules.endsWithSleep(text)) await sl('then')       // "... aur tum so jao": both agree, the command went first
+      else this.askSleep()
+    }
   }
 
   // ── brain mode ──────────────────────────────────────────────────────
@@ -666,7 +784,8 @@ export class Conductor {
   }
 
   state() {
-    this.bus.emit('state', { mode: this.mode, speaking: this.voice.speaking, command: this.cmdPhase, draft: this.draft.length })
+    this.bus.emit('state', { mode: this.mode, speaking: this.voice.speaking, command: this.cmdPhase, draft: this.draft.length,
+      asleep: this.asleep })
   }
 
   remember(h) {
@@ -693,6 +812,7 @@ export class Conductor {
     rec.to = to
     rec.what = what
     rec.source = source
+    this.counts[to] = (this.counts[to] ?? 0) + 1
     this.meter.decided(rec.id, to)
     this.remember({ t: this.clock(), who: 'heard', label: to, text: rec.text })
     const data = liveData(rec)

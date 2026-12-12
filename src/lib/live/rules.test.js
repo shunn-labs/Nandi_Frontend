@@ -5,12 +5,13 @@ import assert from 'node:assert/strict'
 import { pyRound } from './pyfmt.js'
 import { LiveRules, Similarity } from './rules.js'
 import { JudgeContext, Tidy, Verdict } from './types.js'
-import { cases, pack } from './test/testRig.js'
+import { parsePack } from './pack.js'
+import { cases, pack, packText } from './test/testRig.js'
 
 const rules = new LiveRules(pack.words, pack.thresholds)
 
 test('pack_reads_the_agents_numbers', () => {
-  assert.equal(pack.version, 2)                                   // 2: without the dip settings (2026-12-09)
+  assert.equal(pack.version, 3)                                   // 3: the sleep section (2026-12-11)
   assert.equal(pack.hash.length, 12)
   assert.equal(pack.models.stt, 'scribe_v3_live')
   assert.equal(pack.models.judge, 'claude-haiku-5-5')
@@ -20,6 +21,33 @@ test('pack_reads_the_agents_numbers', () => {
   assert.ok(pack.clips.presence.length >= 2)
   assert.equal(pack.judge.verdictSchema.type, 'object')
   assert.ok(pack.judge.system.length > 1000)
+  // pack v3: a device that can sleep
+  assert.equal(pack.timing.wakePrerollMs, 2000)
+  assert.equal(pack.timing.sleepConfirmS, 10.0)
+  assert.equal(pack.thresholds.sleepConf, 0.85)
+  assert.ok(pack.words.sleepPhrases.includes('so jao') && pack.words.sleepPhrases.includes('bye bye'))
+  assert.ok(pack.words.sleepFillers.includes('ek kaam karo'))
+  assert.ok(pack.clips.sleep[0].includes('सो रहा'))
+  assert.ok(pack.clips.sleep_ask[0].includes('सो जाऊँ'))
+  const s = pack.sleep
+  assert.ok(s.system.length > pack.judge.system.length && s.brainSystem.length > pack.brain.system.length)
+  assert.equal(s.verdictSchema.type, 'object')
+})
+
+test('an_older_pack_without_the_sleep_section_still_loads', () => {
+  const root = JSON.parse(packText)
+  const v2 = {}
+  for (const [k, v] of Object.entries(root)) {
+    if (k === 'sleep' || k === 'clap') continue
+    v2[k] = ['timing', 'thresholds', 'words'].includes(k)
+      ? Object.fromEntries(Object.entries(v).filter(([key]) => !key.startsWith('sleep') && !key.startsWith('wake') && key !== 'own_voice_tail_s'))
+      : v
+  }
+  const p = parsePack(JSON.stringify(v2))
+  assert.equal(p.sleep, null)
+  assert.equal(p.timing.wakePrerollMs, 2000)
+  assert.equal(p.words.sleepPhrases.length, 0)
+  assert.equal(new LiveRules(p.words, p.thresholds).isSleep('Nandi so jao'), false)
 })
 
 test('every_rule_answers_like_the_python', async (t) => {
@@ -43,8 +71,11 @@ test('every_rule_answers_like_the_python', async (t) => {
       assert.equal(rules.isNotForYou(text), c.is_not_for_you, `is_not_for_you: ${text}`)
       assert.equal(rules.isWasForYou(text), c.is_was_for_you, `is_was_for_you: ${text}`)
       assert.equal(rules.yesNo(text), c.yes_no, `yes_no: ${text}`)
+      assert.equal(rules.isSleep(text), c.is_sleep, `is_sleep: ${text}`)
+      assert.equal(rules.endsWithSleep(text), c.ends_with_sleep, `ends_with_sleep: ${text}`)
     })
   }
+  assert.ok(lines.filter(c => c.is_sleep).length >= 15)
 })
 
 test('echo_scores_match_rapidfuzz', async (t) => {

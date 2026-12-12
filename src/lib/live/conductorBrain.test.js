@@ -4,44 +4,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { LiveMode, PendingSave } from './conductor.js'
-import { Reporter } from './reporter.js'
-import { LiveStore } from './store.js'
-import { TaskList } from './tasks.js'
 import { JudgeContext, Tidy } from './types.js'
-import { Clock, heard, lines, makeConductor, pack, runTest, v, verdictMap } from './test/testRig.js'
+import { Clock, brainMode, heard, lines, makeConductor, pack, runTest, v, verdictMap } from './test/testRig.js'
 
 const hold = pack.timing.holdS
 const last = xs => xs[xs.length - 1]
 
-/** Only the cancel matters here: the worker that sends tasks is not running in these tests. */
-class FakeLink {
-  constructor() {
-    this.cancelled = []
-  }
-
-  async run() { throw new Error('not used') }
-  async cancel(task) { this.cancelled.push(task.id) }
-  async check() { return [true, 'ok'] }
-}
-
 const make = (s, clock = new Clock(), verdicts = () => null) => makeConductor(s, clock, verdicts)
-
-function brainMode(s, m, clock, report = 'Sir, the lights are off.') {
-  m.judge.reportLine = report
-  let rep = null
-  const tl = new TaskList({
-    bus: m.c.bus, store: new LiveStore({ storage: m.storage }), timing: pack.brain.timing, defaultHoldS: hold,
-    onFinished: (t) => rep.add(t), clock: () => clock.t, scheduler: s.sched,
-  })
-  rep = new Reporter({ voice: () => m.voice, judge: () => m.judge, tasks: tl, timing: pack.brain.timing,
-    needsYouText: pack.brain.needsYou, clock: () => clock.t, signal: s.signal, onError: s.onError })
-  rep.enabled = true
-  const link = new FakeLink()
-  tl.setLink(link)
-  m.c.tasks = tl
-  m.c.reporter = rep
-  return { tl, rep, link }
-}
 
 function running(tl, text = 'send the budget PDF to Rahul on WhatsApp') {
   const t = tl.add(text, text, 'en', { holdS: 0 })

@@ -42,8 +42,10 @@ export class Reporter {
     this.box = []
     /** One-off lines, e.g. an Allow card is waiting. */
     this.notes = []
-    /** Only while Live listens. */
+    /** Only while Live listens (or sleeps, on a device that can). */
     this.enabled = false
+    /** Asleep: no Haiku, the brain's own words only. */
+    this.asleep = false
     this.since = 0                               // when the box last went from empty to not empty
     this.lastAdd = 0
     this.job = null
@@ -136,6 +138,7 @@ export class Reporter {
     if (!asked && batch.length === 1 && (batch[0].status === 'done' || batch[0].status === 'partial') && batch[0].answer) {
       return batch[0].answer                             // the brain's own words
     }
+    if (this.asleep) return Reporter.plain(batch, lang)
     const running = this.tasks.tasks.filter(t => RUNNING.has(t.status)).map(t => t.text)
     const waiting = this.tasks.tasks.filter(t => t.status === 'waiting').map(t => t.text)
     const facts = liveData({
@@ -152,6 +155,14 @@ export class Reporter {
 
   static langKey(lang) {
     return lang === 'en' ? 'en' : 'hi'
+  }
+
+  /** Asleep: the brain's own words for each result, and a plain line for the rest (no Haiku). */
+  static plain(batch, lang) {
+    const own = t => (t.status === 'done' || t.status === 'partial') && (t.answer ?? '').trim() !== ''
+    const said = batch.filter(own).map(t => t.answer.trim())
+    const rest = batch.filter(t => !own(t))
+    return [...said, ...(rest.length ? [Reporter.fallback(rest, lang, false, 0)] : [])].join(' ')
   }
 
   /** When the Haiku call fails: a plain line that still never hides a failure. */

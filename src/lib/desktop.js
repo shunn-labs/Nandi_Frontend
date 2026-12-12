@@ -6,6 +6,13 @@
 //  the app runs in "desktop mode". The shell's contract number says what it
 //  can do:
 //
+//    contract 3 (desktop app 0.3): contract 2, plus the talk key and Live's
+//      pop-up card. Ctrl+Alt+N (the tray's Talk to Nandi, `nandi --wake`)
+//      sends { command: 'wake' }, and this page answers it itself (it says so
+//      with ready({ talk: true })): Live wakes and the card comes up over the
+//      other apps. The card is drawn by this page into a window the shell
+//      keeps on top (components/desktop/LivePopup.jsx); desktopPopup() moves
+//      it.
 //    contract 2 (desktop app 0.2): a slim shell. No wake word, voice mode or
 //      pop-up: Live (in this page) is the always-listening conversation, the
 //      globe is one spoken turn, and the app has its own Settings window
@@ -74,7 +81,8 @@ export function onWindowState(fn) {
 
 /**
  * Commands from the shell: { command: 'live', on? } from the tray, Ctrl+Alt+L and `nandi --live`
- * (on absent = switch). An older app also sends 'wake' (now one spoken turn) and 'speak' {on}
+ * (on absent = switch); { command: 'wake' } from the talk key (contract 3: Ctrl+Alt+N, the tray,
+ * `nandi --wake`; an older app's wake is one spoken turn). An older app also sends 'speak' {on}
  * (its tray's Speak switch); anything else is ignored.
  */
 export function onDesktopCommand(fn) {
@@ -82,7 +90,8 @@ export function onDesktopCommand(fn) {
 }
 
 /**
- * What the page is doing, for the tray: { signedIn, connected, live, liveListening, liveError, … }.
+ * What the page is doing, for the tray: { signedIn, connected, live, liveListening, liveError, … };
+ * contract 3 adds liveAsleep and talk (this page answers the talk key).
  * Merged with what was sent before and sent only when something changed.
  */
 export function stateReporter(b) {
@@ -97,12 +106,72 @@ export function stateReporter(b) {
 }
 export const reportDesktopState = stateReporter(bridge)
 
-let readySent = false
-/** The page is up and can take the shell's commands. */
-export function desktopReady() {
-  if (!bridge || readySent) return
-  readySent = true
-  bridge.ready()
+/**
+ * "The page is up and can take the shell's commands", sent once. To a contract-3 shell it says
+ * ready({ talk: true }) as well: this page answers the talk key itself (Live and its card), so the
+ * shell doesn't bring its window forward for it. The shell reads `talk` afresh at every ready, so
+ * it must travel with the ready itself. An older shell gets ready() as before.
+ */
+export function readySender(b) {
+  let sent = false
+  return () => {
+    if (!b || sent) return
+    sent = true
+    if (contractOf(b) >= 3) b.ready({ talk: true })
+    else b.ready()
+  }
+}
+export const desktopReady = readySender(bridge)
+
+/** The talk key as the shell registered it (contract 3): { label, ok }, or null (no talk key). */
+export function talkShortcut(b) {
+  if (contractOf(b) < 3) return null
+  const t = b.shortcuts && b.shortcuts.talk
+  if (!t || typeof t !== 'object') return null
+  return { label: String(t.label || t.accelerator || ''), ok: t.ok === true }
+}
+
+// ── the pop-up card (contract 3) ────────────────────────────
+
+/** Does this shell keep a pop-up window for the page's card (contract 3)? */
+export function hasPopup(b) {
+  return contractOf(b) >= 3 && !!b.popup && typeof b.popup.show === 'function' && typeof b.popup.hide === 'function'
+}
+export const canPopup = hasPopup(bridge)
+
+const NOT_OPEN = Object.freeze({ open: false, visible: false })
+
+/**
+ * The card's window, as the shell moves it (contract 3), safe on any shell: below contract 3 (a
+ * browser, the 0.2 and 0.1 apps) every call does nothing and state() says it isn't open.
+ *   show(height)    at the bottom of the screen the mouse is on, the card's height, above every app,
+ *                   without taking the keyboard. The page opens the window first (popupWindow.js).
+ *   resize(height)  the card grew or shrank
+ *   hide()          off the screen (the window stays for the next time)
+ *   focus()         give it the keyboard
+ *   state()         { open, visible }
+ *   onState(fn)     fn({ open, visible, reason? }) on every change; reason 'closed' = the window
+ *                   manager closed it (it is only hidden). → unsubscribe
+ */
+export function desktopPopup(b = bridge) {
+  const p = hasPopup(b) ? b.popup : null
+  const call = (name, ...args) => {
+    if (!p || typeof p[name] !== 'function') return
+    try { p[name](...args) } catch { /* the app is going away */ }
+  }
+  const height = (h) => Math.max(0, Math.ceil(Number(h) || 0))
+  return {
+    show: (h) => call('show', height(h)),
+    resize: (h) => call('resize', height(h)),
+    hide: () => call('hide'),
+    focus: () => call('focus'),
+    state: () => {
+      try { return (p && typeof p.state === 'function' && p.state()) || NOT_OPEN } catch { return NOT_OPEN }
+    },
+    onState: (fn) => {
+      try { return (p && typeof p.onState === 'function' && p.onState(fn)) || (() => {}) } catch { return () => {} }
+    },
+  }
 }
 
 // ── sign-in handoff (in the system browser) ─────────────────

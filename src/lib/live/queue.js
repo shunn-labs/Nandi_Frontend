@@ -6,6 +6,7 @@
 //                          empty (ClosedReceiveChannelException) or when signal aborts
 //    receiveOrNull(signal) the same, but null when closed and empty (receiveCatching)
 //    close()               no more sends; what is queued can still be received
+//    clear()               drops what is queued, unreceived (Kotlin: tryReceive until empty)
 //
 //  { conflated: true } keeps only the latest unreceived item (Channel.CONFLATED,
 //  the task list's wake-up). A receive cancelled by its signal takes nothing
@@ -50,6 +51,13 @@ export class Queue {
     if (this.conflated) this.items = [item]
     else this.items.push(item)
     return true
+  }
+
+  /** Drops every queued item (a receive already waiting keeps waiting). Returns how many. */
+  clear() {
+    const n = this.items.length
+    this.items = []
+    return n
   }
 
   close() {

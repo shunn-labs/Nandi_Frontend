@@ -12,12 +12,20 @@
 //  This file is the page's side: the Live button, and what the panel shows.
 //  The engine sends the panel the same messages the PC service used to:
 //  {type: hello_ok | control | error} and its events as
-//  {kind: line | said | partial | state | task | link | listening | notice},
-//  each folded into the panel's state by liveReduce().
+//  {kind: line | said | partial | state | task | link | listening | notice |
+//  sleep}, each folded into the panel's state by liveReduce(); the mic level
+//  ({kind: level}, while awake) goes only to onLevel() listeners, and what the
+//  brain wrote to be shown ({kind: answer, id, text, asked}, once per task) only
+//  to onAnswer() listeners: the page makes it an Answer card.
+//
+//  Live starts asleep, like the phone and the Pi: only the "hey Nandi" model
+//  in this page listens, and nothing is sent anywhere until it wakes ("hey
+//  Nandi", the panel's Wake, the desktop app's key). "Nandi, so jao" or
+//  "bye bye" (or Sleep) puts it back to sleep.
 //
 //  One page drives Live (a Web Lock). Another page that presses Live follows
 //  it over a BroadcastChannel: it shows what the driving page hears, and its
-//  Stop all, Off and Check echo reach the driving page.
+//  Stop all, Off, Wake, Sleep and Check echo reach the driving page.
 //
 //  Plain logic with no browser in it: the engine, the channel and the lock
 //  are injectable; the tests are live.test.js (`npm test`).
@@ -29,6 +37,8 @@ const KEEP_TASKS = 12
 const LIVE_NAME = 'nandi-live'
 
 const asText = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v))
+/** Why Live woke or slept, as the wake log keeps it: a short word (tap by default). */
+const reasonOf = (v) => asText(v).trim().slice(0, 40) || 'tap'
 const errText = (e) => asText(e && typeof e === 'object' && 'message' in e ? e.message : e)
 
 /** What the panel shows before anything is known. */
@@ -38,6 +48,10 @@ export function initialLive() {
     conn: 'off',          // off | connecting (starting) | open (running here, or followed on another page)
     control: false,       // this page drives Live: its mic, its sign-in and its brain are the ones used
     listening: false,     // Live's microphone is on
+    asleep: false,        // Live is on but asleep: only the wake word listens, nothing is sent
+    wakes: {},            // wakes since Live was switched on, by why: { word, tap, shortcut, … }
+    lastWake: '',         // why it last woke
+    lastHeard: '',        // the last line meant for Nandi
     link: 'none',         // Live ↔ Nandi's brain: none | ok | down | refused
     linkWhy: '',
     mode: 'idle',         // Live's own mode: idle | talking | dictation | busy
@@ -76,18 +90,25 @@ export function liveReduce(s, msg) {
   switch (msg.type) {
     case 'hello_ok':
       return {
-        ...s, control: !!msg.control, listening: !!msg.listening, link: asText(msg.link) || 'none', error: '',
+        ...s, control: !!msg.control, listening: !!msg.listening, asleep: !!msg.listening && !!msg.asleep,
+        link: asText(msg.link) || 'none', error: '',
         tasks: (Array.isArray(msg.tasks) ? msg.tasks : []).filter(t => t && t.id).map(taskOf).reverse().slice(0, KEEP_TASKS),
       }
     case 'control':
-      return { ...s, control: !!msg.control, listening: !!msg.listening, partial: msg.listening ? s.partial : '' }
+      return msg.listening ? { ...s, control: !!msg.control, listening: true }
+        : { ...s, control: !!msg.control, listening: false, partial: '', asleep: false }
     case 'error':
       return { ...s, error: asText(msg.error) }
     default:
   }
   switch (msg.kind) {
     case 'listening':
-      return { ...s, listening: !!msg.on, partial: msg.on ? s.partial : '' }
+      return msg.on ? { ...s, listening: true } : { ...s, listening: false, partial: '', asleep: false }
+    case 'sleep': {
+      const asleep = !!msg.asleep
+      const wakes = msg.wakes && typeof msg.wakes === 'object' ? { ...msg.wakes } : s.wakes
+      return { ...s, asleep, partial: '', wakes, lastWake: asleep ? s.lastWake : asText(msg.reason) }
+    }
     case 'link':
       return { ...s, link: asText(msg.state) || 'none', linkWhy: asText(msg.why) }
     case 'state':
@@ -99,7 +120,8 @@ export function liveReduce(s, msg) {
     case 'line': {
       if (msg.to === 'echo') return s.partial ? { ...s, partial: '' } : s      // Nandi's own voice
       const line = { id: asText(msg.id), text: asText(msg.text), to: asText(msg.to), what: asText(msg.what) }
-      return { ...s, partial: '', lines: [...s.lines.filter(l => l.id !== line.id), line].slice(-KEEP_LINES) }
+      return { ...s, partial: '', lines: [...s.lines.filter(l => l.id !== line.id), line].slice(-KEEP_LINES),
+        lastHeard: line.to === 'nandi' ? line.text : s.lastHeard }
     }
     case 'task':
       return { ...s, tasks: upsertTask(s.tasks, msg) }
@@ -152,7 +174,7 @@ export async function testLiveKeys() {
  *   channel        () → a BroadcastChannel-like { postMessage, onmessage, close }, or null
  *   locks          navigator.locks (a page that follows waits on the lock to see the driver go)
  *
- * Returns { getState, subscribe, start, stop, resume, cancelAll, needsYou, echoCheck, dispose }.
+ * Returns { getState, subscribe, onLevel, onAnswer, start, stop, resume, wake, sleep, cancelAll, needsYou, echoCheck, dispose }.
  */
 export function createLiveClient({
   brain = null, createEngine = loadBrowserEngine, audioAllowed = browserAudioAllowed, channel = browserChannel,
@@ -167,6 +189,20 @@ export function createLiveClient({
   let starting = false
   let gen = 0                   // dispose() makes earlier starts moot
   const subs = new Set()
+  const levelSubs = new Set()
+  const answerSubs = new Set()
+  /** What the brain wrote for a task, to the page's Answer card: once per task id. */
+  const answered = new Set()
+  function toAnswerSubs(msg) {
+    const id = asText(msg.id)
+    const text = asText(msg.text)
+    if (!id || !text.trim() || answered.has(id)) return
+    answered.add(id)
+    if (answered.size > 50) answered.delete(answered.values().next().value)
+    for (const fn of [...answerSubs]) {
+      try { fn({ id, text, asked: asText(msg.asked) }) } catch (err) { console.error('[live] answer listener failed:', err) }
+    }
+  }
 
   const set = (next) => {
     if (next === state) return
@@ -207,9 +243,14 @@ export function createLiveClient({
         engine.needsYou(asText(m.title).slice(0, 200), !!m.open)
       } else if (m.t === 'echo_check') {
         engine.echoCheck().catch(() => {})
+      } else if (m.t === 'wake') {
+        engine.wake(reasonOf(m.reason)).catch(() => {})
+      } else if (m.t === 'sleep') {
+        engine.sleep(reasonOf(m.reason)).catch(() => {})
       }
     } else if (role === 'follower' && m.t === 'msg' && m.msg && typeof m.msg === 'object') {
       let msg = m.msg
+      if (msg.kind === 'answer') { toAnswerSubs(msg); return }
       if (msg.type === 'hello_ok' || msg.type === 'control') msg = { ...msg, control: false }   // another page drives
       const next = liveReduce(state, msg)
       set(next)
@@ -248,6 +289,17 @@ export function createLiveClient({
   // ── the engine ────────────────────────────────────────────────────────
   function fromEngine(msg, g) {
     if (g !== gen) return
+    if (msg.kind === 'level') {                       // ~8 a second while awake: not the panel's state, not for other pages
+      for (const fn of [...levelSubs]) {
+        try { fn({ db: msg.db, open: !!msg.open }) } catch (err) { console.error('[live] level listener failed:', err) }
+      }
+      return
+    }
+    if (msg.kind === 'answer') {                      // a card for this page (and the pages that follow), not state
+      toAnswerSubs(msg)
+      if (role === 'driver') post({ t: 'msg', msg })
+      return
+    }
     let next = liveReduce(state, msg)
     if (msg.type === 'hello_ok' && next.on) next = { ...next, conn: 'open' }
     set(next)
@@ -312,6 +364,16 @@ export function createLiveClient({
       subs.add(fn)
       return () => { subs.delete(fn) }
     },
+    /** The mic level while Live is awake on this page, ~8 times a second: fn({ db, open }). Kept out of the state. */
+    onLevel(fn) {
+      levelSubs.add(fn)
+      return () => { levelSubs.delete(fn) }
+    },
+    /** What the brain wrote to be shown for a finished task (more than its spoken line): fn({ id, text, asked }), once per task. */
+    onAnswer(fn) {
+      answerSubs.add(fn)
+      return () => { answerSubs.delete(fn) }
+    },
     /** The Live button, on (or the tap after a reload): the mic, the speech detector, the keys, then listening. */
     start() {
       if (state.on && !state.tap) return
@@ -340,6 +402,19 @@ export function createLiveClient({
       if (g !== gen || !state.on || state.conn !== 'connecting' || starting) return
       if (ok) begin()
       else set({ ...state, tap: true })
+    },
+    /**
+     * Wakes Live without the wake word (the panel's Wake, the desktop app's key: reason 'shortcut'), on the
+     * page that drives it. Awake already, nothing changes.
+     */
+    wake(reason = 'tap') {
+      if (role === 'follower') post({ t: 'wake', reason: reasonOf(reason) })
+      else if (role === 'driver' && engine) engine.wake(reasonOf(reason)).catch(() => {})
+    },
+    /** Puts Live to sleep without the words (the panel's Sleep), on the page that drives it. */
+    sleep(reason = 'tap') {
+      if (role === 'follower') post({ t: 'sleep', reason: reasonOf(reason) })
+      else if (role === 'driver' && engine) engine.sleep(reasonOf(reason)).catch(() => {})
     },
     cancelAll() {
       if (role === 'follower') post({ t: 'cancel_all' })

@@ -20,7 +20,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Are you there?",
@@ -42,7 +44,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi?",
@@ -60,7 +64,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "  Nandi?!  ",
@@ -78,7 +84,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi",
@@ -96,7 +104,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "nandi",
@@ -114,7 +124,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "hey nandy",
@@ -132,7 +144,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "OK Nandi.",
@@ -152,7 +166,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi ho kya",
@@ -173,7 +189,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "नंदी सुन रहे हो?",
@@ -195,7 +213,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "नंदी, सुन रहे हो?",
@@ -217,7 +237,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, PC band karo aur saari lights off kar do, mujhe sona hai.",
@@ -248,7 +270,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "नंदी, PC बंद कर दो और सारी lights off. मुझे सोना है।",
@@ -278,7 +302,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "PC बंद करो और सारी lights off कर दो। मुझे सोना है।",
@@ -309,7 +335,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, kal subah chhe baje ka alarm laga do.",
@@ -336,7 +364,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "नंदी, कल सुबह 04:00 बजे का alarm लगा दो।",
@@ -364,7 +394,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, mujhe kal ka plan likhwana hai.",
@@ -389,7 +421,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Hey नंदी, मुझे कल का plan लिखवाना है।",
@@ -414,7 +448,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "नंदी, आज weather कैसा है?",
@@ -437,7 +473,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Turn off the fan, Nandi.",
@@ -460,7 +498,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, what's on my calendar tomorrow?",
@@ -485,7 +525,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Lights off कर दो।",
@@ -508,7 +550,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "lights off",
@@ -529,7 +573,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "lights off karo",
@@ -551,7 +597,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, lights off",
@@ -572,7 +620,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, lights off kar do",
@@ -595,7 +645,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, ruko!",
@@ -615,7 +667,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "नंदी, रुको, रुको, रुको।",
@@ -637,7 +691,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "नंदिनी, रुको, रुको, रुको।",
@@ -660,7 +716,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "ruko",
@@ -680,7 +738,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "रुको",
@@ -700,7 +760,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "stop",
@@ -720,7 +782,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "wait wait",
@@ -741,7 +805,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "nahi nahi",
@@ -762,7 +828,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": false
+   "yes_no": false,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "bas karo",
@@ -783,7 +851,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, I'm on a call",
@@ -807,7 +877,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, I am on a call.",
@@ -831,7 +903,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "I'm on a call",
@@ -855,7 +929,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, padhai kar raha hoon",
@@ -878,7 +954,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, I'm back",
@@ -900,7 +978,9 @@
    "is_busy_off": true,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, I am back.",
@@ -922,7 +1002,9 @@
    "is_busy_off": true,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Hey, Nandi, थोड़ा music चला दो।",
@@ -945,7 +1027,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, YouTube kholo.",
@@ -966,7 +1050,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, what is the capital of Japan?",
@@ -991,7 +1077,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, remind me to call Papa at eight.",
@@ -1017,7 +1105,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Rahul, kal das baje aa jana.",
@@ -1042,7 +1132,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Rahul kal aa jana",
@@ -1065,7 +1157,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Mummy, khana ready hai kya?",
@@ -1089,7 +1183,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Bhai, charger dena zara.",
@@ -1112,7 +1208,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi ke baare mein bata raha tha, woh mera assistant hai.",
@@ -1141,7 +1239,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Ankit, PC band kar dena jaate time.",
@@ -1167,7 +1267,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Haan haan, main aa raha hoon.",
@@ -1192,7 +1294,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Hello? Haan bolo.",
@@ -1213,7 +1317,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Achha theek hai, main baad mein call karta hoon.",
@@ -1241,7 +1347,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "अच्छा ठीक है, मैं बाद में call करता हूँ।",
@@ -1269,7 +1377,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Hello, can you hear me?",
@@ -1292,7 +1402,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Okay bye, rakhta hoon.",
@@ -1315,7 +1427,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Newton's second law says force equals mass times acceleration.",
@@ -1344,7 +1458,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Hmm, kya karun ab, pehle ye bug fix karta hoon.",
@@ -1373,7 +1489,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Breaking news: aaj Delhi mein tapmaan das degree tak gir gaya.",
@@ -1403,7 +1521,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Subscribe to the channel and hit the bell icon.",
@@ -1431,7 +1551,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "hmm",
@@ -1451,7 +1573,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "haan",
@@ -1471,7 +1595,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Haan, theek hai.",
@@ -1493,7 +1619,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "अच्छा",
@@ -1513,7 +1641,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "okay sir",
@@ -1534,7 +1664,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "anything",
@@ -1554,7 +1686,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "bas",
@@ -1574,7 +1708,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, that's it",
@@ -1596,7 +1732,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "हो गया",
@@ -1617,7 +1755,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "bas stop pe utar jaana aur phir ghar jaana hai",
@@ -1646,7 +1786,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "I will stop by tomorrow and pick up the book",
@@ -1675,7 +1817,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "last wala hata do",
@@ -1698,7 +1842,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, plan cancel",
@@ -1719,7 +1865,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, that wasn't for you",
@@ -1743,7 +1891,9 @@
    "is_busy_off": false,
    "is_not_for_you": true,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandi, I was talking to you",
@@ -1767,7 +1917,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": true,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "haan kar do",
@@ -1789,7 +1941,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "nahi",
@@ -1809,7 +1963,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": false
+   "yes_no": false,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "yes sir बोलिए",
@@ -1831,7 +1987,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": true
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "Nandini is my friend",
@@ -1854,7 +2012,9 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   },
   {
    "text": "nandan van",
@@ -1875,7 +2035,792 @@
    "is_busy_off": false,
    "is_not_for_you": false,
    "is_was_for_you": false,
-   "yes_no": null
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "Nandi, you can sleep now",
+   "norm": "nandi you can sleep now",
+   "word_count": 5,
+   "without_name": [
+    "you",
+    "can",
+    "sleep",
+    "now"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": true,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "Okay Nandi, you can sleep now.",
+   "norm": "okay nandi you can sleep now",
+   "word_count": 6,
+   "without_name": [
+    "okay",
+    "you",
+    "can",
+    "sleep",
+    "now"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": true,
+   "is_sleep": true,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "Nandi ek kaam karo tum so jao",
+   "norm": "nandi ek kaam karo tum so jao",
+   "word_count": 7,
+   "without_name": [
+    "ek",
+    "kaam",
+    "karo",
+    "tum",
+    "so",
+    "jao"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": true,
+   "is_sleep": true,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "Nandi let's quit",
+   "norm": "nandi let s quit",
+   "word_count": 4,
+   "without_name": [
+    "let",
+    "s",
+    "quit"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": true,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "Nandi, shut down.",
+   "norm": "nandi shut down",
+   "word_count": 3,
+   "without_name": [
+    "shut",
+    "down"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": true,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "नंदी, अब तुम सो जाओ।",
+   "norm": "नंदी अब तुम सो जाओ",
+   "word_count": 5,
+   "without_name": [
+    "अब",
+    "तुम",
+    "सो",
+    "जाओ"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": true,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "नंदी, एक काम करो, तुम सो जाओ।",
+   "norm": "नंदी एक काम करो तुम सो जाओ",
+   "word_count": 7,
+   "without_name": [
+    "एक",
+    "काम",
+    "करो",
+    "तुम",
+    "सो",
+    "जाओ"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": true,
+   "is_sleep": true,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "Hey Nandi, go to sleep.",
+   "norm": "hey nandi go to sleep",
+   "word_count": 5,
+   "without_name": [
+    "go",
+    "to",
+    "sleep"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": true,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "Nandi, thank you, that's all for today, you can go to sleep",
+   "norm": "nandi thank you that s all for today you can go to sleep",
+   "word_count": 13,
+   "without_name": [
+    "thank",
+    "you",
+    "that",
+    "s",
+    "all",
+    "for",
+    "today",
+    "you",
+    "can",
+    "go",
+    "to",
+    "sleep"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": true,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "Nandi abhi ke liye bas, aaram karo",
+   "norm": "nandi abhi ke liye bas aaram karo",
+   "word_count": 7,
+   "without_name": [
+    "abhi",
+    "ke",
+    "liye",
+    "bas",
+    "aaram",
+    "karo"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": true,
+   "is_sleep": true,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "Hi Nandi, so jaiye",
+   "norm": "hi nandi so jaiye",
+   "word_count": 4,
+   "without_name": [
+    "so",
+    "jaiye"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": true,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "Nandi, quit karo",
+   "norm": "nandi quit karo",
+   "word_count": 3,
+   "without_name": [
+    "quit",
+    "karo"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": true,
+   "is_sleep": true,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "Nandi lights off karo aur tum so jao",
+   "norm": "nandi lights off karo aur tum so jao",
+   "word_count": 8,
+   "without_name": [
+    "lights",
+    "off",
+    "karo",
+    "aur",
+    "tum",
+    "so",
+    "jao"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "Nandi PC shut down kar do",
+   "norm": "nandi pc shut down kar do",
+   "word_count": 6,
+   "without_name": [
+    "pc",
+    "shut",
+    "down",
+    "kar",
+    "do"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "Nandi shut down the PC",
+   "norm": "nandi shut down the pc",
+   "word_count": 5,
+   "without_name": [
+    "shut",
+    "down",
+    "the",
+    "pc"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "Nandi mujhe sona hai",
+   "norm": "nandi mujhe sona hai",
+   "word_count": 4,
+   "without_name": [
+    "mujhe",
+    "sona",
+    "hai"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "Nandi so jao beta",
+   "norm": "nandi so jao beta",
+   "word_count": 4,
+   "without_name": [
+    "so",
+    "jao",
+    "beta"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "Nandi chup raho",
+   "norm": "nandi chup raho",
+   "word_count": 3,
+   "without_name": [
+    "chup",
+    "raho"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": true,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": true,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "Nandi quiet",
+   "norm": "nandi quiet",
+   "word_count": 2,
+   "without_name": [
+    "quiet"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": true,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "so jao",
+   "norm": "so jao",
+   "word_count": 2,
+   "without_name": [
+    "so",
+    "jao"
+   ],
+   "has_name": false,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "you can sleep now",
+   "norm": "you can sleep now",
+   "word_count": 4,
+   "without_name": [
+    "you",
+    "can",
+    "sleep",
+    "now"
+   ],
+   "has_name": false,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "Nandi, that's all",
+   "norm": "nandi that s all",
+   "word_count": 4,
+   "without_name": [
+    "that",
+    "s",
+    "all"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": true,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "Nandi sleep timer laga do",
+   "norm": "nandi sleep timer laga do",
+   "word_count": 5,
+   "without_name": [
+    "sleep",
+    "timer",
+    "laga",
+    "do"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "Nandi laptop ko sleep mode mein daal do",
+   "norm": "nandi laptop ko sleep mode mein daal do",
+   "word_count": 8,
+   "without_name": [
+    "laptop",
+    "ko",
+    "sleep",
+    "mode",
+    "mein",
+    "daal",
+    "do"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "Nandi do you ever sleep?",
+   "norm": "nandi do you ever sleep",
+   "word_count": 5,
+   "without_name": [
+    "do",
+    "you",
+    "ever",
+    "sleep"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "Nandi shut down the Raspberry Pi",
+   "norm": "nandi shut down the raspberry pi",
+   "word_count": 6,
+   "without_name": [
+    "shut",
+    "down",
+    "the",
+    "raspberry",
+    "pi"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "Okay Nandi, bye bye",
+   "norm": "okay nandi bye bye",
+   "word_count": 4,
+   "without_name": [
+    "okay",
+    "bye",
+    "bye"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": true,
+   "is_sleep": true,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "Nandi, bye for now",
+   "norm": "nandi bye for now",
+   "word_count": 4,
+   "without_name": [
+    "bye",
+    "for",
+    "now"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": true,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "नंदी, बाय बाय",
+   "norm": "नंदी बाय बाय",
+   "word_count": 3,
+   "without_name": [
+    "बाय",
+    "बाय"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": true,
+   "ends_with_sleep": true
+  },
+  {
+   "text": "Okay bye, rakhta hoon, baad mein baat karte hain",
+   "norm": "okay bye rakhta hoon baad mein baat karte hain",
+   "word_count": 9,
+   "without_name": [
+    "okay",
+    "bye",
+    "rakhta",
+    "hoon",
+    "baad",
+    "mein",
+    "baat",
+    "karte",
+    "hain"
+   ],
+   "has_name": false,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": true,
+   "is_sleep": false,
+   "ends_with_sleep": false
+  },
+  {
+   "text": "Nandi, say bye to Mummy for me",
+   "norm": "nandi say bye to mummy for me",
+   "word_count": 7,
+   "without_name": [
+    "say",
+    "bye",
+    "to",
+    "mummy",
+    "for",
+    "me"
+   ],
+   "has_name": true,
+   "is_filler": false,
+   "is_stop": false,
+   "is_presence": false,
+   "is_dictation_end": false,
+   "is_remove_last": false,
+   "is_cancel_plan": false,
+   "is_busy_on": false,
+   "is_busy_off": false,
+   "is_not_for_you": false,
+   "is_was_for_you": false,
+   "yes_no": null,
+   "is_sleep": false,
+   "ends_with_sleep": false
   }
  ],
  "echo": [

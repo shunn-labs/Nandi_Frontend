@@ -16,7 +16,7 @@
 
 import { liveData } from './types.js'
 
-const TRANSIENT = new Set(['level', 'meter', 'partial', 'state'])
+const TRANSIENT = new Set(['level', 'meter', 'partial', 'state', 'answer'])
 
 export class LiveBus {
   constructor({ keep = 300, wallMs = () => Date.now(), onError = (e) => console.error('[live] bus listener failed:', e) } = {}) {

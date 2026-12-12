@@ -59,7 +59,14 @@ recordings: 90 % vs 0 % recall.
 
 The **LIVE** button in the top bar turns on Nandi Live. Live runs inside this page, in Chrome and in the
 desktop app; no PC service is needed.
-- Live listens through this page's mic, all the time, and works out which lines are meant for Nandi.
+- Live starts **asleep**, like the phone and the Pi: only the "hey Nandi" model listens, inside this page.
+  Nothing is sent anywhere and nothing costs while it sleeps.
+- **"Hey Nandi"** (or the panel's **Wake**) wakes it, with a short chime. The last 2 s before the wake word go to
+  Live too, so "Hey Nandi, lights off" works in one breath.
+- **"Nandi, so jao"**, **"Nandi, bye bye"**, "Nandi, you can sleep now" (or the panel's **Sleep**) put it back to
+  sleep at once, with a saved goodnight line and a chime. If only the judge thinks you meant sleep, Nandi asks
+  first ("Sir, क्या मैं सो जाऊँ?"); "haan" sleeps, anything else keeps it awake.
+- Awake, Live listens through this page's mic, all the time, and works out which lines are meant for Nandi.
 - Commands go to the brain **one at a time**, using this page's sign-in. Results land on this screen as usual.
 - Nandi tells the results in **one spoken report** at your next pause.
 
@@ -69,7 +76,9 @@ desktop app; no PC service is needed.
 - **Voice ID:** optional; the default voice is used without one.
 - **Test keys** makes one tiny call to each service: a transcriber connection, the word "OK" in the voice
   (played here), and an 8-token Claude reply.
-- **Check echo** (with Live on): Nandi says 3 of its saved lines and reports how much of its own voice the mic
+- **Wake sensitivity:** how easily "hey Nandi" wakes Live. The same setting as voice mode's wake word (Strict uses
+  the model's own 0.99; Normal 0.95 is the default; Sensitive 0.9).
+- **Check echo** (with Live on and awake): Nandi says 3 of its saved lines and reports how much of its own voice the mic
   still hears, over the room level. A few dB is good; +20 dB or more means the echo is barely removed. Each
   result is also kept in this browser (`nandi.live.echo-checks`), to compare the desktop app, Chrome and speakers.
 - The keys are stored only in this browser, for this site (`localStorage`, `nandi.live.*`), and shown masked.
@@ -80,12 +89,14 @@ press it again to stop.
 - After a reload while Live was on, Live starts again by itself if the page may play sound. If it may not
   yet, it shows "Tap anywhere to resume Live".
 - Only one page drives Live at a time. Pressing LIVE in a second tab follows the first one: it shows what Live
-  hears, and its Stop all, Off and Check echo reach the page that drives it.
+  hears, and its Wake, Sleep, Stop all, Off and Check echo reach the page that drives it.
 - Off stops the mic, the voice and the transcriber at once. Tasks already sent to the brain still finish, and
   their results are told at the next pause after Live is on again.
 
 **The panel** (top left) shows each heard line as "for Nandi", "ignored" or "skipped", what Nandi said, and
-the tasks with their status. **Stop all** stops every task; **Off** turns Live off.
+the tasks with their status. Asleep, it says so ("Asleep", and "nothing is sent until you say “Hey Nandi”"),
+and the top bar's LIVE dot is hollow. **Wake** / **Sleep** do what the words do; **Stop all** stops every task; **Off** turns Live off.
+Tasks given before Live fell asleep still finish, and their results are told in the brain's own words.
 - While Live is on, voice mode and the mic in the chat bar wait, and replies are shown but not read out.
   Nandi has one voice and one ear.
 - An Allow/Deny card for Live's task is passed on to Live, so Nandi says once that she needs your OK.
@@ -99,11 +110,15 @@ the tasks with their status. **Stop all** stops every task; **Off** turns Live o
 - The judge is Claude Haiku through the official `@anthropic-ai/sdk`. It is loaded only when Live first needs
   it.
 - The voice is ElevenLabs v4 Turbo, falling back to Flash v2.5 if your account refuses v4 Turbo.
-- The first start makes the saved quick lines ("Okay sir", …) once with your voice, and keeps them in this
+- While asleep, each 10 ms of audio goes only to the "hey Nandi" model (`public/wakeword/`, the same files
+  voice mode uses, on the same onnxruntime-web). The speech detector, Scribe and Claude get nothing.
+- The first wake makes the saved quick lines ("Okay sir", …) once with your voice, and keeps them in this
   browser.
 - In the desktop app (`Nandi_Desktop_Assistant`), the tray's **Live conversation**, **Ctrl+Alt+L** and
-  `nandi --live` send the `live` desktop command. The page reports `live` and `liveListening` back for the
-  tray; `liveDown` is always false now.
+  `nandi --live` send the `live` desktop command. The `wake` command is the talk key: from desktop app 0.3 it
+  wakes Live and brings up Live's card (see "In the desktop app" below); from an older app it wakes Live when
+  it is on and is one spoken turn when it is off. The page reports `live`, `liveListening` and (0.3)
+  `liveAsleep` back for the tray; `liveDown` is always false now.
 
 **Where the code is:**
 - `src/lib/live.js`: the button and the panel state.
@@ -127,7 +142,12 @@ node scripts/live-lab.mjs --mode setup                    # once: paste the keys
 node scripts/live-lab.mjs --mode gate --dir ~/live-tests  # speech detector + gate only (free, nothing leaves the page)
 node scripts/live-lab.mjs --mode lines --dir ~/live-tests # each recording through Scribe and the judge: the score
 node scripts/live-lab.mjs --mode pipeline --dir ~/live-tests  # real time through the whole engine: one heard line each
+node scripts/live-lab.mjs --mode wake --dir ~/live-tests  # the "hey Nandi" model only, as Live hears asleep (free)
 ```
+
+- `wake` needs no labels. It lists which recordings woke Live and the top score of each; a recording whose
+  `.json` "text" holds "hey Nandi" / "hi Nandi" should wake it, any other wake is a false wake. It also says how
+  many would wake at each wake sensitivity.
 
 - `lines` and `pipeline` make real calls with the saved keys and cost a little. Nothing is spoken, and the
   commands are pretend.
@@ -148,6 +168,32 @@ runs in desktop mode (`src/lib/desktop.js`). From desktop app 0.2 (contract 2):
 - **Settings ▸ Desktop app** opens the app's own Settings window (server, start at login, updates, the PC tools
   service). An older desktop app (0.1) gets a note to update it instead.
 - The page tells the tray whether it is connected and whether Live is on, listening or stopped with an error.
+
+From desktop app 0.3 (contract 3), Live has a card over the other apps, like the phone's Live pop-up:
+- **When it comes up:** Live wakes ("hey Nandi", or **Ctrl+Alt+N**) while Nandi's own window isn't in front.
+  It sits at the bottom of the screen the mouse is on and doesn't take the keyboard from the app you are in.
+- **What it shows:** Live's state, the mic level (green while the speech gate is open, the only time audio
+  leaves the PC), what is being heard or what you last said to Nandi, Nandi's last words, and any error.
+  **Sleep** (or the X, or Esc) puts Live to sleep and the card away; **Open Nandi** brings the app forward
+  (Live stays awake).
+- **When it goes:** after Live falls asleep ("Nandi, so jao", "bye bye", Sleep) it waits 2.5 s, then for
+  Nandi to stop speaking and for the mouse to have been off it for 10 s (a minute at most), and slides away.
+  It goes at once when Live is switched off, when Nandi's window comes in front, and when something the card
+  can't show arrives (an Allow or a question, a plan, a picture or a file): the app opens on it instead.
+  Closed by the window manager, it stays hidden until Live next wakes.
+- **Ctrl+Alt+N** (also the tray's **Talk to Nandi** and `nandi --wake`): Live on, it wakes Live (awake
+  already, it stays awake and the card comes back up). Live off, it starts Live and wakes it as soon as it
+  listens; with a Live key missing, the app comes forward on Settings › Live conversation instead. The key
+  never puts Live to sleep. **Settings ▸ Desktop app** says whether the key could be set up.
+- Live starts asleep, as everywhere, and never starts by itself when the app starts.
+- The page says `ready({ talk: true })` to the app (it answers the talk key itself, so the app doesn't bring
+  its window forward for it) and reports `liveAsleep` and `talk` for the tray.
+- Where the code is: `src/lib/livePopup.js` (when the card comes and goes, what it says; tested by
+  `npm test`), `src/components/desktop/LivePopup.jsx` and `popupWindow.js` (the window the card is drawn
+  into; this page draws it, the app places it), and the contract-3 calls in `src/lib/desktop.js`.
+
+An older desktop app keeps its behaviour: no card; a `wake` from it wakes Live when Live is on, and is one
+spoken turn when it is off.
 
 In a browser nothing changes: voice mode and "Hey Nandi" work as described above.
 

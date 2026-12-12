@@ -309,6 +309,80 @@ test('Check echo: runs on the driving page; a page that follows asks it; with Li
   await settle()
 })
 
+test('asleep and awake, as the panel sees it: Wake and Sleep here, and from a page that follows', async () => {
+  const locks = new FakeLocks()
+  const bus = new FakeBus()
+  const a = page({ locks, bus, sleeps: true })
+  const b = page({ locks, bus, sleeps: true })
+  a.client.start()
+  await settle()
+  assert.deepEqual([a.client.getState().listening, a.client.getState().asleep], [true, true])
+  b.client.start()
+  await settle()
+  assert.deepEqual([b.client.getState().control, b.client.getState().asleep], [false, true], 'the hello says it sleeps')
+
+  const levels = []
+  const offLevel = a.client.onLevel(l => levels.push(l))
+  a.client.wake()
+  await settle()
+  const s = a.client.getState()
+  assert.deepEqual([s.asleep, s.lastWake, s.wakes], [false, 'tap', { tap: 1 }])
+  assert.equal(b.client.getState().asleep, false, 'the page that follows sees it wake')
+  const renders = a.states.length
+  await a.rig().feed(1)
+  assert.ok(levels.length >= 4 && levels.length <= 9 && levels.every(l => typeof l.db === 'number'), 'the level, at most ~8 a second')
+  assert.equal(a.states.length, renders, 'the mic level does not re-render the panel')
+  offLevel()
+
+  b.client.sleep()                                              // the following page's Sleep reaches the driving page
+  await settle()
+  await settle()
+  assert.deepEqual([a.client.getState().asleep, b.client.getState().asleep], [true, true])
+  assert.equal(a.rig().of('sleep').at(-1).reason, 'tap')
+  b.client.wake('shortcut')
+  await settle()
+  await settle()
+  assert.deepEqual([a.client.getState().asleep, a.client.getState().lastWake, a.client.getState().wakes], [false, 'shortcut',
+    { tap: 1, shortcut: 1 }])
+
+  a.client.stop()
+  assert.equal(a.client.getState().asleep, false)
+  await settle()
+  assert.equal(b.client.getState().on, false)
+})
+
+test('what the brain wrote to be shown reaches onAnswer once, here and on a page that follows, and is not state', async () => {
+  const locks = new FakeLocks()
+  const bus = new FakeBus()
+  const a = page({ locks, bus })
+  const b = page({ locks, bus })
+  a.client.start()
+  await settle()
+  b.client.start()
+  await settle()
+  const got = { a: [], b: [] }
+  const offA = a.client.onAnswer(x => got.a.push(x))
+  const offB = b.client.onAnswer(x => got.b.push(x))
+  const r = a.rig()
+  await r.say(LINE)
+  await r.feed(5)
+  await settle()
+  const task = a.client.getState().tasks[0]
+  assert.equal(task.status, 'done')
+  assert.deepEqual(got.a, [{ id: task.id, text: 'Lights off.', asked: 'Turn off the lights' }])
+  assert.deepEqual(got.b, got.a, 'the page that follows gets the card too')
+  assert.ok(!('answer' in a.client.getState()), 'kept out of the panel state')
+
+  r.net.brainSpeech = 'Lights off.'                              // the text is only the spoken line: no card
+  await r.say('Turn on the fan')
+  await r.feed(5)
+  await settle()
+  assert.equal(got.a.length, 1)
+  offA()
+  offB()
+  a.client.stop()
+})
+
 test('what the panel shows: heard lines, tasks newest first, the brain link', () => {
   let s = initialLive()
   s = liveReduce(s, { type: 'hello_ok', control: true, listening: true, link: 'ok',
@@ -333,6 +407,16 @@ test('what the panel shows: heard lines, tasks newest first, the brain link', ()
   assert.equal(s.said, 'Okay sir.')
   const same = liveReduce(s, { kind: 'level', db: -30 })
   assert.equal(same, s, 'the mic level does not re-render the panel')
+  assert.equal(s.lastHeard, 'Nandi lights off', 'the last line meant for Nandi')
+
+  s = liveReduce(s, { kind: 'sleep', asleep: true, reason: 'rule' })
+  assert.deepEqual([s.asleep, s.lastWake, s.wakes], [true, '', {}])
+  s = liveReduce(s, { kind: 'sleep', asleep: false, reason: 'word', score: 0.99, wakes: { word: 2, tap: 1 } })
+  assert.deepEqual([s.asleep, s.lastWake, s.wakes], [false, 'word', { word: 2, tap: 1 }])
+  s = liveReduce(s, { kind: 'sleep', asleep: true, reason: 'tap' })
+  assert.deepEqual([s.asleep, s.lastWake], [true, 'word'])
+  assert.equal(liveReduce(s, { kind: 'listening', on: false }).asleep, false, 'Live off is not asleep')
+  assert.equal(liveReduce(s, { type: 'hello_ok', listening: true, asleep: true }).asleep, true)
 })
 
 test('only the last lines and tasks are kept', () => {

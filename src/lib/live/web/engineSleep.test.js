@@ -1,0 +1,216 @@
+// Live in the page starts asleep, like the phone (LiveEngine.kt + Sleeper.kt) and the Pi: only the wake word
+// hears, nothing is sent or judged; "hey Nandi" or Wake hands the last 2 s and the mic to Live; "Nandi, so jao",
+// a sleep the owner confirms, or Sleep hands them back. On fakes (test/engineRig.js), virtual time.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { NOTE_S } from '../chimes.js'
+import { LINE, engineRig } from './test/engineRig.js'
+import { pack, settle } from './test/fakes.js'
+
+/** Two notes and a 50 ms tail at the voice rate: what each chime plays. */
+const CHIME = 2 * Math.trunc(NOTE_S * pack.voiceRate) + Math.trunc(0.05 * pack.voiceRate)
+const CLIP = 2400                                        // a saved quick line in the rig (0.1 s)
+const VOICE = 4800                                       // a line in the voice (FakeNet: 0.2 s)
+const GOODNIGHT = pack.clips.sleep[0]
+const ASLEEP_ON = 'Live is on, asleep: say “hey Nandi” to wake it; nothing is sent until then. Awake: scribe_v3_live · ' +
+  "eleven_v4_turbo · claude-haiku-5-5; commands go to Nandi's brain."
+const SLEEPY = 'Nandi, I am done for today, you can also rest.'
+
+/** Live on and asleep, 3 s of a quiet room heard. */
+async function asleep(opts = {}) {
+  const r = engineRig({ sleeps: true, ...opts })
+  assert.deepEqual(await r.engine.start(), { ok: true })
+  await r.feed(3)
+  return r
+}
+
+/** Live on and woken by the Wake button. */
+async function awake(opts = {}) {
+  const r = await asleep(opts)
+  assert.equal(await r.engine.wake('tap'), true)
+  await settle()
+  return r
+}
+
+/** What the services were asked for so far. */
+function sent(r) {
+  return { vad: r.vadFrames(), scribe: r.net.scribeSockets.length, claude: r.claude.calls.length, tts: r.net.ttsRequests.length,
+    tokens: r.net.tokenRequests.length }
+}
+
+test('Live starts asleep: only the wake word hears; no speech detector, nothing sent, nothing judged', async () => {
+  const r = engineRig({ sleeps: true })
+  assert.deepEqual(await r.engine.start(), { ok: true })
+  assert.deepEqual(r.kinds(), ['state', 'sleep', 'hello_ok', 'listening', 'link', 'notice'])
+  assert.deepEqual([r.msgs[1].asleep, r.msgs[1].reason], [true, 'start'])
+  assert.equal(r.msgs[2].asleep, true, 'a page that opens later sees it asleep too')
+  assert.equal(r.msgs.at(-1).text, ASLEEP_ON)
+  assert.equal(r.state.asleep, true)
+  assert.equal(typeof r.wakes[0].opts.onError, 'function')
+
+  await r.feed(3)
+  await r.feed(2, true)                                  // someone talks, but not "hey Nandi"
+  await r.feed(2)
+  assert.equal(r.wakes[0].fed, 700, 'every frame went to the wake word')
+  assert.deepEqual(sent(r), { vad: 0, scribe: 0, claude: 0, tts: 0, tokens: 1 }, 'only the token primed at start')
+  assert.equal(r.net.brainSockets.length, 0, 'the brain is checked at the first wake')
+  assert.deepEqual(r.speakers[0].played, [])
+  assert.deepEqual(r.levels, [], 'no level bar while asleep')
+  assert.deepEqual(r.engine.store.wakesOn().map(w => [w.type, w.reason]), [['sleep', 'start']])
+  assert.deepEqual(await r.engine.echoCheck(), { error: 'Live is asleep: wake it first (say “hey Nandi” or press Wake)' })
+  assert.deepEqual(r.errors, [])
+})
+
+test('"hey Nandi" wakes it: the last 2 s go through the speech detector before the chime; the wake word alone is not acted on', async () => {
+  const r = await asleep()
+  r.net.transcripts.push('Hey Nandi.')
+  await r.heyNandi()
+  const woke = r.of('sleep').at(-1)
+  assert.deepEqual([woke.asleep, woke.reason, woke.score, woke.wakes], [false, 'word', 0.995, { word: 1 }])
+  assert.deepEqual([r.state.asleep, r.state.lastWake, r.state.wakes], [false, 'word', { word: 1 }])
+  assert.deepEqual(r.speakers[0].played, [CHIME])
+  // 2 s kept before the wake (200 frames) and the 9 after it in the same 100 ms batch, all before the chime
+  assert.deepEqual(r.speakers[0].notes, [209])
+  assert.equal(r.vadFrames(), 209)
+
+  await r.feed(2.5)
+  const line = r.of('line').at(-1)
+  assert.deepEqual([line.text, line.to], ['Hey Nandi.', 'skip'], 'the chime answered it')
+  assert.equal(r.claude.calls.length, 0)
+  assert.ok(r.levels.length > 0, 'the level bar moves while awake')
+  assert.deepEqual(r.net.brainSockets[0].sent, [{ type: 'auth', token: 'jwt-test' }], 'the first wake checks the brain')
+
+  await r.say(LINE)
+  await r.feed(5)
+  assert.equal(r.claude.calls[0].params.system[0].text, pack.sleep.brainSystem, 'the judge knows Live can sleep')
+  assert.equal(r.state.tasks[0].status, 'done')
+  const [wake] = r.engine.store.wakesOn().filter(w => w.type === 'wake')
+  assert.deepEqual([wake.reason, wake.score, wake.asleep_s, wake.while_asleep, wake.bug],
+    ['word', 0.995, 4, { stt_sent_s: 0, stt_sessions: 0, llm_calls: 0, tts_chars: 0 }, undefined])
+  await r.feed(25)
+  const [outcome] = r.engine.store.wakesOn().filter(w => w.type === 'wake_outcome')
+  assert.deepEqual([outcome.for_nandi, outcome.suspect], [1, false], '30 s on: one line was for Nandi, so not a false wake')
+  assert.deepEqual(r.errors, [])
+})
+
+test('the Wake button: nothing kept to replay, the chime at once; pressed again while awake it changes nothing', async () => {
+  const r = await awake()
+  const woke = r.of('sleep').at(-1)
+  assert.deepEqual([woke.asleep, woke.reason, woke.score ?? null], [false, 'tap', null], 'a button has no score')
+  assert.deepEqual(r.speakers[0].played, [CHIME])
+  assert.deepEqual(r.speakers[0].notes, [0])
+  assert.equal(await r.engine.wake('tap'), false)
+  assert.equal(r.of('sleep').length, 2, 'start, tap')
+  await r.say(LINE)
+  await r.feed(5)
+  assert.equal(r.of('line').at(-1).to, 'nandi')
+})
+
+test('"Nandi, so jao": asleep at once with the saved goodnight and the sleep chime; then nothing is sent', async () => {
+  const r = await awake()
+  await r.say('Nandi, so jao.')
+  await r.feed(1)
+  const line = r.of('line').at(-1)
+  assert.deepEqual([line.to, line.what], ['nandi', 'sleep'])
+  assert.deepEqual([r.of('sleep').at(-1).asleep, r.of('sleep').at(-1).reason], [true, 'rule'])
+  assert.deepEqual(r.of('said').map(m => [m.text, m.how]), [[GOODNIGHT, 'clip']], 'going to sleep costs nothing')
+  assert.deepEqual(r.speakers[0].played, [CHIME, CLIP, CHIME])
+  assert.equal(r.state.asleep, true)
+  assert.equal(r.claude.calls.length, 0, 'the rule needs no judge')
+
+  const before = sent(r)
+  await r.say(LINE)
+  await r.feed(3)
+  assert.deepEqual(sent(r), before)
+  assert.deepEqual(r.engine.store.wakesOn().map(w => [w.type, w.reason]),
+    [['sleep', 'start'], ['wake', 'tap'], ['sleep', 'rule']])
+  assert.deepEqual(r.errors, [])
+})
+
+test('a sleep only the judge heard is asked first: "haan" sleeps, "nahi" stays, no answer stays, unsure only says so', async () => {
+  const ask = async (confidence = 0.9) => {
+    const r = await awake()
+    r.verdicts.set(SLEEPY, { to: 'nandi', kind: 'sleep', confidence, say: '', command: '', lang: 'en' })
+    await r.say(SLEEPY)
+    return r
+  }
+
+  let r = await ask()
+  assert.equal(r.of('line').at(-1).what, 'sleep: asked first')
+  assert.deepEqual(r.of('said').at(-1).text, pack.clips.sleep_ask[0])
+  assert.equal(r.state.asleep, false)
+  await r.say('Haan.')
+  await r.feed(1)
+  assert.deepEqual([r.state.asleep, r.of('sleep').at(-1).reason], [true, 'asked'])
+
+  r = await ask()
+  await r.say('Nahi.')
+  await r.feed(1)
+  assert.equal(r.state.asleep, false)
+  assert.deepEqual(r.of('said').at(-1).text, pack.clips.ok[0])
+
+  r = await ask()
+  await r.feed(pack.timing.sleepConfirmS + 1)
+  assert.equal(r.state.asleep, false)
+  assert.equal(r.state.notice, 'No answer, so I stay awake')
+
+  r = await ask(0.8)
+  assert.equal(r.of('line').at(-1).what, 'sleep: not sure, stays awake')
+  assert.equal(r.state.notice, 'Did you ask me to sleep? Say "Nandi, so jao" to be sure.')
+  assert.equal(r.state.asleep, false)
+  assert.equal(r.of('said').some(m => m.text === pack.clips.sleep_ask[0]), false)
+})
+
+test('a command, then sleep: the task goes to the brain, the "Okay sir" is not cut, and the result is told asleep', async () => {
+  const r = await awake()
+  const both = 'Nandi, lights off kar do aur so jao.'
+  r.verdicts.set(both, { to: 'nandi', kind: 'quick_command', confidence: 0.95, say: 'Okay sir.', command: 'Turn off the lights',
+    lang: 'hi', then_sleep: true })
+  await r.say(both)
+  await r.feed(5)
+  assert.deepEqual([r.of('sleep').at(-1).asleep, r.of('sleep').at(-1).reason], [true, 'then'])
+  assert.deepEqual(r.of('said').map(m => m.text), ['Okay sir.', GOODNIGHT, r.net.brainSpeech])
+  assert.deepEqual(r.speakers[0].played, [CHIME, VOICE, CLIP, CHIME, VOICE])
+  assert.equal(r.state.tasks[0].status, 'done')
+  assert.equal(r.claude.calls.length, 1, 'asleep, the result is told in the brain\'s own words: no report call')
+  assert.equal(r.state.asleep, true)
+})
+
+test('Off while asleep, and on again: everything closes, and it starts asleep again', async () => {
+  const r = await asleep()
+  r.engine.stop()
+  assert.deepEqual(r.kinds(r.msgs.length - 3), ['control', 'listening', 'notice'])
+  assert.equal(r.state.asleep, false)
+  assert.deepEqual([r.wakes[0].closed, r.vads[0].closed, r.mic.stopped, r.speakers[0].closed], [true, true, 1, true])
+  await settle()
+
+  assert.deepEqual(await r.engine.start(), { ok: true })
+  assert.equal(r.wakes.length, 2, 'a fresh wake word for the new session')
+  assert.deepEqual([r.of('sleep').at(-1).asleep, r.of('sleep').at(-1).reason], [true, 'start'])
+  assert.equal(r.state.asleep, true)
+  await r.heyNandi()
+  assert.equal(r.state.asleep, false)
+  assert.deepEqual(r.of('sleep').at(-1).wakes, { word: 1 }, 'counted from this start')
+  assert.deepEqual(r.errors, [])
+})
+
+test('back to sleep while the kept 2 s still go through the speech detector: the rest is dropped and no wake chime plays', async () => {
+  const r = await asleep()
+  let release
+  r.vads[0].hold = new Promise((resolve) => { release = resolve })
+  await r.heyNandi()
+  assert.equal(r.state.asleep, false)
+  assert.equal(r.vadFrames(), 1, 'the first kept frame waits in the speech detector')
+  assert.equal(await r.engine.sleep('tap'), true)
+  r.vads[0].hold = null
+  release()
+  await settle()
+  assert.equal(r.vadFrames(), 1, 'the other kept frames were dropped, never run')
+  assert.deepEqual(r.speakers[0].played, [CLIP, CHIME], 'the goodnight and the sleep chime only')
+  assert.deepEqual([r.net.scribeSockets.length, r.claude.calls.length], [0, 0])
+  assert.equal(r.state.asleep, true)
+  await r.feed(2, true)
+  assert.equal(r.vadFrames(), 1, 'asleep again: the mic feeds the wake word only')
+  assert.equal(await r.engine.sleep('tap'), false, 'asleep already')
+  assert.deepEqual(r.errors, [])
+})

@@ -2,24 +2,28 @@
 //  engineRig.js  –  the in-page engine on fakes (Node only, never bundled)
 //
 //  A LiveEngine whose page is faked: Web Locks, the mic (the test pushes
-//  10 ms frames), the speech detector, the speaker, fetch + WebSocket
+//  10 ms frames), the speech detector, the wake word, the speaker, fetch + WebSocket
 //  (ElevenLabs tokens and voice, Scribe, Nandi's brain), Claude, the page
 //  timers, site storage. Its messages go through the real liveReduce, as in
 //  the page. Virtual time: feed() moves the clock 0.1 s per batch of ten
 //  frames (the mic worklet's 100 ms batches); idle() runs the page timer
 //  once per virtual second while no audio flows.
+//
+//  sleeps: false (the default here) is Live as it was before it could sleep
+//  (always awake), which engine.test.js checks; engineSleep.test.js passes
+//  true, the page's default.
 // ═══════════════════════════════════════════════════════════
 
 import { initialLive, liveReduce } from '../../../live.js'
 import { LiveEngine } from '../engine.js'
-import { FakeClaude, FakeLocks, FakeNet, FakeSpeaker, FakeTimers, MemoryStorage, fakeMic, fakeVad, frame, madeClips, message, pack, settle } from './fakes.js'
+import { FakeClaude, FakeLocks, FakeNet, FakeSpeaker, FakeTimers, MemoryStorage, fakeMic, fakeVad, fakeWake, frame, madeClips, message, pack, settle } from './fakes.js'
 
 export const BRAIN_URL = 'wss://brain.example.invalid/ws/chat'
 export const LINE = 'Nandi, turn off the lights.'
 export const REPORT = 'Sir, the lights are off.'
 
-export function engineRig({ brain = true, keys = true, voice = true, token = 'jwt-test', locks = null, onMessage = null,
-  storage = null } = {}) {
+export function engineRig({ brain = true, keys = true, voice = true, sleeps = false, wake = true, token = 'jwt-test', locks = null,
+  onMessage = null, storage = null } = {}) {
   const r = {}
   r.t = 1000
   r.clock = () => r.t
@@ -28,8 +32,10 @@ export function engineRig({ brain = true, keys = true, voice = true, token = 'jw
   r.timers = new FakeTimers()
   r.mic = fakeMic()
   r.vads = []
+  r.wakes = []
   r.speakers = []
   r.vadError = null
+  r.wakeError = wake ? null : new Error('the wake word model did not load (hey_nandi.onnx: HTTP 404)')
   r.online = true
   r.token = token
   r.verdicts = new Map([[LINE, { to: 'nandi', kind: 'quick_command', confidence: 0.95, say: 'Okay sir.', command: 'Turn off the lights', lang: 'en' }]])
@@ -52,8 +58,15 @@ export function engineRig({ brain = true, keys = true, voice = true, token = 'jw
       r.vads.push(v)
       return v
     },
+    loadWake: async (opts) => {
+      if (r.wakeError) throw r.wakeError
+      const w = fakeWake()
+      w.opts = opts
+      r.wakes.push(w)
+      return w
+    },
     createSpeaker: () => {
-      const s = new FakeSpeaker()
+      const s = new FakeSpeaker({ onPlay: () => r.vadFrames() })
       r.speakers.push(s)
       return s
     },
@@ -68,13 +81,15 @@ export function engineRig({ brain = true, keys = true, voice = true, token = 'jw
     online: () => r.online,
   }
   r.msgs = []
+  r.levels = []
   r.state = initialLive()
   r.errors = []
   r.engine = new LiveEngine({
-    pack, deps: r.deps, storage: r.storage, voice,
+    pack, deps: r.deps, storage: r.storage, voice, sleeps,
     brain: brain ? { getToken: () => r.token, url: BRAIN_URL, clientId: 'web-test', deviceName: 'Test page' } : null,
     onMessage: (m) => {
-      r.msgs.push(m)
+      if (m.kind === 'level') r.levels.push(m)          // ~8 a second while awake: kept apart from the messages tests read
+      else r.msgs.push(m)
       r.state = liveReduce(r.state, m)
       if (onMessage) onMessage(m)                // the page's client (live.js), when a test gives one
     },
@@ -106,6 +121,15 @@ export function engineRig({ brain = true, keys = true, voice = true, token = 'jw
     await r.feed(speechS, true)
     await r.feed(afterS, false)
   }
+  /** "hey Nandi": the wake word is armed, then a quiet moment, 0.6 s of speech and the quiet after it (where it fires). */
+  r.heyNandi = async () => {
+    r.wakes.at(-1).armed = true
+    await r.feed(0.3, false)
+    await r.feed(0.6, true)
+    await r.feed(0.1, false)
+  }
+  /** Frames the speech detectors were given so far. */
+  r.vadFrames = () => r.vads.reduce((n, v) => n + v.frames, 0)
   r.kinds = (from = 0) => r.msgs.slice(from).map(m => m.type || m.kind)
   r.of = (kind) => r.msgs.filter(m => (m.type || m.kind) === kind)
   return r

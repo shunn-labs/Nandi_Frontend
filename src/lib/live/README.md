@@ -18,6 +18,9 @@ Android app's Kotlin core (`core/live/`, itself a port of the agent's Python,
 | `conductor.js` | modes, judge cascade, talk-over, dictation (Conductor / modes.py) |
 | `tasks.js` | brain-mode task list (TaskList / brain.py) |
 | `reporter.js` | one spoken report at your pause (Reporter / report.py) |
+| `sleeper.js` | asleep / awake: the order of things at a wake and at a sleep, the wake log (Sleeper / sleep.py) |
+| `asleepEars.js` | asleep: the mic feeds only the wake word, keeps 6 s, hands Live the 2 s before "hey Nandi" (AsleepEars / asleep.py) |
+| `chimes.js` | the wake and sleep chimes, made in code (LiveChimes / chime.py) |
 | `brainLink.js` | `/ws/chat` per task, ChatProtocol (BrainLink, ChatProtocol) |
 | `echoCheck.js`, `testRun.js`, `meter.js`, `store.js`, `bus.js` | echo check, test lines, cost meter, records, events |
 | `scheduler.js`, `queue.js` | time and jobs without page timers; Kotlin's Channel |
@@ -48,7 +51,8 @@ Kotlin's `scope.launch`: it starts on a microtask and never leaves a rejected pr
 | Scribe session factory | `(multilang, onMessage) → { connectMs, isClosed, open(signal), send(Uint8Array), commit(), close() }`. URL: `ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, multilang, pack.micRate)`; send `ScribeProtocol.chunkMessage(bytes)`, commit with `chunkMessage(empty, true)`; hand every JSON message to `onMessage`. A page's WebSocket cannot send the `xi-api-key` header, so each session carries a single-use token in its URL instead (`web/scribe.js`: `TokenPool`, `scribeFactory`) |
 | speaker | `{ play(AsyncIterable<Int16Array>, signal) → Promise<boolean>, stop() }`; true = played to the end |
 | TTS | `{ voiceId, model, stream(text, signal) → AsyncIterable<Int16Array> }` at `pack.voiceRate` |
-| clip store | `{ get(path) → Int16Array or null, set(path, pcm) }`, synchronous (`MemoryClipStore`; load saved clips into it at start) |
+| clip store | `{ get(path) → Int16Array or null, set(path, pcm), keys(), delete(path) }`, synchronous (`MemoryClipStore`; load saved clips into it at start). Paths are `<voice>/<model>/<key>_<n>_<text hash>.pcm`: a line reworded in the pack is made again and the old file dropped |
+| wake word (asleep) | `{ feed(frame) → a score when it fires on this 10 ms frame, else null, reset() }` (`web/wake.js` adapts the openWakeWord detector) |
 | judge | `{ lastError, judge(ctx, signal) → Verdict or null, tidy(lines, signal) → Tidy or null, report(facts, signal) → string or null }`. Build each call with `judgeRequest(pack, ctx)` / `tidyRequest(pack, lines)` / `reportRequest(pack, facts)` → `{ model, maxTokens, system, user, schema, effort, thinking }` (one Messages call, system cached, thinking off, the schema as the output format); read the answer with `Verdict.parse(text, ms, tokens)`, `Tidy.parse(text)`, `parseReportSay(text)`; count with `meter.llm({in, out, cache_read, cache_write}, ms)` (ms 0 for reports). A check button can send "Reply with: OK" with 8 max tokens (the agent's `ping`) |
 | executor (no brain) | `PretendExecutor`, or `{ run(command, signal) → Promise<boolean>, cancel() → boolean }` |
 | brain link | `new BrainLink({ url, getToken, clientId, deviceName, connectS: pack.brain.timing.brainConnectS, WebSocket, scheduler })`; `getToken()` is called for every task (null or "" = signed out), then `taskList.setLink(link)` |
@@ -73,6 +77,15 @@ launch(sig => conductor.run(sig), { signal }); ears.start()
 //            if (out.talking != null) conductor.onUserTalking(out.talking); echo.onFrame(out.levelDb, out.talking); ears.feed(out); sched.pump()
 ```
 
+Live that sleeps (the web engine, like the phone) adds `asleepEars = new AsleepEars({ word, prerollMs:
+pack.timing.wakePrerollMs, ownVoiceTailS: pack.timing.ownVoiceTailS, clock })` and `sleeper = new Sleeper({
+conductor, gate, ears, asleepEars, voice, clips: k => clips.pick(k), store, meter, bus, feedAwake, reporter,
+scheduler, signal, onFirstWake, wakeOutcomeS: pack.timing.wakeOutcomeS })` (it sets `conductor.sleeper`), then
+`await sleeper.startAsleep()` instead of `ears.start()`. Per frame, while `asleepEars.asleep`, the frame goes
+only to `asleepEars.feed(frame, voice.speaking)`; a wake it returns goes to `sleeper.wake(w)`, which replays
+the kept audio through `feedAwake` (the gate path above). Buttons: `sleeper.wake(sleeper.wakeNow('tap'))`,
+`sleeper.sleep('tap')`.
+
 ## Bus events (what the panel reads)
 
 `bus.subscribe(fn)` gets flat events `{ kind, seq, ts, ...data }`, the same shape the PC service
@@ -80,7 +93,8 @@ sends, so each one can go straight into `liveReduce` in `../live.js`:
 
 | kind | data |
 |---|---|
-| `state` | `{ mode, speaking, command, draft }` |
+| `state` | `{ mode, speaking, command, draft, asleep }` |
+| `sleep` | `{ asleep, reason, score?, wakes? }`: Live fell asleep (reason start / rule / asked / then / tap …) or woke (word / tap / shortcut …) |
 | `partial` | `{ text }` |
 | `said` | `{ text, how }`, how = voice / clip / error |
 | `line` | `{ id, text, lang, mode, stt_ms, to, what, source, conf?, llm_ms?, tokens?, say?, command? }`; `to: "echo"` clears the partial |
@@ -91,4 +105,7 @@ sends, so each one can go straight into `liveReduce` in `../live.js`:
 
 `state` and `partial` (and any `level` / `meter`) are not kept in `bus.history`. The core does not
 make `listening {on}` or the `{type: hello_ok | control | error}` messages: the adapter that owns the
-microphone and the sign-in sends those to `liveReduce` itself.
+microphone and the sign-in sends those to `liveReduce` itself. The page's engine (`web/engine.js`) also
+sends `hello_ok.asleep` (so a page that opens later knows), and `{ kind: level, db, open }` at most every
+120 ms while awake (Kotlin's level bar): straight to its listeners, never through the bus, and
+`liveReduce` ignores it so the panel does not re-render for it (`client.onLevel(fn)` in `../live.js`).

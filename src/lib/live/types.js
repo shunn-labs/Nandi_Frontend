@@ -110,7 +110,7 @@ export class HeardLine {
 
 /** The judge's answer for one line: who it was for, what kind, the reply. */
 export class Verdict {
-  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}) {
+  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false) {
     this.to = to
     this.kind = kind
     this.confidence = confidence
@@ -119,6 +119,8 @@ export class Verdict {
     this.lang = lang
     this.ms = ms
     this.tokens = tokens
+    /** A device that can sleep: the same line gives a command AND tells Nandi to sleep afterwards. */
+    this.thenSleep = thenSleep
   }
 
   /** The judge's JSON (agent: judge.py), or null when it isn't a JSON object. */
@@ -129,8 +131,14 @@ export class Verdict {
     const c = d.confidence
     const primitive = c !== undefined && (c === null || typeof c !== 'object')
     return new Verdict(s('to', 'unclear'), s('kind', 'none'), primitive ? num(d, 'confidence') : 0,
-      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens)
+      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep))
   }
+}
+
+/** Kotlin `(d["then_sleep"] as? JsonPrimitive)?.booleanOrNull ?: false`: true, or the text "true" in any case. */
+function flag(v) {
+  if (typeof v === 'boolean') return v
+  return typeof v === 'string' && v.toLowerCase() === 'true'
 }
 
 /** A dictated plan, tidied: what is saved and what Nandi reads back. */
@@ -150,7 +158,7 @@ export class Tidy {
 
 /** What the judge is told about one line (agent: judge.Context). render() must match the Python text exactly. */
 export class JudgeContext {
-  constructor({ mode, sinceNandiSpoke = null, nandiLastSaid = '', commandRunning = false, recent = [], line, tasks = null }) {
+  constructor({ mode, sinceNandiSpoke = null, nandiLastSaid = '', commandRunning = false, recent = [], line, tasks = null, canSleep = false }) {
     this.mode = mode
     /** Seconds since Nandi last spoke; null = not recently. */
     this.sinceNandiSpoke = sinceNandiSpoke
@@ -161,6 +169,8 @@ export class JudgeContext {
     this.line = line
     /** Brain mode: the task list in a few words (TaskList.summary); null = the test build. */
     this.tasks = tasks
+    /** A device that can sleep: the judge gets the sleep instructions (not part of render()). */
+    this.canSleep = canSleep
   }
 
   /** Nandi's brain is connected: the judge gets the brain-mode instructions and may answer "status". */
@@ -189,9 +199,15 @@ function request(pack, system, user, schema, maxTokens) {
   return { model: pack.models.judge, maxTokens, system, user, schema, effort: pack.judge.effort, thinking: pack.judge.thinking }
 }
 
-/** One line to judge: the brain-mode instructions when the brain is connected. */
+/**
+ * One line to judge: the brain-mode instructions when the brain is connected; on a device that can
+ * sleep, the sleep versions (kind "sleep" and then_sleep) of either (phone: LiveNet ClaudeJudge).
+ */
 export function judgeRequest(pack, ctx) {
-  const [system, schema] = ctx.brain ? [pack.brain.system, pack.brain.verdictSchema] : [pack.judge.system, pack.judge.verdictSchema]
+  const sl = pack.sleep
+  const [system, schema] = ctx.canSleep && sl != null
+    ? (ctx.brain ? [sl.brainSystem, sl.brainVerdictSchema] : [sl.system, sl.verdictSchema])
+    : ctx.brain ? [pack.brain.system, pack.brain.verdictSchema] : [pack.judge.system, pack.judge.verdictSchema]
   return request(pack, system, ctx.render(), schema, pack.judge.maxTokens)
 }
 

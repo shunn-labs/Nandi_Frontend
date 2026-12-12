@@ -20,6 +20,7 @@ import NotificationCard from './NotificationCard.jsx'
 import Feedback from './Feedback.jsx'
 import ActivityCard, { applyActivity } from './ActivityCard.jsx'
 import LivePanel from './LivePanel.jsx'
+import LivePopup from './desktop/LivePopup.jsx'
 import useVisionBoxes from '../hooks/useVisionBoxes.js'
 import useStageItems, { isImageBox, isLiveBox } from '../hooks/useStageItems.js'
 import { loadRecentConversation } from '../lib/conversationApi.js'
@@ -56,6 +57,7 @@ import { getClientId, getDeviceName } from '../lib/clientId.js'
 import { CHAT_WS } from '../lib/endpoints.js'
 import {
   isDesktop, desktop, desktopContract, appInFront, onDesktopCommand, reportDesktopState, canOpenDesktopSettings, openDesktopSettings,
+  canPopup,
 } from '../lib/desktop.js'
 import { PHASE } from '../lib/voicePhase.js'
 import { filesOf, namePasted } from './Attachment.jsx'
@@ -402,8 +404,11 @@ export default function ChatView({ onLogout }) {
       },
     })
   }
-  const [liveUi, setLiveUi] = useState({ on: false, listening: false, tap: false, error: '' })
+  const [liveUi, setLiveUi] = useState({ on: false, listening: false, asleep: false, tap: false, error: '' })
   const liveOnRef = useRef(false)
+  // The desktop app's Live card (contract 3), and the talk key's wake that waits for Live to start.
+  const popupRef = useRef(null)
+  const wakeWhenReadyRef = useRef(0)          // until when (ms) Live is woken as soon as it listens; 0 = no
   // Settings opened by the Live button because a key is missing: scroll to the Live section.
   const [settingsFocus, setSettingsFocus] = useState('')
   useEffect(() => {
@@ -420,16 +425,37 @@ export default function ChatView({ onLogout }) {
         toast('Live', st.error, 'alert')
       }
       lastError = st.error
-      const next = { on: st.on, listening: st.on && st.conn === 'open' && st.listening, tap: st.on && !!st.tap,
+      const listening = st.on && st.conn === 'open' && st.listening
+      // Started by the talk key: wake it the moment it listens (it starts asleep), and bring up its card.
+      if (wakeWhenReadyRef.current) {
+        if (!st.on || Date.now() > wakeWhenReadyRef.current) wakeWhenReadyRef.current = 0
+        else if (listening) {
+          wakeWhenReadyRef.current = 0
+          if (st.asleep) client.wake('shortcut')
+          popupRef.current?.summon()
+        }
+      }
+      const next = { on: st.on, listening, asleep: listening && !!st.asleep, tap: st.on && !!st.tap,
         error: st.on ? '' : asText(st.error) }
-      setLiveUi(prev => (prev.on === next.on && prev.listening === next.listening && prev.tap === next.tap
-        && prev.error === next.error ? prev : next))
+      setLiveUi(prev => (prev.on === next.on && prev.listening === next.listening && prev.asleep === next.asleep
+        && prev.tap === next.tap && prev.error === next.error ? prev : next))
     })
     // Reloaded while Live was on here: start it again (after one tap if the page may not play sound yet).
     let wasOn = false
     try { wasOn = sessionStorage.getItem(LIVE_KEY) === '1' } catch { /* storage blocked */ }
     if (wasOn) client.resume()
-    return () => { off(); client.dispose() }
+    // What the brain wrote for a Live task (a list, a table, more than its spoken line) comes
+    // back only to Live's own connection: it gets the same Answer card a typed long answer gets.
+    const offAnswer = client.onAnswer(({ id, text }) => {
+      const shown = stripEmotionTag(splitSpeak(text).display).trim()
+      if (!shown) return
+      const reply = {
+        role: 'ai', id: `live-answer-${id}`, text: shown, ts: Date.now(),
+        isError: false, fromServer: true, errors: [], panel: true, feedbackRef: id,
+      }
+      setMessages(prev => (prev.some(m => m.id === reply.id) ? prev : [...prev, reply]))
+    })
+    return () => { off(); offAnswer(); client.dispose() }
   }, [toast])
   // "Tap anywhere to resume Live": the first touch or key on the page starts it.
   useEffect(() => {
@@ -1287,19 +1313,55 @@ export default function ChatView({ onLogout }) {
     chatInputRef.current?.startMic({ spoken: true })
   }, [])
 
-  // Its commands: Live on/off (the tray, Ctrl+Alt+L, `nandi --live`); from an
-  // older app also `wake` and its tray's Speak switch. Anything else is ignored.
+  // The talk key of a contract-3 app (Ctrl+Alt+N, the tray's Talk to Nandi,
+  // `nandi --wake`), which this page answers itself: Live wakes (awake already,
+  // it stays awake) and its card comes up over the other apps. Live off: it
+  // starts, and wakes as soon as it listens. A key missing: the app comes
+  // forward on Settings › Live conversation.
+  const talkKey = useCallback(() => {
+    const client = liveRef.current
+    const st = client.getState()
+    if (st.on && !st.tap) {
+      if (st.conn !== 'open' || !st.listening) {       // still starting: woken as soon as it listens
+        wakeWhenReadyRef.current = Date.now() + 30000
+        return
+      }
+      client.wake('shortcut')
+      popupRef.current?.summon()
+      return
+    }
+    if (liveKeysMissing().length) {
+      desktop?.showMain()
+      setSettingsFocus('live')
+      setSettingsOpen(true)
+      return
+    }
+    wakeWhenReadyRef.current = Date.now() + 30000
+    setLive(true)
+  }, [setLive])
+
+  // Its commands: Live on/off (the tray, Ctrl+Alt+L, `nandi --live`); `wake`
+  // (the app's talk key; an older app's too), `sleep` and an older app's Speak
+  // switch. Anything else is ignored. `wake` from a contract-3 app is talkKey();
+  // from an older app, with Live on it wakes Live (awake already, it stays
+  // awake) and with Live off it is one spoken turn, as before. `sleep` puts Live
+  // to sleep (the talk key never does; 0.3 has no sender for it yet).
   useEffect(() => {
     if (!isDesktop) return undefined
     return onDesktopCommand((c) => {
       switch (c?.command) {
         case 'live': setLive(typeof c.on === 'boolean' ? c.on : !liveRef.current.getState().on); break
-        case 'wake': spokenTurn(); break
+        case 'wake':
+          if (desktopContract >= 3) talkKey()
+          else if (liveRef.current.getState().on) liveRef.current.wake('shortcut')
+          else spokenTurn()
+          break
+        case 'sleep': if (liveRef.current.getState().on) liveRef.current.sleep('shortcut'); break
         case 'speak': changeSpeakFirst(!!c.on); break
         default:
       }
     })
-  }, [setLive, spokenTurn, changeSpeakFirst])
+  }, [setLive, spokenTurn, changeSpeakFirst, talkKey])
 
   // "Keep voice mode on" (a browser) needs two things the desktop app does not:
   // the microphone already allowed — it is never asked for from here — and the
@@ -1375,9 +1437,10 @@ export default function ChatView({ onLogout }) {
     refreshPresence()
   }, [])
 
-  // The tray follows this: its Live switch, and why Live stopped. An older app
-  // (contract 1) also shows its Speak switch, and "paused": this page no longer
-  // listens for "Hey Nandi" there.
+  // The tray follows this: its Live switch, and why Live stopped. A contract-3
+  // app also hears whether Live is asleep, and that this page answers the talk
+  // key itself (talk). An older app (contract 1) also shows its Speak switch,
+  // and "paused": this page no longer listens for "Hey Nandi" there.
   useEffect(() => {
     if (!isDesktop) return
     reportDesktopState({
@@ -1387,9 +1450,10 @@ export default function ChatView({ onLogout }) {
       liveListening: liveUi.listening,
       liveError: liveUi.error,
       liveDown: false,            // Live runs in this page: there is no PC service to be down
+      ...(desktopContract >= 3 ? { liveAsleep: liveUi.asleep, talk: true } : {}),
       ...(desktopContract < 2 ? { paused: true, voice: 'off', phase: null } : {}),
     })
-  }, [connected, speakFirst, liveUi.on, liveUi.listening, liveUi.error])
+  }, [connected, speakFirst, liveUi.on, liveUi.listening, liveUi.error, liveUi.asleep])
 
   const hasItems = items.length > 0
   const narrow = useNarrow()
@@ -1559,6 +1623,7 @@ export default function ChatView({ onLogout }) {
     { label: 'Files', onSelect: () => openConsole('files') },
     { label: 'Scheduled tasks', onSelect: () => openConsole('tasks') },
     { label: 'Routines', onSelect: () => openConsole('routines') },
+    { label: 'Camera events', onSelect: () => openConsole('events') },
     ...(isDesktop ? [] : [voiceItem('Voice mode')]),
     { label: 'Live audio', onSelect: openStreams },
     { label: vision.cameraOn ? 'Stop sharing camera' : 'Share camera', onSelect: vision.toggleCamera },
@@ -1753,7 +1818,7 @@ export default function ChatView({ onLogout }) {
       <TopBar coreState={coreState} menuItems={menuItems} scheme={scheme} onScheme={setScheme} notice={micNotice}
         assistant={keepOn ? { listening: voiceOpen, auto: false, onToggle: toggleListening } : undefined}
         speak={{ on: speakFirst, onToggle: () => changeSpeakFirst(!speakFirst) }}
-        live={{ on: liveUi.on, listening: liveUi.listening, onToggle: toggleLive }} />
+        live={{ on: liveUi.on, listening: liveUi.listening, asleep: liveUi.asleep, onToggle: toggleLive }} />
 
       <main className="screen__main" ref={mainRef}>
         <Core state={coreState} mode={coreMode} dockRef={globeRef}
@@ -1830,6 +1895,7 @@ export default function ChatView({ onLogout }) {
 
         <Toasts toasts={toasts} onDismiss={dismissToast} />
         {liveUi.on && <LivePanel client={liveRef.current} onOff={() => setLive(false)} />}
+        {canPopup && <LivePopup ref={popupRef} client={liveRef.current} items={items} />}
         {ambient && <AmbientClock />}
       </main>
 

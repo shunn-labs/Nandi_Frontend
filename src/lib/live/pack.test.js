@@ -6,7 +6,7 @@ import { parsePack } from './pack.js'
 import { pack, packText, sourceText } from './test/testRig.js'
 
 test('the_hash_is_the_one_source_md_names', () => {
-  const m = /pack hash (\d+)/.exec(sourceText)
+  const m = /pack hash ([0-9a-f]{12})/.exec(sourceText)
   assert.ok(m, 'SOURCE.md names a pack hash')
   assert.equal(pack.hash, m[1])                                   // compared as text, never recomputed
   assert.equal(JSON.parse(packText).hash, m[1])
@@ -25,6 +25,19 @@ test('every_section_the_core_needs_is_there', () => {
   assert.equal(pack.brain.reportSchema.type, 'object')
 })
 
+test('pack_v3_carries_the_sleep_section', () => {
+  assert.equal(pack.version, 3)
+  assert.ok(pack.sleep, 'sleep section')
+  for (const k of ['addendum', 'system', 'brainSystem']) assert.ok(pack.sleep[k].length > 0, k)
+  assert.equal(pack.sleep.verdictSchema.type, 'object')
+  assert.equal(pack.sleep.brainVerdictSchema.type, 'object')
+  assert.ok(pack.timing.wakePrerollMs > 0 && pack.timing.sleepConfirmS > 0 && pack.timing.wakeOutcomeS > 0)
+  assert.ok(pack.thresholds.sleepConf > 0.5 && pack.thresholds.sleepAnswerMaxWords >= 1)
+  assert.ok(pack.words.sleepPhrases.length > 20 && pack.words.sleepFillers.length > 0)
+  for (const key of ['sleep', 'sleep_ask']) assert.ok(pack.clips[key].length >= 1, `clip ${key}`)
+  assert.ok(!pack.clips.sleep.some(l => /clap|ताली/i.test(l)), 'the goodnight line has no clap (no clap on the web)')
+})
+
 test('a_broken_pack_fails_at_once', () => {
   const raw = () => JSON.parse(packText)
   const noHang = raw()
@@ -36,6 +49,9 @@ test('a_broken_pack_fails_at_once', () => {
   const nullNumber = raw()
   nullNumber.thresholds.idle_conf = null
   assert.throws(() => parsePack(nullNumber), /thresholds.idle_conf is not a number/)
+  const brokenSleep = raw()
+  delete brokenSleep.sleep.brain_system
+  assert.throws(() => parsePack(brokenSleep), /missing sleep.brain_system/)
   const emptyClip = raw()
   emptyClip.clips.ok = []
   assert.throws(() => parsePack(emptyClip), /clips.ok has no lines/)

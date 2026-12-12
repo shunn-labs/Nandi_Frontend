@@ -1,12 +1,13 @@
 // The desktop app's bridge as the page sees it (lib/desktop.js): which shell it is (contract 2 has its
-// own Settings window), the state sent for the tray, and the sign-in hand-back. In Node there is no
+// own Settings window, contract 3 the talk key and the pop-up card), the state sent for the tray, the
+// ready call, and the sign-in hand-back. In Node there is no
 // window, so the module's own bridge is absent and every helper is tested with a stand-in.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as desktopMod from './desktop.js'
 import {
-  canOpenDesktopSettings, contractOf, desktopContract, desktopLoginRequest, desktopLoginUrl, hasSettingsWindow, isDesktop,
-  openDesktopSettings, stateReporter,
+  canOpenDesktopSettings, canPopup, contractOf, desktopContract, desktopLoginRequest, desktopLoginUrl, desktopPopup, hasPopup,
+  hasSettingsWindow, isDesktop, openDesktopSettings, readySender, stateReporter, talkShortcut,
 } from './desktop.js'
 
 /** The slim shell's bridge (Nandi_Desktop_Assistant 0.2, src/preload.js), as far as these helpers use it. */
@@ -18,15 +19,50 @@ function slimShell() {
       version: '0.2.0', platform: 'linux', contract: 2,
       openSettings: (section) => calls.push(['openSettings', section]),
       setState: (s) => calls.push(['setState', s]),
+      ready: (...a) => calls.push(['ready', ...a]),
+      // 0.2 answers an old page's pop-up calls with stand-ins that do nothing
+      popup: { show: () => calls.push(['popup.show']), resize: () => {}, hide: () => calls.push(['popup.hide']), focus: () => {} },
     },
   }
 }
 
-test('in a browser: no desktop mode, contract 0, no Settings window to open', () => {
+/** The talk-key shell's bridge (0.3, contract 3): the pop-up card's window as src/preload.js has it. */
+function talkShell() {
+  const calls = []
+  const listeners = new Set()
+  let st = { open: false, visible: false }
+  return {
+    calls,
+    emit: (s) => { st = s; for (const fn of listeners) fn(s) },
+    bridge: {
+      version: '0.3.0', platform: 'linux', contract: 3,
+      shortcuts: { talk: { accelerator: 'Control+Alt+N', label: 'Ctrl+Alt+N', ok: true } },
+      openSettings: (section) => calls.push(['openSettings', section]),
+      setState: (s) => calls.push(['setState', s]),
+      ready: (...a) => calls.push(['ready', ...a]),
+      popup: {
+        show: (h) => calls.push(['show', h]),
+        resize: (h) => calls.push(['resize', h]),
+        hide: () => calls.push(['hide']),
+        focus: () => calls.push(['focus']),
+        state: () => st,
+        onState: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
+      },
+    },
+  }
+}
+
+test('in a browser: no desktop mode, contract 0, no Settings window to open, no pop-up', () => {
   assert.equal(isDesktop, false)
   assert.equal(desktopContract, 0)
   assert.equal(canOpenDesktopSettings, false)
   assert.equal(openDesktopSettings('general'), false)
+  assert.equal(canPopup, false)
+  const popup = desktopPopup()
+  popup.show(120)
+  popup.hide()
+  assert.deepEqual(popup.state(), { open: false, visible: false })
+  assert.equal(typeof popup.onState(() => {}), 'function')
 })
 
 test('the contract: 2 for the slim shell, 1 for the old shells (they name none), 0 without a bridge', () => {
@@ -68,6 +104,70 @@ test('the tray state is merged and sent only when something changed', () => {
     ['setState', { connected: true, live: true, liveListening: true }],
   ])
   stateReporter(null)({ connected: true })                    // a browser: nothing to send, nothing thrown
+})
+
+test('ready: once; a contract-3 shell hears that the page answers the talk key, an older one gets ready() as before', () => {
+  const t = talkShell()
+  const readyT = readySender(t.bridge)
+  readyT()
+  readyT()
+  assert.deepEqual(t.calls, [['ready', { talk: true }]], 'sent once, with talk: true')
+
+  const slim = slimShell()
+  readySender(slim.bridge)()
+  assert.deepEqual(slim.calls, [['ready']], 'contract 2: no argument (its window comes forward on the key)')
+
+  const old = { ready: (...a) => { old.calls.push(a) }, calls: [] }
+  readySender(old)()
+  assert.deepEqual(old.calls, [[]], 'contract 1 too')
+  readySender(null)()                                           // a browser: nothing
+})
+
+test('the talk key: only a contract-3 shell has one, as it registered it', () => {
+  assert.deepEqual(talkShortcut(talkShell().bridge), { label: 'Ctrl+Alt+N', ok: true })
+  assert.deepEqual(talkShortcut({ contract: 3, shortcuts: { talk: { accelerator: 'Control+Alt+N', ok: false } } }),
+    { label: 'Control+Alt+N', ok: false }, 'taken by another app: it says so')
+  assert.equal(talkShortcut(slimShell().bridge), null)
+  assert.equal(talkShortcut({ contract: 3 }), null)
+  assert.equal(talkShortcut(null), null)
+})
+
+test('the pop-up card: only a contract-3 shell moves it; the heights are whole pixels', () => {
+  const t = talkShell()
+  assert.equal(hasPopup(t.bridge), true)
+  const popup = desktopPopup(t.bridge)
+  popup.show(181.2)
+  popup.resize('203.7')
+  popup.resize(undefined)
+  popup.focus()
+  popup.hide()
+  assert.deepEqual(t.calls, [['show', 182], ['resize', 204], ['resize', 0], ['focus'], ['hide']])
+
+  const seen = []
+  const off = popup.onState(s => seen.push(s))
+  t.emit({ open: true, visible: true })
+  assert.deepEqual(popup.state(), { open: true, visible: true })
+  t.emit({ open: true, visible: false, reason: 'closed' })
+  off()
+  t.emit({ open: false, visible: false })
+  assert.deepEqual(seen, [{ open: true, visible: true }, { open: true, visible: false, reason: 'closed' }], 'unsubscribed after off()')
+
+  const slim = slimShell()
+  assert.equal(hasPopup(slim.bridge), false, "0.2's stand-in pop-up is not a card window")
+  const none = desktopPopup(slim.bridge)
+  none.show(120)
+  none.hide()
+  assert.deepEqual(slim.calls, [], 'nothing reaches a contract-2 shell')
+  assert.deepEqual(none.state(), { open: false, visible: false })
+  assert.equal(hasPopup({ contract: 3 }), false, 'no popup object: nothing to call')
+
+  const broken = { contract: 3, popup: { show: () => { throw new Error('gone') }, hide: () => { throw new Error('gone') },
+    state: () => { throw new Error('gone') }, onState: () => { throw new Error('gone') } } }
+  const b = desktopPopup(broken)
+  b.show(100)
+  b.hide()
+  assert.deepEqual(b.state(), { open: false, visible: false }, 'a failing call is swallowed')
+  assert.equal(typeof b.onState(() => {}), 'function')
 })
 
 test('the old voice, pop-up and desktop-settings calls are gone from the page', () => {
