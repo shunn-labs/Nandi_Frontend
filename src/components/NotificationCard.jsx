@@ -1,6 +1,5 @@
 import React, { useState } from 'react'
 import Markdown from './Markdown.jsx'
-import Feedback from './Feedback.jsx'
 import { deliverFile } from '../lib/filesApi.js'
 import { getClientId } from '../lib/clientId.js'
 import { talkOutcomeText } from '../lib/talk.js'
@@ -10,15 +9,12 @@ import { talkOutcomeText } from '../lib/talk.js'
  * result — as a card. Files it came with are opened by asking the brain to
  * show them on this screen (they arrive as a frame or file card).
  *
- * onFeedback(msg, verdict, note) → bool: optional; with it the card ends in a
- * thumbs-up / thumbs-down about this notification (msg.feedback = what was sent).
- *
  * Talk mode: a card Nandi also says out loud somewhere (msg.talkId) has a
  * "Got it" button — onTalkAck(msg) — until the talk is over (msg.talkOutcome,
  * from talk_closed); then one line says how it ended ("Answered on Phone",
  * "Sent to WhatsApp", "Saved for later", or nothing when it was dropped).
  */
-export default function NotificationCard({ msg, onFeedback, onTalkAck }) {
+export default function NotificationCard({ msg, onTalkAck }) {
   const [state, setState] = useState({})
 
   const show = async (id) => {
@@ -60,9 +56,6 @@ export default function NotificationCard({ msg, onFeedback, onTalkAck }) {
         </div>
       )}
       {outcome && <p className="notif__outcome">{outcome}</p>}
-      {onFeedback && msg.notificationId && (
-        <Feedback verdict={msg.feedback} onSend={(verdict, note) => onFeedback(msg, verdict, note)} />
-      )}
     </div>
   )
 }
