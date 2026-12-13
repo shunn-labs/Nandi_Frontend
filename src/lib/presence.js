@@ -39,7 +39,7 @@
 import { isDesktop, windowState, onWindowState } from './desktop.js'
 import { getSpeakFirst } from './voicePrefs.js'
 
-const FEATURES = ['presence', 'speak_flag', 'feedback', 'talk', 'wake_claim']
+const FEATURES = ['presence', 'speak_flag', 'talk', 'wake_claim']
 // A change in one of these sends a frame. Never last_input_s on its own.
 const TRIGGERS = ['visible', 'focused', 'app_front', 'voice', 'can_speak', 'can_listen', 'speak_on', 'listen_on', 'dnd']
 const DEBOUNCE_MS = 2000

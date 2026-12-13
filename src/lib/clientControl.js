@@ -22,12 +22,11 @@
 //  `action`; the few the brain sends with `type` instead are read the same way.
 //
 //  This client also tells the brain about itself, so alerts are spoken by one
-//  device and cards go where the owner is (an older brain ignores all three):
+//  device and cards go where the owner is (an older brain ignores both):
 //    register    gains kind, platform, model, app_version and features
 //    presence    is this screen visible, in use, able to speak (lib/presence.js
 //                decides what and when; it goes out after `registered`, with
 //                every ping, and on a change)
-//    feedback    a thumbs-up / thumbs-down on an answer or a notification
 //
 //  Talk mode (Brain: manager/talk.py). The register frame offers "talk" and
 //  "wake_claim"; `registered` answers with what the brain switched on for this
@@ -113,24 +112,6 @@ export function sendDisplay(frame) {
 
 // Presence frames travel on this socket; presence.js decides what and when.
 setPresenceSender(sendDisplay)
-
-/**
- * A thumbs-up or thumbs-down for the brain to learn from. `ref` is the answer's
- * request id (or turn id), or the notification's id; `kind` 'answer' or
- * 'notification'; `verdict` 'up' or 'down'; `note` what Nandi should do instead.
- * True if it went out. The brain sends no reply, and takes at most 80 characters
- * of ref and 500 of note.
- */
-export function sendFeedback({ ref, kind, verdict, note = '' }) {
-  const target = typeof ref === 'string' ? ref : ''
-  if (!target || target.length > 80) return false
-  try {
-    return sendDisplay({ type: 'feedback', ref: target, kind, verdict, note: String(note || '').slice(0, 500) })
-  } catch (err) {
-    console.warn('[client-ctrl] feedback not sent:', err)
-    return false
-  }
-}
 
 function getToken() {
   return localStorage.getItem('user_token')

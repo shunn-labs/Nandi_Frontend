@@ -81,7 +81,7 @@ function hintFor(state, muted, phase, wakeReady, secondsLeft) {
  * Props:
  *   onTurn({id, user, reply, status, typed})  a finished exchange, for the transcript (`reply` is
  *                                         the shown answer; only its short line was spoken; `id` is
- *                                         the turn's request id at the brain, for feedback on it)
+ *                                         the turn's request id at the brain)
  *                                         (the browser's chat socket never sees voice turns)
  *   onLevel(amplitude)                    Nandi's voice level, many times a second (0..1), for the core
  *   onState(state)                        connecting | listening | thinking | speaking | error

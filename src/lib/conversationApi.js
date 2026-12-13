@@ -39,9 +39,7 @@ export async function loadRecentConversation(limit = LIMIT) {
         const id = `hist-${m.turn_id || ts}-${m.role}-${i}`
         return m.role === 'human'
           ? { role: 'user', id, text: m.content, ts, history: true }
-          // feedbackRef: what a thumbs-up / thumbs-down on this answer points at (its turn).
-          : { role: 'ai', id, text: m.content, ts, history: true, fromServer: true, errors: [], panel: false,
-              feedbackRef: typeof m.turn_id === 'string' ? m.turn_id : '' }
+          : { role: 'ai', id, text: m.content, ts, history: true, fromServer: true, errors: [], panel: false }
       })
   } catch {
     return []
