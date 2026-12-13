@@ -46,6 +46,10 @@ import { arr, asText, bool, jsonObj, str } from './types.js'
 //   → {"query", client_id, device_name, request_id, attachments, stream, speech, mode, lang}
 //   ← progress / delta / speech_delta … then response
 //   → {"type":"cancel","request_id"} · {"type":"ping"} ← {"type":"pong"}
+//   → {"type":"note","request_id","source":"live",client_id,device_name,"lines":[{who,text,lang}]}
+//                                             ← {"type":"noted"} | {"type":"note_error","error"}
+//     (spec L-008: lines Live answered itself, saved in Nandi's conversation; only when the sign-in
+//     answer's features list "notes"; at most 4 lines of 500 characters, no model turn runs)
 
 const isObject = v => v != null && typeof v === 'object' && !Array.isArray(v)
 
@@ -74,6 +78,12 @@ export const ChatProtocol = {
   },
 
   PING: JSON.stringify({ type: 'ping' }),
+
+  /** Lines Live answered itself, to be saved in the conversation: [{ who: owner|nandi, text, lang }], cut to the brain's limits. */
+  note(requestId, lines, clientId, deviceName) {
+    const out = lines.slice(0, 4).map(l => ({ who: l.who, text: String(l.text).slice(0, 500), lang: l.lang || '' }))
+    return JSON.stringify({ type: 'note', request_id: requestId, source: 'live', client_id: clientId, device_name: deviceName, lines: out })
+  },
 
   /**
    * One frame from the brain: { type: authenticated | auth_failed | progress | delta | response | pong | other, … }.
@@ -440,6 +450,29 @@ export class BrainLink {
     } finally {
       this.current = null
       if (s.dead && this.sock !== s) s.close()
+      this.done()
+    }
+  }
+
+  /**
+   * Saves lines Live answered itself into Nandi's conversation (spec L-008), over the connection Live
+   * keeps; nothing waits for the answer. False when the brain can't take notes (an older brain) or can't
+   * be reached: the lines are then simply not saved.
+   */
+  async note(lines, signal) {
+    if (!this.features.includes('notes') || !lines.length) return false
+    let s
+    try {
+      s = await this.acquire(signal)
+    } catch (e) {
+      if (isCancel(e)) throw e
+      return false
+    }
+    try {
+      this.notes = (this.notes || 0) + 1
+      return s.send(ChatProtocol.note(`live-note-${Math.round(this.clock() * 1000)}-${this.notes}`, lines, this.clientId,
+        this.deviceName), this.clock())
+    } finally {
       this.done()
     }
   }

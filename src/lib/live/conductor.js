@@ -128,6 +128,8 @@ export class Conductor {
     this.ownerName = () => ''
     /** The chat with the brain just before this conversation (["owner: …", "nandi: …"], oldest first), set at a wake. */
     this.earlier = []
+    /** (heard, said, lang): a line for Nandi that Haiku answered itself, for Nandi's memory (spec L-008). */
+    this.onExchange = () => {}
     this.lastIgnored = null
     // brain mode
     /** Commands go here, one at a time (null = the test build: pretend commands). */
@@ -542,6 +544,9 @@ export class Conductor {
       else this.clip('ok')
     } else if (v.say) {
       this.say(v.say)
+      if (v.kind === 'chat' || v.kind === 'question') {
+        try { this.onExchange(text, v.say, v.lang) } catch (e) { this.onError(e) }
+      }
     }
     this.done(rec, 'nandi', v.kind, 'judge')
     this.lastActed = rec

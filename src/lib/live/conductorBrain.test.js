@@ -342,3 +342,23 @@ test('the_judge_knows_his_name_and_the_chat_just_before', () => runTest(async (s
   assert.ok(text.includes('\nhis_name: Ravi\n'), text)
   assert.ok(text.includes('earlier_in_chat (before this conversation, oldest first):\nowner: remind me to call the bank\nnandi: Done, reminder at 5.\nrecent:'), text)
 }))
+
+// ── spec L-008: what Haiku answered itself is passed on for Nandi's memory ──
+test('small_talk_haiku_answered_is_passed_on_commands_are_not', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([
+    ['Nandi kaisa hai', v('nandi', 'chat', 0.95, 'बढ़िया! तुम बताओ?', '', 'hi')],
+    ["Nandi what's the capital of Japan", v('nandi', 'question', 0.9, 'Tokyo.', '', 'en')],
+    ['Nandi lights off', vr('', 'Turn off the lights', 'low')],
+    ['Nandi hmm', v('nandi', 'chat', 0.9, '', '', 'en')],
+  ]))
+  brainMode(s, m, clock)
+  const got = []
+  m.c.onExchange = (heardText, said, lang) => got.push([heardText, said, lang])
+  for (const l of ['Nandi kaisa hai', "Nandi what's the capital of Japan", 'Nandi lights off', 'Nandi hmm']) {
+    await m.c.handle(heard(l))
+    clock.advance(3)
+  }
+  await s.advanceUntilIdle()
+  assert.deepEqual(got, [['Nandi kaisa hai', 'बढ़िया! तुम बताओ?', 'hi'], ["Nandi what's the capital of Japan", 'Tokyo.', 'en']])
+}))

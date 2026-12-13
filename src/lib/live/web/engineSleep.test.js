@@ -262,3 +262,19 @@ test('at each wake the judge gets the chat just before (spec L-005), and the nam
     'nandi: Done, reminder set for 5 PM.\nrecent:'), user)
   assert.deepEqual(r.errors, [])
 })
+
+test('small talk goes into Nandi\'s conversation as a note when the brain takes notes (spec L-008)', async () => {
+  const r = await asleep()
+  r.net.brainFeatures = ['speech', 'notes']
+  assert.equal(await r.engine.wake('tap'), true)
+  await r.feed(1)
+  const chat = 'Nandi, kaisa hai?'
+  r.verdicts.set(chat, { to: 'nandi', kind: 'chat', confidence: 0.95, say: '[laughs] बढ़िया! तुम बताओ?', command: '', lang: 'hi' })
+  await r.say(chat)
+  await r.feed(3)
+  const [link] = r.net.brainSockets
+  const notes = link.sent.filter(m => m.type === 'note')
+  assert.equal(notes.length, 1)
+  assert.deepEqual(notes[0].lines, [{ who: 'owner', text: chat, lang: 'hi' }, { who: 'nandi', text: 'बढ़िया! तुम बताओ?', lang: 'hi' }])
+  assert.deepEqual(r.errors, [])
+})

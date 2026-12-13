@@ -80,7 +80,9 @@ desktop app; no PC service is needed.
   quick commands, never the same words twice in a row; a risky command is always named. The saved quick lines
   (goodnight, "yes?", "stopped"…) have 6 to 12 versions each, picked at random and never one of the last two.
 - At each wake the judge also sees the **last few lines of your chat** with Nandi, so "do that again" or a
-  follow-up to the chat makes sense.
+  follow-up to the chat makes sense. The other way round, small talk Live answers by itself is saved in
+  Nandi's conversation (when the brain supports it), so the chat later knows what you said in Live. Room talk
+  and calls are never saved: only lines that were for Nandi.
 
 **Your keys.** Live uses your own ElevenLabs and Anthropic keys. Paste them in **Settings ▸ Live conversation**:
 - **ElevenLabs key:** hearing (Scribe) and the voice.

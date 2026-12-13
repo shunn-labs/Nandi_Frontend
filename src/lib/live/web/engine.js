@@ -59,7 +59,7 @@ import { CancelledError, cancelReason, childController, createScheduler, errMess
 import { Sleeper } from '../sleeper.js'
 import { LiveStore } from '../store.js'
 import { KEEP_TASKS, TaskList } from '../tasks.js'
-import { LiveClips, LiveVoice, MemoryClipStore, PretendExecutor, chunksOf } from '../voice.js'
+import { LiveClips, LiveVoice, MemoryClipStore, PretendExecutor, chunksOf, stripTags } from '../voice.js'
 import { ClaudeJudge } from './judge.js'
 import { LiveKeys, missingText } from './keys.js'
 import { joinPcm } from './pcm.js'
@@ -296,6 +296,15 @@ export class LiveEngine {
     }
     s.voice.onSaid = (text, how) => s.conductor.onSaid(text, how)
     s.conductor.ownerName = () => this.keys.value.name           // what Nandi calls the owner (Live settings)
+    if (this.link) {
+      // small talk Haiku answered itself goes into Nandi's conversation too (spec L-008), in the background
+      s.conductor.onExchange = (heard, said, lang) => {
+        const plain = stripTags(said)
+        if (!plain) return
+        launch(g => this.link.note([{ who: 'owner', text: heard, lang }, { who: 'nandi', text: plain, lang }], g),
+          { signal: sig, onError: this.onError })
+      }
+    }
     if (this.link) {
       s.conductor.tasks = this.taskList                           // brain mode: commands go to Nandi's brain
       s.conductor.reporter = this.reporter
