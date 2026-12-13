@@ -160,7 +160,8 @@ export class Tidy {
 
 /** What the judge is told about one line (agent: judge.Context). render() must match the Python text exactly. */
 export class JudgeContext {
-  constructor({ mode, sinceNandiSpoke = null, nandiLastSaid = '', commandRunning = false, recent = [], line, tasks = null, canSleep = false }) {
+  constructor({ mode, sinceNandiSpoke = null, nandiLastSaid = '', commandRunning = false, recent = [], line, tasks = null, canSleep = false,
+    ownerName = '', earlier = [] }) {
     this.mode = mode
     /** Seconds since Nandi last spoke; null = not recently. */
     this.sinceNandiSpoke = sinceNandiSpoke
@@ -173,6 +174,9 @@ export class JudgeContext {
     this.tasks = tasks
     /** A device that can sleep: the judge gets the sleep instructions (not part of render()). */
     this.canSleep = canSleep
+    /** v5: what Nandi calls the owner ('' = not set), and the chat with the brain before this conversation. */
+    this.ownerName = ownerName
+    this.earlier = earlier
   }
 
   /** Nandi's brain is connected: the judge gets the brain-mode instructions and may answer "status". */
@@ -185,8 +189,12 @@ export class JudgeContext {
       : `${fmt0(this.sinceNandiSpoke)}s ago ("${cpTake(this.nandiLastSaid, 120)}")`
     const recentText = this.recent.slice(-12).join('\n') || '(nothing)'
     const brainText = this.tasks != null ? `brain: connected\ntasks: ${this.tasks}\n` : ''
+    const name = String(this.ownerName || '').trim()
+    const nameText = name ? `his_name: ${cpTake(name, 40)}\n` : ''
+    const earlierText = this.earlier && this.earlier.length
+      ? `earlier_in_chat (before this conversation, oldest first):\n${this.earlier.map(x => cpTake(x, 200)).join('\n')}\n` : ''
     return `mode: ${this.mode}\nnandi_last_spoke: ${spoke}\ncommand_running: ${this.commandRunning ? 'yes' : 'no'}\n` +
-      `${brainText}recent:\n${recentText}\nNEW LINE: "${this.line}"`
+      `${nameText}${brainText}${earlierText}recent:\n${recentText}\nNEW LINE: "${this.line}"`
   }
 }
 

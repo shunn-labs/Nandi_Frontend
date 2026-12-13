@@ -114,7 +114,7 @@ test('clips_longest_picks_the_longest_made', () => {
     store.set(clips.path(key, i), new Int16Array(bytes / 2))
   }
   const picked = clips.longest(LiveEchoCheck.LINES)
-  assert.deepEqual(picked.map(p => p[0]), ["Go on sir, I'm noting it.", 'ठीक है sir, मैं चुप रहूँगा।', 'Done, sir.'])
+  assert.deepEqual(picked.map(p => p[0]), [pack.clips.go_on[1], pack.clips.busy_on[0], pack.clips.done[0]])
   assert.equal(picked[0][1].length, 450)                          // 900 bytes of PCM16
 })
 

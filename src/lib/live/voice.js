@@ -5,8 +5,9 @@
 //                     what it said, so the ears can recognise its own voice
 //                     coming back as echo (agent: mouth/voice.py)
 //    LiveClips        saved quick lines (agent: mouth/clips.py): made once with
-//                     the chosen voice, replayed for free, rotating through the
-//                     variants (itertools.cycle in the agent: no randomness)
+//                     the chosen voice, replayed for free; each time a version
+//                     picked at random, never one of the last two used (spec
+//                     L-007; the page remembers them across visits)
 //    PretendExecutor  the test build's hands (agent: act/pretend.py): shows the
 //                     command, "works" for a few seconds, can be cancelled
 //
@@ -21,8 +22,20 @@
 import { pyStrip } from './pyfmt.js'
 import { Mutex, cancelReason, deferred, errMessage, guard, isCancel, throwIfCancelled } from './scheduler.js'
 
+/** Voice tags such as [laughs] or [sighs] (spec L-005): what the voice model acts out, never shown or spoken as words. */
+const TAG_RE = /\s*\[[a-z][a-z ]{1,24}\]\s*/gi
+
+/** The text without its voice tags. */
+export function stripTags(text) {
+  const s = String(text ?? '')
+  if (!s.includes('[')) return s
+  return s.replace(TAG_RE, ' ').replace(/ {2,}/g, ' ').trim()
+}
+
 export class LiveVoice {
-  constructor({ speaker, tts, clips, meter, echoTailS, clock }) {
+  /** tags: voice tags go to the voice (the pack's persona.voice_tags); otherwise they are taken out first. */
+  constructor({ speaker, tts, clips, meter, echoTailS, clock, tags = false }) {
+    this.tags = tags
     this.speaker = speaker
     this.tts = tts
     this.clips = clips
@@ -66,12 +79,19 @@ export class LiveVoice {
     return this.spoken.length ? this.spoken[this.spoken.length - 1].text : ''
   }
 
+  /** The last n things Nandi said, oldest first. */
+  recentTexts(n) {
+    return this.spoken.slice(-n).map(s => s.text)
+  }
+
   // ── speaking ────────────────────────────────────────────────────────
   /** True if it finished, false if stopped or failed. A cancelled signal stops the speaker. */
   async say(text, signal) {
     const t = pyStrip(text)
-    if (!t) return true
-    return this.play(t, sig => this.tts.stream(t, sig), 'voice', signal)
+    const plain = stripTags(t)
+    if (!plain) return true
+    const forVoice = this.tags ? t : plain                     // shown and remembered (for echo) without tags
+    return this.play(plain, sig => this.tts.stream(forVoice, sig), 'voice', signal)
   }
 
   /** A saved quick line (falls back to the live voice if it isn't made yet). */
@@ -179,11 +199,18 @@ export function textHashHex(text) {
  * (a line changed in the pack is made again; the old one is dropped). Phone: LiveClips, a1100b0.
  */
 export class LiveClips {
-  constructor({ tts, texts, store = new MemoryClipStore() }) {
+  /**
+   * random   () → [0, 1) (tests pass a fixed one)
+   * recent   { get(key) → [version numbers], set(key, list) }: the versions used last, kept by the page
+   *          across visits (default: in memory)
+   */
+  constructor({ tts, texts, store = new MemoryClipStore(), random = Math.random, recent = null }) {
     this.tts = tts
     this.texts = texts
     this.store = store
+    this.random = random
     this.next = new Map()
+    this.recent = recent ?? { get: k => this.next.get(k) ?? [], set: (k, v) => { this.next.set(k, v) } }
   }
 
   dir() {
@@ -261,13 +288,29 @@ export class LiveClips {
       .map(([pcm, k, i]) => [this.texts[k][i], pcm])
   }
 
-  /** [text, audio or null if not made yet], rotating through the variants. */
+  /** [text, audio or null if not made yet]: a version at random, never one of the last two used. */
   pick(key) {
     const variants = this.texts[key]
     if (!variants) return [key, null]
-    const i = this.next.get(key) ?? 0
-    this.next.set(key, (i + 1) % variants.length)
+    const i = this.choose(key, variants.length)
     return [variants[i], this.store.get(this.path(key, i))]
+  }
+
+  choose(key, n) {
+    if (n <= 1) return 0
+    let last = []
+    try {
+      last = (this.recent.get(key) || []).filter(x => Number.isInteger(x) && x >= 0 && x < n)
+    } catch { /* storage blocked: as if nothing was used */ }
+    const avoid = new Set(last.slice(-Math.min(2, n - 1)))
+    const options = []
+    for (let i = 0; i < n; i++) if (!avoid.has(i)) options.push(i)
+    const r = Number(this.random())
+    const i = options[Math.min(options.length - 1, Math.max(0, Math.floor((Number.isFinite(r) ? r : 0) * options.length)))]
+    try {
+      this.recent.set(key, [...last.filter(x => x !== i), i].slice(-2))
+    } catch { /* not kept: fine */ }
+    return i
   }
 }
 

@@ -2,7 +2,8 @@
 //  keys.js  –  the two keys Live needs, and the chosen voice
 //
 //  The app's LiveKeys.kt, for a page: ElevenLabs (hearing and the voice),
-//  Anthropic (the judge and the reports) and an optional ElevenLabs voice ID.
+//  Anthropic (the judge and the reports), an optional ElevenLabs voice ID, and
+//  what Nandi should call the owner (optional; it goes only to the judge).
 //  Pasted once in Settings › Live conversation and kept in this browser's
 //  localStorage for this site only (nandi.live.*): never in the build, never
 //  sent anywhere but to ElevenLabs and Anthropic, never shown in full.
@@ -15,6 +16,12 @@ export const KEY_ITEMS = {
   elevenLabs: 'nandi.live.elevenlabs',
   anthropic: 'nandi.live.anthropic',
   voiceId: 'nandi.live.voice_id',
+  name: 'nandi.live.name',
+}
+
+/** What Nandi calls the owner: one short name, spaces tidied (never sent anywhere but to the judge). */
+export function cleanName(s) {
+  return String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 40)
 }
 
 /** localStorage, or null when the browser blocks site data (touching it can throw). */
@@ -82,11 +89,13 @@ export class LiveKeys {
     const elevenLabs = read(this.storage, KEY_ITEMS.elevenLabs)
     const anthropic = read(this.storage, KEY_ITEMS.anthropic)
     const voiceId = read(this.storage, KEY_ITEMS.voiceId).trim() || this.defaultVoice
-    return { elevenLabs, anthropic, voiceId, missing: missingOf({ elevenLabs, anthropic }) }
+    const name = cleanName(read(this.storage, KEY_ITEMS.name))
+    return { elevenLabs, anthropic, voiceId, name, missing: missingOf({ elevenLabs, anthropic }) }
   }
 
   /** undefined/null leaves a value as it is; "" clears it (the voice goes back to the default). */
-  save({ elevenLabs, anthropic, voiceId } = {}) {
+  save({ elevenLabs, anthropic, voiceId, name } = {}) {
+    if (name != null) write(this.storage, KEY_ITEMS.name, cleanName(name))
     if (elevenLabs != null) write(this.storage, KEY_ITEMS.elevenLabs, cleanKey(elevenLabs))
     if (anthropic != null) write(this.storage, KEY_ITEMS.anthropic, cleanKey(anthropic))
     if (voiceId != null) write(this.storage, KEY_ITEMS.voiceId, cleanKey(voiceId))

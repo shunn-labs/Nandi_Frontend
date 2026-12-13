@@ -210,7 +210,7 @@ test('without_haiku_a_plain_line_still_tells_the_failure', () => runTest(async (
   R.rep.add(R.task({ text: 'camera photo', status: 'error', answer: '', error: 'Camera offline' }))
   R.clock.advance(5.0)
   await R.tick()
-  assert.deepEqual(R.voice.said, ['Sir, 1 done, 1 did not work, see the screen.'])
+  assert.deepEqual(R.voice.said, ['1 done, 1 did not work, see the screen.'])
 }))
 
 test('fallback_in_hindi_and_when_asked', () => {
@@ -218,9 +218,9 @@ test('fallback_in_hindi_and_when_asked', () => {
   done.status = 'done'
   const bad = new LiveTask('2', 'b', 'b', 'hi')
   bad.status = 'error'
-  assert.equal(Reporter.fallback([done, bad], 'hi', false, 1), 'Sir, 1 काम हो गए, 1 में problem आया, screen देखिए, 1 अभी बाकी हैं।')
-  assert.equal(Reporter.fallback([], 'hi', true, 0), 'Sir, अभी कोई काम नहीं चल रहा।')
-  assert.equal(Reporter.fallback([], 'en', true, 0), 'Sir, nothing is running.')
+  assert.equal(Reporter.fallback([done, bad], 'hi', false, 1), '1 काम हो गए, 1 में problem आया, screen देखो, 1 अभी बाकी हैं।')
+  assert.equal(Reporter.fallback([], 'hi', true, 0), 'अभी कोई काम नहीं चल रहा।')
+  assert.equal(Reporter.fallback([], 'en', true, 0), 'Nothing is running.')
 })
 
 test('a_talked_over_report_is_told_once_more_then_left_on_the_screen', () => runTest(async (s) => {
@@ -273,7 +273,7 @@ test('an_allow_card_is_said_once', () => runTest(async (s) => {
   R.clock.advance(bt.reportQuietS + 0.1)
   assert.equal(R.due(), true)                                     // no batching wait for a card
   await R.tick()
-  assert.deepEqual(R.voice.said, ['Sir, I need your OK on the screen: Allow Nandi to control the PC?'])
+  assert.deepEqual(R.voice.said, ['I need your OK on the screen: Allow Nandi to control the PC?'])
   assert.equal(R.due(), false)
 }))
 
@@ -306,3 +306,19 @@ test('facts_text_matches_python_for_hindi_too', () => {
     '{\n "lang": "hi",\n "asked_for_status": true,\n "finished": [],\n "running": [\n  "सोलर रिपोर्ट बनाओ"\n ],\n' +
     ' "waiting": [\n  "what time is it"\n ]\n}')
 })
+
+test('the_report_knows_his_name_when_it_is_set', () => runTest(async (s) => {
+  const R = r(s)
+  R.rep.ownerName = () => 'Ravi'
+  R.rep.add(R.task({ text: 'lights off' }))
+  R.rep.add(R.task({ text: 'camera photo', status: 'error', answer: '', error: 'Camera offline' }))
+  R.clock.advance(5.0)
+  await R.tick()
+  assert.equal(R.judge.facts[0].his_name, 'Ravi')
+  const R2 = r(s)
+  R2.rep.add(R2.task({ text: 'lights off' }))
+  R2.rep.add(R2.task({ text: 'camera photo', status: 'error', answer: '', error: 'Camera offline' }))
+  R2.clock.advance(5.0)
+  await R2.tick()
+  assert.ok(!('his_name' in R2.judge.facts[0]), 'not set: not sent')
+}))

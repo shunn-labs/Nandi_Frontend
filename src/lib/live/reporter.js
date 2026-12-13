@@ -32,7 +32,9 @@ import { RUNNING } from './tasks.js'
 import { liveData } from './types.js'
 
 export class Reporter {
-  constructor({ voice, judge, tasks, timing, needsYouText, clock, signal, onError, onTold = () => {} }) {
+  constructor({ voice, judge, tasks, timing, needsYouText, clock, signal, onError, onTold = () => {}, ownerName = () => '' }) {
+    /** () → what Nandi calls the owner ('' = not set): the report may use it now and then. */
+    this.ownerName = ownerName
     this.voice = voice
     this.judge = judge
     this.tasks = tasks
@@ -159,8 +161,10 @@ export class Reporter {
     if (this.asleep) return Reporter.plain(batch, lang)
     const running = this.tasks.tasks.filter(t => RUNNING.has(t.status)).map(t => t.text)
     const waiting = this.tasks.tasks.filter(t => t.status === 'waiting').map(t => t.text)
+    const name = String(this.ownerName() || '').trim()
     const facts = liveData({
       lang,
+      ...(name ? { his_name: name.slice(0, 40) } : {}),
       asked_for_status: asked,
       finished: batch.map(t => liveData({ asked: t.text, result: t.status, brain_said: t.answer, error: t.error })),
       running,
@@ -193,14 +197,15 @@ export class Reporter {
         bad > 0 ? `${bad} did not work, see the screen` : null,
         openCount > 0 ? `${openCount} still open` : null,
       ].filter(x => x != null)
-      return `Sir, ${parts.join(', ') || 'nothing is running'}.`
+      const s = parts.join(', ') || 'nothing is running'
+      return `${s.charAt(0).toUpperCase()}${s.slice(1)}.`
     }
     const parts = [
       ok > 0 ? `${ok} काम हो गए` : null,
-      bad > 0 ? `${bad} में problem आया, screen देखिए` : null,
+      bad > 0 ? `${bad} में problem आया, screen देखो` : null,
       openCount > 0 ? `${openCount} अभी बाकी हैं` : null,
     ].filter(x => x != null)
     const body = parts.join(', ') || (asked ? 'अभी कोई काम नहीं चल रहा' : 'सब हो गया')
-    return `Sir, ${body}।`
+    return `${body}।`
   }
 }

@@ -170,6 +170,7 @@ export class FakeVoice {
   overlaps() { return this.overlap }
   textsBetween() { return [...this.echoTexts] }
   lastText() { return this.said.length ? this.said[this.said.length - 1] : '' }
+  recentTexts(n) { return this.said.slice(-n) }
   stop() { this.stopped++; this.speaking = false }
   async say(text) { this.said.push(text); return true }
   async clip(key) { this.clips.push(key); return true }

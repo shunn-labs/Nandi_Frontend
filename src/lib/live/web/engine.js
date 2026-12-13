@@ -116,8 +116,10 @@ export class LiveEngine {
    * deps        the page: { locks, openMic, loadVad, loadWake?, createSpeaker, clips, WebSocket, fetch, loadSdk?,
    *             judgeClient?, setTimer, clearTimer, setRepeat, clearRepeat, online }
    * storage     localStorage (keys, meter, day logs, task records), or a fake
-   * brain       { getToken, url, clientId, deviceName } – commands go to Nandi's brain; null = the
-   *             test build's pretend commands (the lab)
+   * brain       { getToken, url, clientId, deviceName, recentChat? } – commands go to Nandi's brain; null =
+   *             the test build's pretend commands (the lab). recentChat(n) → [{ who: owner|nandi, text }]:
+   *             the chat's last lines, read at each wake for the judge
+   *             (deps.random: the quick lines' chooser, Math.random by default)
    * voice       false = Live never speaks (the lab's pipeline mode: no voice credits)
    * sleeps      true (default) = Live starts asleep and wakes on "hey Nandi" (deps.loadWake) or wake();
    *             false = always awake, as before (the lab's pipeline mode)
@@ -152,7 +154,10 @@ export class LiveEngine {
     this.offBus = this.bus.subscribe((ev) => {
       if (ev.kind === 'sleep' && this.link) {                     // the kept brain connection: awake only
         if (ev.asleep) this.link.keep(false)
-        else this.link.warm()
+        else {
+          this.link.warm()
+          this.loadEarlier()                                      // the chat just before this conversation (L-005)
+        }
       }
       this.send(ev)
     })
@@ -166,7 +171,7 @@ export class LiveEngine {
     this.reporter = new Reporter({
       voice: () => (this.session ? this.session.voice : null), judge: () => (this.session ? this.session.judge : null),
       tasks: this.taskList, timing: pack.brain.timing, needsYouText: pack.brain.needsYou, clock,
-      signal: this.root.signal, onError, onTold: batch => this.spoken(batch),
+      signal: this.root.signal, onError, onTold: batch => this.spoken(batch), ownerName: () => this.keys.value.name,
     })
     this.link = null
     if (brain) {
@@ -267,8 +272,10 @@ export class LiveEngine {
       ? new ElevenTts({ key: s.keys.elevenLabs, voiceId: s.keys.voiceId, pack, meter: this.meter, onNotice: t => this.notice(t),
         fetch: deps.fetch, now: clock, setTimer: deps.setTimer, clearTimer: deps.clearTimer })
       : SILENT_TTS
-    s.clips = new LiveClips({ tts: s.tts, texts: pack.clips, store: this.clipStore })
-    s.voice = new LiveVoice({ speaker: s.speaker, tts: s.tts, clips: s.clips, meter: this.meter, echoTailS: pack.timing.echoTailS, clock })
+    s.clips = new LiveClips({ tts: s.tts, texts: pack.clips, store: this.clipStore, random: deps.random || Math.random,
+      recent: clipMemory(this.storage) })
+    s.voice = new LiveVoice({ speaker: s.speaker, tts: s.tts, clips: s.clips, meter: this.meter, echoTailS: pack.timing.echoTailS, clock,
+      tags: pack.persona.voiceTags })
     s.judge = new ClaudeJudge({ apiKey: s.keys.anthropic, pack, meter: this.meter,
       client: deps.judgeClient ? deps.judgeClient(s.keys.anthropic) : null, loadSdk: deps.loadSdk, now: clock })
     s.executor = new PretendExecutor(pack.timing.pretendWorkS, (st, cmd) => this.bus.emit('command', { state: st, command: cmd }),
@@ -288,6 +295,7 @@ export class LiveEngine {
       s.conductor.onVoiceChange(speaking)
     }
     s.voice.onSaid = (text, how) => s.conductor.onSaid(text, how)
+    s.conductor.ownerName = () => this.keys.value.name           // what Nandi calls the owner (Live settings)
     if (this.link) {
       s.conductor.tasks = this.taskList                           // brain mode: commands go to Nandi's brain
       s.conductor.reporter = this.reporter
@@ -312,6 +320,7 @@ export class LiveEngine {
   sleeperVoice(s) {
     return {
       playPcm: (text, pcm, signal) => s.voice.playPcm(text, pcm, signal),
+      say: (text, signal) => s.voice.say(text, signal),
       sound: async (pcm, signal) => {
         if (pcm === s.chimes.wake) {
           await this.replayed(s, signal)
@@ -360,7 +369,10 @@ export class LiveEngine {
     if (this.link) {
       this.reporter.enabled = true
       this.refreshLink()
-      if (!s.sleeper) this.link.warm()               // always awake (the lab): kept from now on
+      if (!s.sleeper) {                              // always awake (the lab): kept from now on
+        this.link.warm()
+        this.loadEarlier()
+      }
     }
     const where = this.link ? "commands go to Nandi's brain" : 'commands are pretend (no brain)'
     if (s.sleeper) {
@@ -621,6 +633,28 @@ export class LiveEngine {
     }
   }
 
+  // ── the chat before this conversation (spec L-005) ───────────────────
+  /**
+   * The last persona.recent_chat_lines lines of the conversation with the brain (the chat page's too), for
+   * the judge: at each wake, so Nandi knows what was just talked about. Nothing when the brain can't say.
+   */
+  loadEarlier() {
+    const n = this.pack.persona.recentChatLines
+    const get = this.brainOpts && this.brainOpts.recentChat
+    if (!n || typeof get !== 'function') return
+    Promise.resolve()
+      .then(() => get(n))
+      .then((lines) => {
+        const s = this.session
+        if (!s || !Array.isArray(lines)) return
+        s.conductor.earlier = lines
+          .filter(l => l && (l.who === 'owner' || l.who === 'nandi') && String(l.text || '').trim())
+          .slice(-n)
+          .map(l => `${l.who}: ${String(l.text).trim()}`)
+      })
+      .catch(() => {})                               // the judge simply goes without
+  }
+
   // ── speed marks ─────────────────────────────────────────────────────
   /** A task ended: how long from your last word to the brain, and the brain's own time. */
   timed(t) {
@@ -736,6 +770,31 @@ export class LiveEngine {
     const made = await s.clips.ensure({ onError: t => this.notice(t), signal })
     this.notice(`Made ${made} of ${missing} saved quick lines with the voice (one-time cost)` +
       (made < missing ? ' — the rest will be spoken live' : ''))
+  }
+}
+
+/**
+ * The quick-line versions used last (spec L-007), kept in this browser so a reload doesn't repeat them:
+ * nandi.live.clip_recent = {"<kind>": [n, …]}. Null (in memory) when the browser keeps no site data.
+ */
+export function clipMemory(storage) {
+  if (!storage) return null
+  const KEY = 'nandi.live.clip_recent'
+  const all = () => {
+    try {
+      const o = JSON.parse(storage.getItem(KEY) || '{}')
+      return o && typeof o === 'object' && !Array.isArray(o) ? o : {}
+    } catch {
+      return {}
+    }
+  }
+  return {
+    get: k => (Array.isArray(all()[k]) ? all()[k] : []),
+    set: (k, v) => {
+      const o = all()
+      o[k] = v
+      try { storage.setItem(KEY, JSON.stringify(o)) } catch { /* full or blocked: not kept */ }
+    },
   }
 }
 

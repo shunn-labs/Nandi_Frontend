@@ -20,7 +20,7 @@ test('the_stamp_is_right_for_the_content_and_the_lock', () => {
 })
 
 test('the_stamp_rule_sees_any_change_and_only_rewrites_the_stamp', () => {
-  const edited = packText.replace('"pack_version": 4', '"pack_version": 5')
+  const edited = packText.replace(/"pack_version": \d+/, '"pack_version": 99')
   assert.notEqual(stamp(edited), stamp(packText))
   const fixed = restamped(edited)
   assert.equal(storedStamp(fixed), stamp(edited))
@@ -76,7 +76,7 @@ test('a_broken_pack_fails_at_once', () => {
 })
 
 test('pack_v4_carries_hold_by_risk_and_the_link_ping', () => {
-  assert.equal(pack.version, 4)
+  assert.ok(pack.version >= 4)
   assert.equal(pack.timing.holdLowS, 0)
   assert.ok(pack.timing.holdS > pack.timing.holdLowS)
   const bt = pack.brain.timing
@@ -106,4 +106,42 @@ test('pack_v4_carries_hold_by_risk_and_the_link_ping', () => {
   assert.equal(p.brain.timing.linkPongS, 10)
   assert.deepEqual([p.brain.timing.linkFreshS, p.brain.timing.linkCheckS], [5, 1.5])
   assert.deepEqual(p.words.risky, [])
+})
+
+test('pack_v5_one_personality_in_every_prompt_and_no_sir', () => {
+  assert.equal(pack.version, 5)
+  const persona = pack.persona.text
+  assert.ok(persona.startsWith("Nandi's voice: you talk with him like a close friend"))
+  assert.equal(pack.persona.voiceTags, true)
+  assert.equal(pack.persona.recentChatLines, 6)
+  for (const [name, system] of Object.entries({ judge: pack.judge.system, brain: pack.brain.system, sleep: pack.sleep.system,
+    sleepBrain: pack.sleep.brainSystem, report: pack.brain.reportSystem, tidy: pack.judge.tidySystem })) {
+    assert.ok(system.includes(persona), `${name} carries the persona word for word`)
+    assert.ok(!/Jarvis/.test(system), `${name}: no Jarvis`)
+    assert.ok(!/sir\b/i.test(system.split(persona).join('')), `${name}: no "sir" outside the persona's own rule`)
+    assert.ok(!system.includes('There is no wake word'), name)
+  }
+  assert.ok(!pack.sleep.addendum.includes('clap'))
+  for (const t of Object.values(pack.brain.needsYou)) assert.ok(!/sir\b/i.test(t))
+})
+
+test('pack_v5_quick_lines_have_6_to_12_versions_and_never_say_the_wake_word', () => {
+  for (const [key, lines] of Object.entries(pack.clips)) {
+    assert.ok(lines.length >= 6 && lines.length <= 12, `${key}: ${lines.length} versions`)
+    assert.equal(new Set(lines).size, lines.length, `${key}: all different`)
+    for (const l of lines) {
+      assert.ok(!/sir\b/i.test(l), l)
+      assert.ok(!/nandi|नंदी/i.test(l), `${l}: Nandi's own voice must never say its wake word`)
+      assert.ok(!/clap|ताली/i.test(l), l)
+    }
+  }
+  assert.ok(pack.timing.ackBurstS > 0 && pack.thresholds.ackRepeatLines >= 1)
+  const old = JSON.parse(packText)
+  delete old.persona
+  delete old.timing.ack_burst_s
+  delete old.thresholds.ack_repeat_lines
+  const p = parsePack(old)
+  assert.deepEqual(p.persona, { text: '', voiceTags: false, recentChatLines: 0 })
+  assert.equal(p.timing.ackBurstS, 0)
+  assert.equal(p.thresholds.ackRepeatLines, 0)
 })

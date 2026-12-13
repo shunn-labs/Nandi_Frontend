@@ -169,3 +169,14 @@ test('an empty body is an empty line', async () => {
   const fetch = async () => ({ ok: true, status: 200, body: bodyOf([]) })
   assert.deepEqual(await all(tts(fetch).t.stream('x')), [])
 })
+
+test('voice tags go to v4 Turbo, never to the Flash fallback (it would read them aloud)', async () => {
+  const net = new FakeNet()
+  const { t } = tts(net.fetch)
+  await all(t.stream('[laughs] Haha, okay.'))
+  net.ttsStatus.set('eleven_v4_turbo', 403)
+  await all(t.stream('[sighs] Long day, huh?'))
+  const bodies = net.ttsRequests.map(q => q.body)
+  assert.equal(bodies[0].inputs[0].text, '[laughs] Haha, okay.')
+  assert.deepEqual(bodies.at(-1), { text: 'Long day, huh?', model_id: 'eleven_flash_v2_5' })
+})
