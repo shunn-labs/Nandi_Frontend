@@ -88,6 +88,7 @@ const UI_ACTIONS = new Set([
   'close_cards',   // "remove this image" — the brain's screen__close tool (ChatView resolves it)
   'navigate', 'ui_set',   // the brain driving this app (ChatView applies them)
   'talk_say', 'talk_cancel', 'talk_closed',   // talk mode (ChatView → lib/talk.js)
+  'show_secret',   // a key's value after his Allow tap: SecretCard, never a chat message
 ])
 const uiListeners = new Set()
 
@@ -296,6 +297,9 @@ function connect() {
       client_id: clientId,
       device_name: getDeviceName(),
       token,
+      // "secret": this screen can show a key's value on a card of its own (SecretCard: copy,
+      // hides itself, never kept, never spoken). Only such sockets get show_secret.
+      capabilities: ['screen', 'audio', 'secret'],
     }))
   }
 
