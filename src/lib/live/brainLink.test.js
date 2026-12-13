@@ -480,3 +480,35 @@ test('kept: the sign-in at the wake is shared, never doubled', async () => {
   assert.equal(server.requestCount, 1)
   assert.equal(b.of('auth').length, 1)
 })
+
+// ── spec L-008: Live's own small talk into Nandi's conversation ─────────
+test('notes: sent over the kept connection only when the brain takes them, cut to its limits', async () => {
+  up()
+  const old = loggingBrain({ features: ['speech'] })
+  server.enqueue(old.make())
+  const a = keptRig()
+  a.l.warm()
+  await until(() => a.l.sock != null)
+  assert.equal(await a.l.note([{ who: 'owner', text: 'kaisa hai?', lang: 'hi' }]), false, 'an older brain: nothing sent')
+  await settle()
+  assert.equal(old.of('note').length, 0)
+
+  const b = loggingBrain({ features: ['speech', 'notes'] })
+  server.enqueue(b.make())
+  const k = keptRig()
+  k.l.warm()
+  await until(() => k.l.sock != null)
+  const lines = [{ who: 'owner', text: 'kaisa hai?', lang: 'hi' }, { who: 'nandi', text: 'x'.repeat(600), lang: 'hi' },
+    { who: 'owner', text: '3' }, { who: 'nandi', text: '4' }, { who: 'owner', text: '5' }]
+  assert.equal(await k.l.note(lines), true)
+  await until(() => b.of('note').length === 1)
+  const n = b.of('note')[0].o
+  assert.equal(n.source, 'live')
+  assert.equal(n.client_id, 'c')
+  assert.equal(n.lines.length, 4)
+  assert.equal(n.lines[1].text.length, 500)
+  assert.deepEqual(n.lines[0], { who: 'owner', text: 'kaisa hai?', lang: 'hi' })
+  assert.ok(n.request_id.startsWith('live-note-'))
+  assert.equal(server.requestCount, 2, 'no new connection for a note')
+  assert.equal((await k.l.run(task('lights off'), () => {})).status, 'ok', 'a task after a note still gets its own answer')
+})
