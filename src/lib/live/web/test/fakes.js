@@ -251,6 +251,7 @@ export class FakeNet {
     this.brainAnswer = 'auto'          // auto | hold
     this.brainSpeech = 'Sir, the lights are off.'
     this.held = []                     // brain queries the test answers by hand
+    this.brainPongs = true             // the brain answers a ping (its reader does, even mid-task)
     const net = this
     this.fetch = async (url, init = {}) => net.onFetch(String(url), init)
     this.WebSocket = class FakeWebSocket {
@@ -333,6 +334,10 @@ export class FakeNet {
     }
     if (m.type === 'cancel') {
       queueMicrotask(() => ws.recv({ type: 'response', request_id: m.request_id, response: '', status: 'cancelled' }))
+      return
+    }
+    if (m.type === 'ping') {
+      if (this.brainPongs) queueMicrotask(() => ws.recv({ type: 'pong' }))
       return
     }
     if (m.query) {

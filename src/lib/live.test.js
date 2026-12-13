@@ -430,3 +430,12 @@ test('only the last lines and tasks are kept', () => {
   assert.equal(s.tasks.length, 12)
   assert.equal(s.tasks[0].id, 't19')
 })
+
+test('the timing marks reach the panel (spec L-004)', () => {
+  let s = initialLive()
+  assert.equal(s.speed, null)
+  s = liveReduce(s, { kind: 'speed', start: 1400, brain: 2100, speak: null, n: 3 })
+  assert.deepEqual(s.speed, { start: 1400, brain: 2100, speak: null, n: 3 })
+  s = liveReduce(s, { kind: 'speed', start: 'x', n: '2' })
+  assert.deepEqual(s.speed, { start: null, brain: null, speak: null, n: 2 })
+})

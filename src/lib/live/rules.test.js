@@ -11,7 +11,7 @@ import { cases, pack, packText } from './test/testRig.js'
 const rules = new LiveRules(pack.words, pack.thresholds)
 
 test('pack_reads_the_agents_numbers', () => {
-  assert.equal(pack.version, 3)                                   // 3: the sleep section (2026-12-11)
+  assert.equal(pack.version, 4)                                   // 3: the sleep section (2026-12-11); 4: risk + link ping (2026-12-14)
   assert.equal(pack.hash.length, 12)
   assert.equal(pack.models.stt, 'scribe_v3_live')
   assert.equal(pack.models.judge, 'claude-haiku-5-5')
@@ -122,4 +122,12 @@ test('verdict_and_tidy_parse', () => {
   assert.equal(missing.lang, 'en')
   const t = Tidy.parse('{"title":"Tomorrow","points":["gym","review"],"say":"Sir, 2 points."}')
   assert.deepEqual(t.points, ['gym', 'review'])
+})
+
+test('risky_commands_by_the_pack_word_list', () => {
+  const r = new LiveRules(pack.words, pack.thresholds)
+  for (const c of ['Call Papa', "Send Rahul a WhatsApp: I'm running late", 'Delete the file report.pdf', 'Shut down the PC',
+    'Pay the electricity bill', 'Email the budget to Amit', 'Restart my laptop']) assert.ok(r.isRisky(c), c)
+  for (const c of ['Turn off the lights', 'What will the weather be like tomorrow?', 'Set an alarm for 06:00 tomorrow',
+    'Play some music', 'Open YouTube', 'Set the volume to 30']) assert.ok(!r.isRisky(c), c)
 })

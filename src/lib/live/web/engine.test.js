@@ -29,7 +29,9 @@ test('a spoken command, as the panel sees it: heard, judged, "Okay sir", the bra
     'state', 'task', 'line',        // talking mode; the task (waiting); the line, judged
     'state', 'said', 'state',       // "Okay sir." in the voice
     'task', 'task',                 // 2 s later to the brain (running), its answer (done)
+    'speed',                        // the speed marks: your last word → sent, sent → result
     'answer',                       // what it wrote to be shown (more than its spoken line): the page's card
+    'speed',                        // result → spoken
     'state', 'said', 'state',       // the brain's own spoken line, at your pause
     'task',                         // told
   ])
@@ -58,13 +60,18 @@ test('a spoken command, as the panel sees it: heard, judged, "Okay sir", the bra
   assert.deepEqual(r.speakers[0].played, [4800, 4800])
   assert.equal(r.claude.calls.length, 1, 'one judge call; one result with the brain\'s own line needs no report call')
   assert.equal(r.claude.calls[0].params.system[0].text, pack.brain.system)
-  const [check, task] = r.net.brainSockets
-  assert.equal(check.url, BRAIN_URL)
-  assert.deepEqual(check.sent, [{ type: 'auth', token: 'jwt-test' }], 'the sign-in check at start')
-  assert.deepEqual(task.sent, [{ type: 'auth', token: 'jwt-test' }, {
+  assert.equal(r.net.brainSockets.length, 1, 'one kept connection: signed in at start, the task goes over it (L-002)')
+  const [kept] = r.net.brainSockets
+  assert.equal(kept.url, BRAIN_URL)
+  assert.deepEqual(kept.sent, [{ type: 'auth', token: 'jwt-test' }, {
     query: 'Turn off the lights\n\n(His exact words: "Nandi, turn off the lights.")', client_id: 'web-test', device_name: 'Test page',
     request_id: running.id, attachments: [], stream: false, speech: true, mode: 'voice', lang: 'en',
   }])
+  const speed = r.of('speed').at(-1)
+  assert.equal(speed.n, 1)
+  assert.ok(speed.start >= pack.timing.holdS * 1000, `a verdict without "risk" is held (${speed.start} ms)`)
+  assert.equal(typeof speed.brain, 'number')
+  assert.equal(typeof speed.speak, 'number')
 
   r.engine.stop()
   assert.deepEqual(r.kinds(r.msgs.length - 3), ['control', 'listening', 'notice'])
@@ -81,30 +88,29 @@ test('a spoken command, as the panel sees it: heard, judged, "Okay sir", the bra
   assert.equal(r.timers.repeats.size, 0, 'nothing open: the page timer stops')
 })
 
-test('Off during the hold: the task still goes to the brain on the page timer; its result waits for Live to be on again', async () => {
+test('Off during the hold drops the task: nothing goes to the brain, nothing is spoken after On (L-001)', async () => {
   const r = engineRig()
   await r.engine.start()
   await r.say(LINE)
   assert.equal(r.of('task').at(-1).status, 'waiting')
   r.engine.stop()
   const after = r.msgs.length
-  assert.equal(r.timers.repeats.size, 1)
-  assert.equal([...r.timers.repeats.values()][0].ms, IDLE_PUMP_MS)
-  await r.idle(3)                                                // no audio now: only the page timer moves time
-  assert.deepEqual(r.of('task').slice(-2).map(t => t.status), ['running', 'done'])
+  const dropped = r.of('task').at(-1)
+  assert.deepEqual([dropped.status, dropped.error, dropped.told], ['cancelled', 'Live was turned off before it started', true])
+  assert.ok(r.of('notice').some(n => n.text === 'Dropped 1 command not sent yet'))
+  await r.idle(3)
+  assert.equal(r.net.brainSockets.flatMap(s => s.sent).some(m => m.query), false, 'never sent')
   assert.equal(r.msgs.slice(after).some(m => m.kind === 'said'), false, 'nothing is spoken while Live is off')
-  assert.equal(r.speakers[0].played.length, 1, 'only the "Okay sir"')
   await r.idle(1)
   assert.equal(r.timers.repeats.size, 0, 'no task open any more: the page timer stops')
 
   assert.deepEqual(await r.engine.start(), { ok: true })
-  assert.equal(r.msgs.filter(m => m.type === 'hello_ok').at(-1).tasks.at(-1).status, 'done', 'a new hello carries the task')
   await r.feed(3)
-  assert.deepEqual(r.of('said').at(-1).text, r.net.brainSpeech, 'told at the first pause after Live is on again')
-  assert.deepEqual(r.speakers[1].played, [4800])
+  assert.equal(r.of('said').length, 1, 'only the old "Okay sir": nothing from before is told after On')
+  assert.deepEqual(r.speakers[1].played, [])
 })
 
-test('Off while the brain works: the answer still arrives, and the page timer runs until it has', async () => {
+test('Off while the brain works: it finishes quietly, its result is a card on the screen and never spoken (L-001)', async () => {
   const r = engineRig()
   r.net.brainAnswer = 'hold'
   await r.engine.start()
@@ -117,10 +123,19 @@ test('Off while the brain works: the answer still arrives, and the page timer ru
   assert.equal(r.timers.repeats.size, 1, 'a task is open: the timer keeps running')
   r.net.held[0].answer()
   await settle()
-  assert.equal(r.of('task').at(-1).status, 'done')
+  const done = r.of('task').at(-1)
+  assert.deepEqual([done.status, done.told], ['done', true])
   assert.equal(r.state.tasks[0].status, 'done')
+  const card = r.of('answer').at(-1)
+  assert.deepEqual([card.id, card.text], [done.id, 'Lights off.'], 'the screen gets the result')
+  await settle(1)
+  assert.equal(r.net.brainSockets.every(s => s.readyState === 3), true, 'the kept connection is let go once the task is done')
   await r.idle(1)
   assert.equal(r.timers.repeats.size, 0)
+
+  assert.deepEqual(await r.engine.start(), { ok: true })
+  await r.feed(3)
+  assert.equal(r.of('said').filter(m => m.text === r.net.brainSpeech).length, 0, 'never spoken, after On either')
 })
 
 test('Stop all and an Allow card reach the running task', async () => {
@@ -485,4 +500,27 @@ test('the engine needs no brain to be constructed, and stop() before start() is 
   assert.equal(e.on, false)
   e.stop()
   e.dispose()
+})
+
+test('timed: a low-risk command reaches the brain within its line\'s pause; a risky one keeps the hold (L-003, L-004)', async () => {
+  const r = engineRig()
+  assert.deepEqual(await r.engine.start(), { ok: true })
+  await r.feed(1)
+  const low = 'Nandi, fan on karo.'
+  const risky = 'Nandi, Papa ko call karo.'
+  r.verdicts.set(low, { to: 'nandi', kind: 'quick_command', confidence: 0.95, say: '', command: 'Turn on the fan', lang: 'hi', risk: 'low' })
+  r.verdicts.set(risky, { to: 'nandi', kind: 'quick_command', confidence: 0.95, say: 'Papa ko call karta hoon.', command: 'Call Papa',
+    lang: 'hi', risk: 'low' })                            // the judge said low; the pack's word list says call is risky
+  await r.say(low)
+  await r.feed(5)
+  const first = r.of('speed').find(x => x.n === 1)
+  const hangMs = pack.timing.hangMs
+  assert.ok(first.start <= hangMs + 100, `end of your line → sent: ${first.start} ms`)
+  await r.say(risky)
+  await r.feed(8)
+  const ids = r.state.tasks.map(t => [t.text, t.status])
+  assert.deepEqual(ids, [['Call Papa', 'done'], ['Turn on the fan', 'done']])
+  const two = r.of('speed').filter(x => x.n === 2).at(0)
+  assert.ok(two.start > first.start, 'the median now includes the held one')
+  assert.deepEqual(r.errors, [])
 })

@@ -1,0 +1,25 @@
+# Runs the tests (npm test: no browser, network or keys needed) on every pull request and on pushes to
+# development and main. Vercel builds and deploys separately.
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [development, main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: node scripts/live-pack-stamp.mjs --check

@@ -116,6 +116,8 @@ export function parsePack(input) {
       busyTimeoutS: dbl(t, 'busy_timeout_s', 'timing.'),
       callSuspectS: dbl(t, 'call_suspect_s', 'timing.'),
       holdS: dbl(t, 'hold_s', 'timing.'),
+      /** v4: the hold of a low-risk command (lights, a question): 0 = it goes at once. */
+      holdLowS: dblOr(t, 'hold_low_s', 'timing.', 0),
       pretendWorkS: dbl(t, 'pretend_work_s', 'timing.'),
       echoTailS: dbl(t, 'echo_tail_s', 'timing.'),
       keepDays: int(t, 'keep_days', 'timing.'),
@@ -160,6 +162,8 @@ export function parsePack(input) {
       /** Going to sleep: the name + exactly one of these (fillers removed); see LiveRules.isSleep. */
       sleepPhrases: listOr(w, 'sleep_phrases', 'words.'),
       sleepFillers: listOr(w, 'sleep_fillers', 'words.'),
+      /** v4: a command with one of these (sends, calls, deletes, pays, shuts down) is held, whatever the judge said. */
+      risky: listOr(w, 'risky', 'words.'),
     },
     /** Quick lines by key (presence, ok, go_on, …), each with one or more variants. */
     clips,
@@ -194,6 +198,15 @@ export function parsePack(input) {
         brainConnectS: dbl(bt, 'brain_connect_s', 'brain.timing.'),
         linkRetryS: dbl(bt, 'link_retry_s', 'brain.timing.'),
         linkTries: int(bt, 'link_tries', 'brain.timing.'),
+        /**
+         * v4, the kept connection: a ping after link_ping_s without traffic, given up when a ping goes
+         * unanswered link_pong_s; before a task, checked with a ping (answer within link_check_s) when
+         * nothing came for link_fresh_s.
+         */
+        linkPingS: dblOr(bt, 'link_ping_s', 'brain.timing.', 20),
+        linkPongS: dblOr(bt, 'link_pong_s', 'brain.timing.', 10),
+        linkFreshS: dblOr(bt, 'link_fresh_s', 'brain.timing.', 5),
+        linkCheckS: dblOr(bt, 'link_check_s', 'brain.timing.', 1.5),
       },
     },
     /**

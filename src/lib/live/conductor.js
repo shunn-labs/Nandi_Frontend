@@ -22,8 +22,11 @@
 //
 //  Brain mode (`tasks` and `reporter` are set): a command or a question that
 //  needs Nandi's tools becomes a task (tasks.js), one at a time; the quick
-//  "Okay sir" is spoken only when you have paused; results are told by the
-//  reporter at your next pause. "ruko" while Nandi talks stops the talking (and
+//  ack is spoken only when you are not talking; results are told by the
+//  reporter at your next pause. A risky command (it sends, calls, deletes,
+//  pays, shuts down: the judge's "risk", or a pack words.risky word) waits
+//  hold_s after its ack, so a misheard one can still be stopped with "ruko";
+//  any other goes to the brain at once while the ack plays (spec L-003). "ruko" while Nandi talks stops the talking (and
 //  drops a command given seconds ago); "Nandi, ruko" or "cancel" while it is
 //  silent stops the work. "status?" is answered from the list.
 //
@@ -493,7 +496,7 @@ export class Conductor {
       return
     }
     this.meter.add('acted')
-    await this.act(v, judgedText, rec)
+    await this.act(v, judgedText, rec, line)
   }
 
   directed(v, named, now) {
@@ -503,7 +506,7 @@ export class Conductor {
     return v.confidence >= this.th.idleConf
   }
 
-  async act(v, text, rec) {
+  async act(v, text, rec, line = null) {
     const sl = this.sleeper
     if (v.kind === 'sleep' && sl != null) {
       const sure = v.to === 'nandi' && v.confidence >= this.th.sleepConf
@@ -515,7 +518,7 @@ export class Conductor {
     }
     this.openTalk()
     rec.say = v.say
-    if (this.tasks != null && await this.actBrain(v, text, rec)) {
+    if (this.tasks != null && await this.actBrain(v, text, rec, line)) {
       // handled as a task, a status or a cancel
     } else if (v.kind === 'presence') {
       this.clip('presence')
@@ -549,7 +552,7 @@ export class Conductor {
    * Commands become tasks; "status?" and "cancel" act on the task list. False = not handled here
    * (presence, chat, a plan to dictate, a question Haiku answers itself).
    */
-  async actBrain(v, text, rec) {
+  async actBrain(v, text, rec, line = null) {
     const tl = this.tasks
     if (tl == null) return false
     if (v.kind === 'status') {
@@ -565,10 +568,17 @@ export class Conductor {
     }
     if (v.command && (v.kind === 'quick_command' || v.kind === 'correction' || v.kind === 'question')) {
       rec.command = v.command
-      const task = tl.add(v.command, text, v.lang, { lineId: rec.id })
-      if (task != null && v.say && !this.userTalking) {        // a quick "Okay sir", only in your pause
-        task.readyAt = Infinity                                  // its hold starts after the ack
-        this.spawn(sig => this.ack(v.say, task, sig))
+      const risky = v.risk !== 'low' || this.rules.isRisky(v.command)    // missing = held, to be safe
+      rec.risk = risky ? 'high' : 'low'
+      const task = tl.add(v.command, text, v.lang, { lineId: rec.id, holdS: risky ? this.t.holdS : this.t.holdLowS,
+        heardAt: line ? line.ended : 0 })
+      if (task != null && v.say && !this.userTalking) {        // the ack, only when you are not talking
+        if (risky) {
+          task.readyAt = Infinity                                // its hold starts after the ack
+          this.spawn(sig => this.ack(v.say, task, sig))
+        } else {
+          this.say(v.say)                                        // the brain starts now; the ack plays meanwhile
+        }
       }
       return true
     }

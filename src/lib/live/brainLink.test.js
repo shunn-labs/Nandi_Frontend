@@ -274,3 +274,209 @@ test('no_sign_in_answer_in_connect_s_is_down', async () => {
     return true
   })
 })
+
+// ── spec L-002: one kept connection while Live is awake ─────────────────
+/** A clock the test moves, and a scheduler pumped from it (as the page's audio frames pump the real one). */
+function keptRig({ pingS = 20, pongS = 10, freshS = 5, checkS = 1.5, token = () => TOKEN } = {}) {
+  const c = { t: 100 }
+  const timed = createScheduler({ now: () => c.t })
+  const l = new BrainLink({ url: 'ws://127.0.0.1:8765/ws/chat', getToken: token, clientId: 'c', deviceName: 'd',
+    connectS: 3, WebSocket: server.WebSocket, scheduler: timed, clock: () => c.t, pingS, pongS, freshS, checkS })
+  const move = (sec) => { c.t += sec; timed.pump(); l.tick() }
+  return { c, timed, l, move }
+}
+
+/**
+ * A stand-in brain that logs every frame with its connection's number, answers pings while `pongs` is on,
+ * signs in with `features`, and answers each query at once unless `hold` (then answer(q) does it later).
+ */
+function loggingBrain({ features = ['speech'] } = {}) {
+  const b = { log: [], conns: 0, pongs: true, hold: false, held: [], socks: [] }
+  b.make = () => {
+    const n = ++b.conns
+    return {
+      onMessage(text, ws) {
+        const o = jsonObj(text)
+        if (!o) return
+        b.socks[n] = ws
+        b.log.push({ n, type: o.type ?? ('query' in o ? 'query' : '?'), o })
+        if (o.type === 'auth') ws.send(JSON.stringify({ status: 'authenticated', features }))
+        else if (o.type === 'ping') { if (b.pongs) ws.send('{"type":"pong"}') }
+        else if (o.type === 'cancel') ws.send(JSON.stringify({ type: 'response', request_id: o.request_id, status: 'cancelled', response: '', speech: '' }))
+        else if ('query' in o) {
+          if (b.hold) b.held.push([o, ws])
+          else ws.send(JSON.stringify({ type: 'response', request_id: o.request_id, status: 'ok', response: `did: ${o.query}`, speech: 'Done.' }))
+        }
+      },
+    }
+  }
+  b.answer = () => {
+    for (const [o, ws] of b.held.splice(0)) {
+      ws.send(JSON.stringify({ type: 'response', request_id: o.request_id, status: 'ok', response: `did: ${o.query}`, speech: 'Done.' }))
+    }
+  }
+  b.of = type => b.log.filter(x => x.type === type)
+  return b
+}
+
+const settle = async (n = 20) => { for (let i = 0; i < n; i++) await nextTurn() }
+
+test('kept: one connection and one sign-in serve every task while awake', async () => {
+  up()
+  const b = loggingBrain({ features: ['speech', 'notes'] })
+  server.enqueue(b.make())
+  const { l } = keptRig()
+  l.warm()                                                        // at the wake, during the chime
+  await until(() => b.of('auth').length === 1)
+  await settle()
+  assert.deepEqual(l.features, ['speech', 'notes'])
+  const t1 = new LiveTask('live-1-1', 'lights off', 'lights off', 'en')
+  const t2 = new LiveTask('live-1-2', 'fan on', 'fan on', 'en')
+  assert.equal((await l.run(t1, () => {})).response, 'did: lights off')
+  assert.equal((await l.run(t2, () => {})).response, 'did: fan on')
+  assert.equal(server.requestCount, 1)
+  assert.deepEqual(b.of('query').map(x => [x.n, x.o.request_id]), [[1, 'live-1-1'], [1, 'live-1-2']])
+  assert.equal(b.of('ping').length, 0, 'a fresh connection needs no check')
+  assert.ok(t1.sentAt > 0)
+})
+
+test('not kept (a test build, or before the first wake): one connection per task, as before', async () => {
+  up()
+  const b = loggingBrain()
+  server.enqueue(b.make())
+  server.enqueue(b.make())
+  const { l } = keptRig()
+  await l.run(task('one'), () => {})
+  await l.run(task('two'), () => {})
+  assert.equal(server.requestCount, 2)
+  assert.equal(b.of('auth').length, 2)
+})
+
+test('kept: a quiet connection is pinged, and given up when the ping goes unanswered', async () => {
+  up()
+  const b = loggingBrain()
+  server.enqueue(b.make())
+  server.enqueue(b.make())
+  const { l, move } = keptRig()
+  l.warm()
+  await until(() => l.sock != null)
+  move(19)
+  assert.equal(b.of('ping').length, 0)
+  move(1)                                                         // 20 s quiet: a ping
+  await until(() => b.of('ping').length === 1)
+  await settle()
+  assert.equal(l.sock.pingAt, 0, 'the pong arrived')
+  b.pongs = false                                                 // the connection dies quietly
+  move(20)
+  await until(() => b.of('ping').length === 2)
+  move(9.9)
+  assert.ok(l.sock, 'still waiting for the pong')
+  move(0.1)                                                       // 10 s without an answer: given up
+  assert.equal(l.sock, null)
+  b.pongs = true
+  assert.equal((await l.run(task('lights off'), () => {})).status, 'ok')
+  assert.equal(server.requestCount, 2, 'the task opened a new connection')
+  assert.deepEqual(b.of('query').map(x => x.n), [2])
+})
+
+test('kept: a task after a quiet spell checks the connection first and never trusts a dead one', async () => {
+  up()
+  const b = loggingBrain()
+  server.enqueue(b.make())
+  server.enqueue(b.make())
+  const { l, c, timed } = keptRig()
+  l.warm()
+  await until(() => l.sock != null)
+  c.t += 6                                                        // past link_fresh_s, before the regular ping
+  b.pongs = false
+  const job = l.run(task('send the report to Rahul'), () => {})
+  await until(() => b.of('ping').length === 1)                    // the check
+  c.t += 1.5
+  timed.pump()                                                    // no answer in link_check_s: a new connection
+  const a = await job
+  assert.equal(a.status, 'ok')
+  assert.deepEqual(b.of('query').map(x => x.n), [2], 'the task went only over the new connection')
+  assert.equal(server.requestCount, 2)
+})
+
+test('kept: a checked connection that answers is used', async () => {
+  up()
+  const b = loggingBrain()
+  server.enqueue(b.make())
+  const { l, c } = keptRig()
+  l.warm()
+  await until(() => l.sock != null)
+  c.t += 6
+  await l.run(task('lights off'), () => {})
+  assert.equal(b.of('ping').length, 1)
+  assert.equal(server.requestCount, 1)
+})
+
+test('kept: a new sign-in drops the connection signed in with the old token', async () => {
+  up()
+  const b = loggingBrain()
+  server.enqueue(b.make())
+  server.enqueue(b.make())
+  let token = TOKEN
+  const { l } = keptRig({ token: () => token })
+  l.warm()
+  await until(() => l.sock != null)
+  token = 'renewed-token'
+  l.reset()
+  await l.run(task('lights off'), () => {})
+  assert.deepEqual(b.of('auth').map(x => [x.n, x.o.token]), [[1, TOKEN], [2, 'renewed-token']])
+  assert.deepEqual(b.of('query').map(x => x.n), [2])
+})
+
+test('kept: let go at sleep or Live off, the connection closes once the running task ends', async () => {
+  up()
+  const b = loggingBrain()
+  b.hold = true
+  server.enqueue(b.make())
+  const { l } = keptRig()
+  l.warm()
+  await until(() => l.sock != null)
+  const s = l.sock
+  const job = l.run(task('make a long report'), () => {})
+  await until(() => b.held.length === 1)
+  l.keep(false)                                                   // Live off: the task still finishes
+  await settle()
+  assert.equal(s.ws.readyState, 1, 'still open while the brain works')
+  b.answer()
+  assert.equal((await job).status, 'ok')
+  await settle()
+  assert.equal(s.ws.readyState, 3)
+  assert.equal(l.sock, null)
+})
+
+test('kept: a task given up here is cancelled on the brain too', async () => {
+  up()
+  const b = loggingBrain()
+  b.hold = true
+  server.enqueue(b.make())
+  const { l } = keptRig()
+  l.warm()
+  await until(() => l.sock != null)
+  const stop = new AbortController()
+  const t = task('make a long report')
+  const job = l.run(t, () => {}, stop.signal)
+  job.catch(() => {})
+  await until(() => b.held.length === 1)
+  stop.abort()                                                    // the task list's time limit
+  await assert.rejects(job)
+  await until(() => b.of('cancel').length === 1)
+  assert.equal(b.of('cancel')[0].o.request_id, t.id)
+  assert.ok(l.sock && l.sock.alive, 'the connection stays for the next task')
+})
+
+test('kept: the sign-in at the wake is shared, never doubled', async () => {
+  up()
+  const b = loggingBrain()
+  server.enqueue(b.make())
+  const { l } = keptRig()
+  l.warm()
+  const a = await l.run(task('lights off'), () => {})            // sent while the wake's sign-in is under way
+  assert.equal(a.status, 'ok')
+  assert.equal(server.requestCount, 1)
+  assert.equal(b.of('auth').length, 1)
+})

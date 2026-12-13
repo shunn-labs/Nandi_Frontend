@@ -7,7 +7,8 @@
 //    - you have been quiet report_quiet_s (it never starts while you talk), Nandi is not already
 //      speaking or still judging a line you just said, and it is not dictation or busy mode;
 //    - the newest result is at least report_batch_s old, so results that finish together are
-//      told together;
+//      told together (only while another task still waits or runs: with nothing else open, no
+//      other result can come, so it is told without that wait: spec L-004);
 //    - after a report has waited report_patience_s (a TV that never stops), a
 //      report_short_gap_s pause is enough.
 //
@@ -17,7 +18,9 @@
 //    "status?"                                  → told at once: what finished, runs and waits
 //
 //  Talked over: the same results are told once more at your next pause. "ruko": dropped (they
-//  stay on the screen and in the task records). Nothing is spoken while Live is off.
+//  stay on the screen and in the task records). Live off: everything not told yet is dropped
+//  (clear()), and a report cut off by Off is not told again: nothing from before is spoken after
+//  Live is on again (spec L-001).
 //
 //  The voice and the judge belong to the Live session (the keys), so they are looked up each
 //  time (voice(), judge() may return null); the reporter outlives a session, like the task list.
@@ -29,7 +32,7 @@ import { RUNNING } from './tasks.js'
 import { liveData } from './types.js'
 
 export class Reporter {
-  constructor({ voice, judge, tasks, timing, needsYouText, clock, signal, onError }) {
+  constructor({ voice, judge, tasks, timing, needsYouText, clock, signal, onError, onTold = () => {} }) {
     this.voice = voice
     this.judge = judge
     this.tasks = tasks
@@ -38,6 +41,8 @@ export class Reporter {
     this.clock = clock
     this.signal = signal
     this.onError = onError
+    /** (tasks) when a report about them starts (the speed marks). */
+    this.onTold = onTold
     /** Finished tasks not told yet. */
     this.box = []
     /** One-off lines, e.g. an Allow card is waiting. */
@@ -70,6 +75,14 @@ export class Reporter {
     this.notes.push(text.split('{title}').join(title || '…'))
   }
 
+  /** Live off: nothing waiting is told, now or later (it stays on the screen and in the records). */
+  clear() {
+    const dropped = [...this.box]
+    this.box.length = 0
+    this.notes.length = 0
+    this.tasks.markTold(dropped, 'live off')
+  }
+
   /** "ruko" while a report plays: what it was telling counts as told (screen only). */
   hush() {
     this.hushed = true
@@ -81,7 +94,7 @@ export class Reporter {
     const v = this.voice()
     if (v == null) return false
     if (this.busy || v.speaking || userTalking || hold) return false
-    if (this.box.length && !this.notes.length && now - this.lastAdd < this.timing.reportBatchS) return false
+    if (this.box.length && !this.notes.length && now - this.lastAdd < this.timing.reportBatchS && this.tasks.hasOpen()) return false
     const waited = now - this.since
     const need = waited >= this.timing.reportPatienceS ? this.timing.reportShortGapS : this.timing.reportQuietS
     return now - lastUserEnd >= need
@@ -108,10 +121,15 @@ export class Reporter {
     const lang = batch.length ? batch[batch.length - 1].lang : 'mixed'
     let text = lines.join(' ')
     if (batch.length) text = pyStrip(`${text} ${await this.compose(batch, lang, false, signal)}`)
+    if (!this.enabled) {                                  // Live went off while the report was written
+      this.tasks.markTold(batch, 'live off')
+      return
+    }
     const v = this.voice()
+    this.onTold(batch)
     const finished = v ? await v.say(text, signal) : false
-    if (finished || this.hushed) {
-      this.tasks.markTold(batch, this.hushed && !finished ? 'hushed' : 'report')
+    if (finished || this.hushed || !this.enabled) {       // cut off by Off: not told again either
+      this.tasks.markTold(batch, finished ? 'report' : this.hushed ? 'hushed' : 'live off')
       return
     }
     const again = batch.filter(t => !t.retold)            // talked over: once more, later

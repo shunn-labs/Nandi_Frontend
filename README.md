@@ -68,6 +68,11 @@ desktop app; no PC service is needed.
   first ("Sir, क्या मैं सो जाऊँ?"); "haan" sleeps, anything else keeps it awake.
 - Awake, Live listens through this page's mic, all the time, and works out which lines are meant for Nandi.
 - Commands go to the brain **one at a time**, using this page's sign-in. Results land on this screen as usual.
+  While Live is awake it keeps **one signed-in connection** to the brain, so a command doesn't wait for a new
+  connection and sign-in; it is let go when Live sleeps or goes off.
+- A **low-risk** command (lights, fan, volume, music, an alarm, a question) goes to the brain at once. A **risky**
+  one (call, message, send, delete, pay, shut down) is named first and waits 2 s, so a misheard one can still
+  be stopped with "ruko". The judge marks the risk, and a word list in the pack makes sure.
 - Nandi tells the results in **one spoken report** at your next pause.
 
 **Your keys.** Live uses your own ElevenLabs and Anthropic keys. Paste them in **Settings ▸ Live conversation**:
@@ -90,12 +95,15 @@ press it again to stop.
   yet, it shows "Tap anywhere to resume Live".
 - Only one page drives Live at a time. Pressing LIVE in a second tab follows the first one: it shows what Live
   hears, and its Wake, Sleep, Stop all, Off and Check echo reach the page that drives it.
-- Off stops the mic, the voice and the transcriber at once. Tasks already sent to the brain still finish, and
-  their results are told at the next pause after Live is on again.
+- Off stops the mic, the voice and the transcriber at once. Commands not yet sent to the brain are dropped.
+  One the brain is already running finishes and shows on screen, but is never spoken, not even after Live is
+  on again.
 
 **The panel** (top left) shows each heard line as "for Nandi", "ignored" or "skipped", what Nandi said, and
 the tasks with their status. Asleep, it says so ("Asleep", and "nothing is sent until you say “Hey Nandi”"),
 and the top bar's LIVE dot is hollow. **Wake** / **Sleep** do what the words do; **Stop all** stops every task; **Off** turns Live off.
+A speed line shows the medians of the last commands: from the end of your line to the brain, the brain's
+work, and from its result to Nandi speaking.
 Tasks given before Live fell asleep still finish, and their results are told in the brain's own words.
 - While Live is on, voice mode and the mic in the chat bar wait, and replies are shown but not read out.
   Nandi has one voice and one ear.
@@ -122,7 +130,11 @@ Tasks given before Live fell asleep still finish, and their results are told in 
 
 **Where the code is:**
 - `src/lib/live.js`: the button and the panel state.
-- `src/lib/live/`: the core, a port of the Android app's.
+- `src/lib/live/`: the core. This page leads: a change to Live is made here first, then carried into the
+  reference repo (`Nandi_Conversation_Agent`, folder `spec/`) and ported to the phone and the Pi from there
+  (`src/lib/live/pack/SOURCE.md`).
+- `src/lib/live/pack/conversation-pack.json`: every number, word list and instruction Live uses. After editing
+  it run `node scripts/live-pack-stamp.mjs` (a pack edited without its new stamp fails the tests).
 - `src/lib/live/web/`: the browser parts and the engine.
 - `src/components/LiveSettings.jsx` and `LivePanel.jsx`.
 - Tests run with `npm test`; none of them need a browser, the network or keys.

@@ -1,15 +1,31 @@
-// The conversation pack: the copy is the agent's (its hash is the one SOURCE.md names), every section
+// The conversation pack: its stamp is right for its content and matches spec.lock.json, every section
 // the core needs is there, and a broken pack fails at once.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parsePack } from './pack.js'
-import { pack, packText, sourceText } from './test/testRig.js'
+import { pack, packText } from './test/testRig.js'
+import { stamp, storedStamp, restamped } from './test/packStamp.js'
 
-test('the_hash_is_the_one_source_md_names', () => {
-  const m = /pack hash ([0-9a-f]{12})/.exec(sourceText)
-  assert.ok(m, 'SOURCE.md names a pack hash')
-  assert.equal(pack.hash, m[1])                                   // compared as text, never recomputed
-  assert.equal(JSON.parse(packText).hash, m[1])
+const lock = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'pack', 'spec.lock.json'), 'utf8'))
+
+test('the_stamp_is_right_for_the_content_and_the_lock', () => {
+  const want = stamp(packText)
+  assert.equal(storedStamp(packText), want, 'pack edited without re-stamping: run node scripts/live-pack-stamp.mjs')
+  assert.equal(pack.hash, want)
+  assert.equal(lock.pack_stamp, want, 'spec.lock.json names another stamp: run node scripts/live-pack-stamp.mjs')
+  assert.ok(lock.changes.includes('L-000'))
+})
+
+test('the_stamp_rule_sees_any_change_and_only_rewrites_the_stamp', () => {
+  const edited = packText.replace('"pack_version": 4', '"pack_version": 5')
+  assert.notEqual(stamp(edited), stamp(packText))
+  const fixed = restamped(edited)
+  assert.equal(storedStamp(fixed), stamp(edited))
+  assert.equal(fixed.replace(/"hash": "[0-9a-f]{12}"/, ''), edited.replace(/"hash": "[0-9a-f]{12}"/, ''))
+  assert.equal(stamp(packText.replace(/"hash": "[0-9a-f]{12}"/, '"hash": "ffffffffffff"')), stamp(packText))
 })
 
 test('every_section_the_core_needs_is_there', () => {
@@ -26,7 +42,7 @@ test('every_section_the_core_needs_is_there', () => {
 })
 
 test('pack_v3_carries_the_sleep_section', () => {
-  assert.equal(pack.version, 3)
+  assert.ok(pack.version >= 3)
   assert.ok(pack.sleep, 'sleep section')
   for (const k of ['addendum', 'system', 'brainSystem']) assert.ok(pack.sleep[k].length > 0, k)
   assert.equal(pack.sleep.verdictSchema.type, 'object')
@@ -57,4 +73,37 @@ test('a_broken_pack_fails_at_once', () => {
   assert.throws(() => parsePack(emptyClip), /clips.ok has no lines/)
   assert.throws(() => parsePack('not json'))
   assert.equal(parsePack(packText).hash, pack.hash)               // text or object, the same pack
+})
+
+test('pack_v4_carries_hold_by_risk_and_the_link_ping', () => {
+  assert.equal(pack.version, 4)
+  assert.equal(pack.timing.holdLowS, 0)
+  assert.ok(pack.timing.holdS > pack.timing.holdLowS)
+  const bt = pack.brain.timing
+  assert.ok(bt.linkPingS > 0 && bt.linkPongS > 0 && bt.linkFreshS > 0 && bt.linkCheckS > 0)
+  assert.ok(bt.linkFreshS < bt.linkPingS, 'a task after a quiet spell is checked before the regular ping would catch it')
+  for (const w of ['call', 'whatsapp', 'send', 'delete', 'pay', 'shut down']) assert.ok(pack.words.risky.includes(w), w)
+  for (const schema of [pack.brain.verdictSchema, pack.sleep.brainVerdictSchema]) {
+    assert.deepEqual(schema.properties.risk.enum, ['low', 'high'])
+    assert.ok(schema.required.includes('risk'))
+  }
+  for (const schema of [pack.judge.verdictSchema, pack.sleep.verdictSchema]) assert.ok(!('risk' in schema.properties))
+  for (const system of [pack.brain.system, pack.sleep.brainSystem]) {
+    assert.ok(system.includes('- risk: "high" when a mistake would be costly'))
+    assert.ok(system.includes('"risk":"high"') && system.includes('"risk":"low"'))
+  }
+  // an older pack without the v4 fields still loads: no low-risk shortcut, the ping at its default, no word list
+  const old = JSON.parse(packText)
+  delete old.timing.hold_low_s
+  delete old.brain.timing.link_ping_s
+  delete old.brain.timing.link_pong_s
+  delete old.brain.timing.link_fresh_s
+  delete old.brain.timing.link_check_s
+  delete old.words.risky
+  const p = parsePack(old)
+  assert.equal(p.timing.holdLowS, 0)
+  assert.equal(p.brain.timing.linkPingS, 20)
+  assert.equal(p.brain.timing.linkPongS, 10)
+  assert.deepEqual([p.brain.timing.linkFreshS, p.brain.timing.linkCheckS], [5, 1.5])
+  assert.deepEqual(p.words.risky, [])
 })

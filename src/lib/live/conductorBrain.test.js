@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { LiveMode, PendingSave } from './conductor.js'
-import { JudgeContext, Tidy } from './types.js'
+import { JudgeContext, Tidy, Verdict } from './types.js'
 import { Clock, brainMode, heard, lines, makeConductor, pack, runTest, v, verdictMap } from './test/testRig.js'
 
 const hold = pack.timing.holdS
@@ -226,4 +226,60 @@ test('the_test_build_is_unchanged', () => runTest(async (s) => {
   const kinds = schema => schema.properties.kind.enum
   assert.ok(!kinds(pack.judge.verdictSchema).includes('status'))
   assert.ok(kinds(pack.brain.verdictSchema).includes('status'))
+}))
+
+// ── spec L-003: hold by risk ────────────────────────────────────────────
+const vr = (say, command, risk, kind = 'quick_command', lang = 'en') =>
+  new Verdict('nandi', kind, 0.95, say, command, lang, 0, {}, false, risk)
+
+test('a_low_risk_command_goes_at_once_while_its_ack_plays', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([['Nandi fan on karo', vr('Fan on.', 'Turn on the fan', 'low')]]))
+  const b = brainMode(s, m, clock)
+  await m.c.handle(heard('Nandi fan on karo'))
+  const t = b.tl.tasks[0]
+  assert.equal(t.readyAt, clock.t + pack.timing.holdLowS)        // no hold: ready at the verdict
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.voice.said, ['Fan on.'])
+  assert.equal(t.readyAt, clock.t, 'the ack does not move it')
+  assert.equal(last(lines(m.c)).risk, 'low')
+}))
+
+test('a_risky_command_is_held_after_its_ack', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([['Nandi Papa ko call karo', vr('Papa ko call karta hoon.', 'Call Papa', 'high', 'quick_command', 'hi')]]))
+  const b = brainMode(s, m, clock)
+  await m.c.handle(heard('Nandi Papa ko call karo'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.voice.said, ['Papa ko call karta hoon.'])
+  assert.equal(b.tl.tasks[0].readyAt, clock.t + hold)
+  assert.equal(last(lines(m.c)).risk, 'high')
+}))
+
+test('the_pack_word_list_holds_a_command_the_judge_called_low', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([['Nandi Rahul ko bol do main late hoon',
+    vr('', "Send Rahul a WhatsApp: I'm running late", 'low', 'quick_command', 'hi')]]))
+  const b = brainMode(s, m, clock)
+  await m.c.handle(heard('Nandi Rahul ko bol do main late hoon'))
+  await s.advanceUntilIdle()
+  assert.equal(b.tl.tasks[0].readyAt, clock.t + hold)
+  assert.equal(last(lines(m.c)).risk, 'high')
+}))
+
+test('a_verdict_without_risk_is_held_to_be_safe', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([['Nandi lights off', v('nandi', 'quick_command', 0.95, '', 'Turn off the lights')]]))
+  const b = brainMode(s, m, clock)
+  await m.c.handle(heard('Nandi lights off'))
+  await s.advanceUntilIdle()
+  assert.equal(b.tl.tasks[0].readyAt, clock.t + hold)
+}))
+
+test('a_task_remembers_when_its_line_ended', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([['Nandi fan on karo', vr('', 'Turn on the fan', 'low')]]))
+  const b = brainMode(s, m, clock)
+  await m.c.handle(heard('Nandi fan on karo', 1234))
+  assert.equal(b.tl.tasks[0].heardAt, 1234)
 }))
