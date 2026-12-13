@@ -23,7 +23,7 @@ import LivePanel from './LivePanel.jsx'
 import LivePopup from './desktop/LivePopup.jsx'
 import useVisionBoxes from '../hooks/useVisionBoxes.js'
 import useStageItems, { isImageBox, isLiveBox } from '../hooks/useStageItems.js'
-import { loadRecentConversation } from '../lib/conversationApi.js'
+import { loadRecentConversation, loadRecentLines } from '../lib/conversationApi.js'
 import { getAmbientDelay, setAmbientDelay, normalizeUiControl } from '../lib/uiPrefs.js'
 import {
   ensureConnection,
@@ -406,6 +406,7 @@ export default function ChatView({ onLogout }) {
       brain: {
         getToken: () => localStorage.getItem('user_token') || '',     // read for every task
         url: CHAT_WS, clientId: getClientId(), deviceName: getDeviceName(),
+        recentChat: n => loadRecentLines(n),                           // at each wake: what was just said in chat
       },
     })
   }

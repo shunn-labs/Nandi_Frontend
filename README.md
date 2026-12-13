@@ -74,11 +74,20 @@ desktop app; no PC service is needed.
   one (call, message, send, delete, pay, shut down) is named first and waits 2 s, so a misheard one can still
   be stopped with "ruko". The judge marks the risk, and a word list in the pack makes sure.
 - Nandi tells the results in **one spoken report** at your next pause.
+- **One Nandi.** Live talks like the brain's Nandi: a close friend who is very capable, warm and short, never
+  "sir", your name now and then. The same personality text is in the brain's spoken rules and in every Live
+  prompt (`persona` in the pack). Acks are short or skipped: none while you talk, only the first of several
+  quick commands, never the same words twice in a row; a risky command is always named. The saved quick lines
+  (goodnight, "yes?", "stopped"…) have 6 to 12 versions each, picked at random and never one of the last two.
+- At each wake the judge also sees the **last few lines of your chat** with Nandi, so "do that again" or a
+  follow-up to the chat makes sense.
 
 **Your keys.** Live uses your own ElevenLabs and Anthropic keys. Paste them in **Settings ▸ Live conversation**:
 - **ElevenLabs key:** hearing (Scribe) and the voice.
 - **Anthropic key:** the judge and the reports (Claude Haiku).
 - **Voice ID:** optional; the default voice is used without one.
+- **What should Nandi call you?** Optional. Kept in this browser, used only by the judge and the reports
+  (Nandi uses it now and then, not in every line).
 - **Test keys** makes one tiny call to each service: a transcriber connection, the word "OK" in the voice
   (played here), and an 8-token Claude reply.
 - **Wake sensitivity:** how easily "hey Nandi" wakes Live. The same setting as voice mode's wake word (Strict uses
@@ -117,7 +126,9 @@ Tasks given before Live fell asleep still finish, and their results are told in 
   send the key header.
 - The judge is Claude Haiku through the official `@anthropic-ai/sdk`. It is loaded only when Live first needs
   it.
-- The voice is ElevenLabs v4 Turbo, falling back to Flash v2.5 if your account refuses v4 Turbo.
+- The voice is ElevenLabs v4 Turbo, falling back to Flash v2.5 if your account refuses v4 Turbo. Now and then
+  a line carries a voice tag such as [laughs], which v4 Turbo acts out; tags are never shown, are taken out for
+  Flash, and the pack's `persona.voice_tags` switch turns them off.
 - While asleep, each 10 ms of audio goes only to the "hey Nandi" model (`public/wakeword/`, the same files
   voice mode uses, on the same onnxruntime-web). The speech detector, Scribe and Claude get nothing.
 - The first wake makes the saved quick lines ("Okay sir", …) once with your voice, and keeps them in this

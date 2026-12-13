@@ -57,6 +57,12 @@ const dblOr = (o, k, path, def) => (k in o ? dbl(o, k, path) : def)
 const intOr = (o, k, path, def) => (k in o ? int(o, k, path) : def)
 const listOr = (o, k, path) => (k in o ? list(o, k, path) : [])
 
+function persona(root) {
+  if (!('persona' in root)) return { text: '', voiceTags: false, recentChatLines: 0 }
+  const ps = obj(root, 'persona', '')
+  return { text: str(ps, 'text', 'persona.'), voiceTags: ps.voice_tags === true, recentChatLines: intOr(ps, 'recent_chat_lines', 'persona.', 0) }
+}
+
 /** The pack as the core uses it (the Kotlin LivePack's fields, camelCase). */
 export function parsePack(input) {
   const root = typeof input === 'string' ? JSON.parse(input) : input
@@ -118,6 +124,8 @@ export function parsePack(input) {
       holdS: dbl(t, 'hold_s', 'timing.'),
       /** v4: the hold of a low-risk command (lights, a question): 0 = it goes at once. */
       holdLowS: dblOr(t, 'hold_low_s', 'timing.', 0),
+      /** v5: after a command, another low-risk one within this gets no ack (only the first of a burst); 0 = off. */
+      ackBurstS: dblOr(t, 'ack_burst_s', 'timing.', 0),
       pretendWorkS: dbl(t, 'pretend_work_s', 'timing.'),
       echoTailS: dbl(t, 'echo_tail_s', 'timing.'),
       keepDays: int(t, 'keep_days', 'timing.'),
@@ -141,6 +149,8 @@ export function parsePack(input) {
       callSuspectConf: dbl(th, 'call_suspect_conf', 'thresholds.'),
       sleepConf: dblOr(th, 'sleep_conf', 'thresholds.', 0.85),
       sleepAnswerMaxWords: intOr(th, 'sleep_answer_max_words', 'thresholds.', 5),
+      /** v5: a low-risk ack equal to one of Nandi's last n lines is dropped; 0 = off. */
+      ackRepeatLines: intOr(th, 'ack_repeat_lines', 'thresholds.', 0),
     },
     words: {
       name: new Set(list(w, 'name', 'words.')),
@@ -167,6 +177,12 @@ export function parsePack(input) {
     },
     /** Quick lines by key (presence, ok, go_on, …), each with one or more variants. */
     clips,
+    /**
+     * v5: Nandi's one personality (the brain's spoken rules carry the same text), whether voice tags
+     * ([laughs]) go to the voice, and how many lines of the chat with the brain the judge sees at a wake.
+     * An older pack: no tags, no chat lines.
+     */
+    persona: persona(root),
     judge: {
       maxTokens: int(j, 'max_tokens', 'judge.'),
       tidyMaxTokens: int(j, 'tidy_max_tokens', 'judge.'),

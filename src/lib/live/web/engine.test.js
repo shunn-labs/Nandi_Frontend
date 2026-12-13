@@ -313,7 +313,7 @@ test('the lab build: no brain, no voice — commands are pretend and nothing is 
   assert.deepEqual(r.of('line').map(l => [l.text, l.to, l.what]), [[LINE, 'nandi', 'quick_command']])
   assert.deepEqual(r.of('command').map(c => [c.state, c.command]),
     ['speaking', 'holding', 'working', 'started', 'done'].map(st => [st, 'Turn off the lights']))
-  assert.deepEqual(r.of('said').map(e => e.text), ['Okay sir.', 'Done, sir.'], 'said on the screen, never sent for voice')
+  assert.deepEqual(r.of('said').map(e => e.text), ['Okay sir.', pack.clips.done[0]], 'said on the screen, never sent for voice')
   assert.equal(r.net.ttsRequests.length, 0)
   assert.equal(r.speakers.length, 0)
   assert.equal(r.net.brainSockets.length, 0)

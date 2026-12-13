@@ -245,3 +245,20 @@ test('one brain link while awake (spec L-002): signed in at the wake, every task
   assert.equal(r.net.brainSockets.length, 2, 'the next wake opens it again')
   assert.deepEqual(r.errors, [])
 })
+
+test('at each wake the judge gets the chat just before (spec L-005), and the name from Live settings', async () => {
+  const r = await asleep()
+  r.storage.setItem('nandi.live.name', 'Ravi')
+  r.chat = [{ who: 'owner', text: 'remind me to call the bank at 5' }, { who: 'nandi', text: 'Done, reminder set for 5 PM.' },
+    { who: 'someone', text: 'ignored' }]
+  assert.equal(await r.engine.wake('tap'), true)
+  await r.feed(1)
+  assert.deepEqual(r.chatAsked, [pack.persona.recentChatLines])
+  await r.say(LINE)
+  await r.feed(5)
+  const user = r.claude.calls[0].params.messages[0].content
+  assert.ok(user.includes('\nhis_name: Ravi\n'), user)
+  assert.ok(user.includes('earlier_in_chat (before this conversation, oldest first):\nowner: remind me to call the bank at 5\n' +
+    'nandi: Done, reminder set for 5 PM.\nrecent:'), user)
+  assert.deepEqual(r.errors, [])
+})

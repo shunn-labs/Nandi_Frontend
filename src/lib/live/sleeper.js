@@ -19,7 +19,7 @@
 //    sleep  only the owner's own words (see the conductor; no timers), or a button →
 //           1. queued lines are dropped, a dictated plan is kept as heard, tasks are NOT cancelled
 //           2. the mic goes back to the detector; an open ElevenLabs stretch is cut, never sent
-//           3. "Okay sir, मैं सो रहा हूँ…" (the saved line only) and the sleep chime
+//           3. a goodnight line (a saved version, or said live if not saved yet) and the sleep chime
 //
 //  The wake log (LiveStore.wake) counts false wakes: 30 s after each wake it
 //  notes whether anything was for Nandi ("suspect" if not), and at each wake it
@@ -174,7 +174,8 @@ export class Sleeper {
 
   async goodnight(signal) {
     const [text, pcm] = this.clips('sleep')
-    if (pcm != null) await this.voice.playPcm(text, pcm, signal)            // the saved line only: going to sleep costs nothing
+    if (pcm != null) await this.voice.playPcm(text, pcm, signal)            // a saved line: going to sleep costs nothing
+    else if (typeof this.voice.say === 'function') await this.voice.say(text, signal)   // not saved yet: said live (spec L-007)
     await this.voice.sound(this.chime('sleep'), signal)
   }
 

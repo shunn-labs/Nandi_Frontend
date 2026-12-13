@@ -47,3 +47,18 @@ export async function loadRecentConversation(limit = LIMIT) {
     return []
   }
 }
+
+/** What the brain added to a command Live sent ("… (His exact words: …)"): not part of what was said. */
+const EXACT_WORDS = /\s*\(His exact words: [\s\S]*\)\s*$/
+
+/**
+ * The last `n` lines of the conversation for Live's judge, oldest first: [{ who: "owner"|"nandi", text }],
+ * each cut to 200 characters. [] when signed out, on an older brain, or on any error.
+ */
+export async function loadRecentLines(n) {
+  const list = await loadRecentConversation(Math.max(1, Math.min(20, n)))
+  return list.slice(-n).map(m => ({
+    who: m.role === 'user' ? 'owner' : 'nandi',
+    text: String(m.text).replace(EXACT_WORDS, '').replace(/\s+/g, ' ').trim().slice(0, 200),
+  })).filter(l => l.text)
+}
