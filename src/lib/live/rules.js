@@ -93,6 +93,8 @@ export class LiveRules {
   }
 
   isRemoveLast(text) { return this.hasPhrase(text, this.w.removeLast) }
+  /** v4: the command sends, calls, deletes, pays or shuts something down (pack words.risky): it is held. */
+  isRisky(command) { return this.hasPhrase(command, this.w.risky ?? []) }
   isCancelPlan(text) { return this.hasName(text) && this.hasPhrase(text, this.w.cancelPlan) }
   isBusyOn(text) { return this.hasName(text) && this.hasPhrase(text, this.w.busyOn) }
   isBusyOff(text) { return this.hasName(text) && this.hasPhrase(text, this.w.busyOff) }

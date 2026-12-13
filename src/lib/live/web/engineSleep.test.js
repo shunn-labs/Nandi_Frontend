@@ -214,3 +214,34 @@ test('back to sleep while the kept 2 s still go through the speech detector: the
   assert.equal(await r.engine.sleep('tap'), false, 'asleep already')
   assert.deepEqual(r.errors, [])
 })
+
+test('one brain link while awake (spec L-002): signed in at the wake, every task over it, pinged when quiet, let go at sleep', async () => {
+  const r = await awake()
+  await r.feed(1)
+  assert.equal(r.net.brainSockets.length, 1, 'opened at the wake')
+  const link = r.net.brainSockets[0]
+  assert.deepEqual(link.sent, [{ type: 'auth', token: 'jwt-test' }], 'signed in once, during the chime')
+  const second = 'Nandi, fan bhi band karo.'
+  r.verdicts.set(second, { to: 'nandi', kind: 'quick_command', confidence: 0.95, say: '', command: 'Turn off the fan', lang: 'hi', risk: 'low' })
+  await r.say(LINE)
+  await r.feed(5)
+  await r.say(second)
+  await r.feed(5)
+  assert.deepEqual(r.state.tasks.map(t => t.status), ['done', 'done'])
+  assert.equal(r.net.brainSockets.length, 1, 'no new connection or sign-in per task')
+  assert.deepEqual(link.sent.filter(m => m.query).map(m => m.query.split('\n')[0]), ['Turn off the lights', 'Turn off the fan'])
+  assert.equal(link.sent.filter(m => m.type === 'auth').length, 1)
+
+  await r.feed(25)                                       // quiet: a ping, answered
+  assert.ok(link.sent.some(m => m.type === 'ping'))
+  assert.equal(link.readyState, 1)
+
+  await r.say('Nandi, so jao.')
+  await r.feed(1)
+  assert.equal(r.state.asleep, true)
+  assert.equal(link.readyState, 3, 'asleep, nothing kept open')
+  await r.heyNandi()
+  await r.feed(1)
+  assert.equal(r.net.brainSockets.length, 2, 'the next wake opens it again')
+  assert.deepEqual(r.errors, [])
+})

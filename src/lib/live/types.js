@@ -110,7 +110,7 @@ export class HeardLine {
 
 /** The judge's answer for one line: who it was for, what kind, the reply. */
 export class Verdict {
-  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false) {
+  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false, risk = '') {
     this.to = to
     this.kind = kind
     this.confidence = confidence
@@ -121,6 +121,8 @@ export class Verdict {
     this.tokens = tokens
     /** A device that can sleep: the same line gives a command AND tells Nandi to sleep afterwards. */
     this.thenSleep = thenSleep
+    /** v4, brain mode: "low" (lights, a question) goes at once; "high" or missing is held. */
+    this.risk = risk
   }
 
   /** The judge's JSON (agent: judge.py), or null when it isn't a JSON object. */
@@ -131,7 +133,7 @@ export class Verdict {
     const c = d.confidence
     const primitive = c !== undefined && (c === null || typeof c !== 'object')
     return new Verdict(s('to', 'unclear'), s('kind', 'none'), primitive ? num(d, 'confidence') : 0,
-      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep))
+      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep), s('risk', ''))
   }
 }
 

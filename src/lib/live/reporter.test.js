@@ -109,19 +109,58 @@ test('one_result_is_told_in_the_brains_own_words_at_your_pause', () => runTest(a
 test('results_that_finish_together_are_told_together', () => runTest(async (s) => {
   const R = r(s)
   const a = R.task({ text: 'turn off the lights' })
-  const b = R.task({ text: 'turn off the fan', answer: 'Fan is off.' })
+  const b = R.task({ text: 'turn off the fan', answer: 'Fan is off.', status: 'running' })
   R.clock.advance(5.0)
   R.rep.add(a)
-  R.clock.advance(0.6)
-  R.rep.add(b)
-  R.clock.advance(0.6)                                            // b is only 0.6 s old
+  R.clock.advance(0.6)                                            // a is only 0.6 s old and the fan still runs
   assert.equal(R.due(), false)
-  R.clock.advance(0.5)
+  b.status = 'done'
+  R.rep.add(b)                                                    // nothing else open: no other result can come
   assert.equal(R.due(), true)
   await R.tick()
   assert.deepEqual(R.voice.said, ['Sir, two things are done.'])   // one report, not two
   assert.deepEqual(R.judge.facts[0].finished.map(f => f.asked), ['turn off the lights', 'turn off the fan'])
   assert.ok(a.told && b.told)
+}))
+
+// ── spec L-004: one result with nothing else open is told without the batch wait ──
+test('one_result_with_nothing_else_open_needs_no_batch_wait', () => runTest(async (s) => {
+  const R = r(s)
+  const t = R.task()
+  R.clock.advance(5.0)                                            // you stopped talking long ago
+  R.rep.add(t)
+  assert.equal(R.due(), true)                                     // at once, not report_batch_s later
+  const waiting = R.task({ text: 'turn on the fan', status: 'waiting' })
+  const u = R.task({ text: 'turn off the TV' })
+  R.rep.box.length = 0
+  R.rep.add(u)
+  assert.equal(R.due(), false, 'another task is still open: its result may come with this one')
+  assert.equal(waiting.status, 'waiting')
+}))
+
+// ── spec L-001: Live off drops what was not told, and a report cut off by Off is not told again ──
+test('live_off_clears_what_was_not_told', () => runTest(async (s) => {
+  const R = r(s)
+  const t = R.task()
+  R.rep.add(t)
+  R.rep.needsYou('Send the file?', 'en')
+  R.rep.clear()
+  assert.deepEqual([R.rep.box.length, R.rep.notes.length], [0, 0])
+  assert.equal(t.told, true, 'counts as told: it stays on the screen and in the records')
+  R.clock.advance(5.0)
+  assert.equal(R.due(), false, 'nothing left to tell')
+}))
+
+test('a_report_cut_off_by_live_off_is_not_told_again', () => runTest(async (s) => {
+  const R = r(s)
+  const t = R.task()
+  R.rep.add(t)
+  R.clock.advance(5.0)
+  R.voice.during = () => { R.rep.enabled = false }               // Off while it speaks: the speaker stops
+  R.voice.results.push(false)
+  await R.tick()
+  assert.equal(t.told, true)
+  assert.deepEqual(R.rep.box, [], 'not put back to be told after Live is on again')
 }))
 
 test('after_a_long_wait_a_short_gap_is_enough', () => runTest(async (s) => {

@@ -25,12 +25,18 @@
 //  - Time comes from the audio: each 10 ms frame pumps the scheduler. A slow
 //    page timer pumps only while no audio flows (Live off with tasks still
 //    open, a stalled mic), so brain tasks, holds and retries keep moving.
-//  - Stop: the mic, the voice and Scribe stop at once; the task list, the
-//    link and the reporter live on (they belong to the engine, not the
-//    session): tasks already given still finish, and their results are told
-//    at the next pause after Live is on again (Kotlin and the agent do the
-//    same: the reporter speaks only while Live listens). The page timer runs
+//  - Stop (Live off, spec L-001): the mic, the voice and Scribe stop at once;
+//    tasks not sent yet are dropped, the one the brain runs finishes quietly
+//    (its result goes to the screen, never spoken), and nothing waiting to be
+//    told is told, now or after Live is on again. The task list, the link and
+//    the reporter belong to the engine, not the session; the page timer runs
 //    until no task is open.
+//  - The brain link keeps one signed-in connection while Live is awake
+//    (spec L-002): opened at each wake, pinged while quiet, let go at sleep
+//    and Off once no task runs on it.
+//  - Speed marks per command (spec L-004): your last word → sent to the
+//    brain, sent → its result, result → spoken; the medians of the last 20
+//    go to the panel as { kind: speed }.
 //
 //  Everything browser-specific comes in through `deps` (browserDeps.js in a
 //  page, fakes in engine.test.js). What the panel reads goes to onMessage:
@@ -143,23 +149,32 @@ export class LiveEngine {
     this.lastAudio = -1e9
     this.idleTimer = null
     this.lastToken = undefined
-    this.offBus = this.bus.subscribe(ev => this.send(ev))
+    this.offBus = this.bus.subscribe((ev) => {
+      if (ev.kind === 'sleep' && this.link) {                     // the kept brain connection: awake only
+        if (ev.asleep) this.link.keep(false)
+        else this.link.warm()
+      }
+      this.send(ev)
+    })
 
     // Brain mode: the list, the link and the reporter outlive a session (Kotlin: fields of the engine).
     this.taskList = new TaskList({
       bus: this.bus, store: this.store, timing: pack.brain.timing, defaultHoldS: pack.timing.holdS,
       onFinished: t => this.reporter.add(t), onNotice: t => this.notice(t), clock, scheduler: this.sched, wallMs,
+      onEnded: t => this.timed(t),
     })
     this.reporter = new Reporter({
       voice: () => (this.session ? this.session.voice : null), judge: () => (this.session ? this.session.judge : null),
       tasks: this.taskList, timing: pack.brain.timing, needsYouText: pack.brain.needsYou, clock,
-      signal: this.root.signal, onError,
+      signal: this.root.signal, onError, onTold: batch => this.spoken(batch),
     })
     this.link = null
     if (brain) {
       this.link = new BrainLink({
         url: brain.url, getToken: brain.getToken, clientId: brain.clientId, deviceName: brain.deviceName,
-        connectS: pack.brain.timing.brainConnectS, WebSocket: deps.WebSocket, scheduler: this.sched,
+        connectS: pack.brain.timing.brainConnectS, WebSocket: deps.WebSocket, scheduler: this.sched, clock,
+        pingS: pack.brain.timing.linkPingS, pongS: pack.brain.timing.linkPongS,
+        freshS: pack.brain.timing.linkFreshS, checkS: pack.brain.timing.linkCheckS,
       })
       launch(sig => this.taskList.run(sig), { signal: this.root.signal, onError })   // the one worker
     }
@@ -345,6 +360,7 @@ export class LiveEngine {
     if (this.link) {
       this.reporter.enabled = true
       this.refreshLink()
+      if (!s.sleeper) this.link.warm()               // always awake (the lab): kept from now on
     }
     const where = this.link ? "commands go to Nandi's brain" : 'commands are pretend (no brain)'
     if (s.sleeper) {
@@ -403,7 +419,11 @@ export class LiveEngine {
     }
     const s = this.session
     if (!s) return
-    this.reporter.enabled = false                    // results wait for the next pause after Live is on again
+    const dropped = this.taskList.dropUnsent()       // not sent: dropped; the running one finishes quietly
+    this.reporter.enabled = false
+    this.reporter.clear()                            // nothing from before is told after Live is on again
+    if (this.link) this.link.keep(false)             // let go once the running task (if any) is done
+    if (dropped) this.notice(`Dropped ${dropped} command${dropped > 1 ? 's' : ''} not sent yet`)
     this.teardown(s)
     this.send({ type: 'control', control: false, listening: false })
     this.bus.emit('listening', { on: false })
@@ -552,6 +572,7 @@ export class LiveEngine {
 
   tick(s) {
     s.n++
+    if (this.link) this.link.tick()
     s.conductor.tick()
     if (s.n % 120 === 0) this.meter.save()
     if (s.n % (4 * 3600) === 0) this.store.cleanup(this.pack.timing.keepDays)
@@ -570,7 +591,10 @@ export class LiveEngine {
   }
 
   idle() {
-    if (this.link) this.refreshLink()
+    if (this.link) {
+      this.refreshLink()
+      if (!this.session) this.link.tick()
+    }
     if (!this.session || this.clock() - this.lastAudio > NO_AUDIO_S) this.sched.pump()
     const busy = this.link != null && (this.taskList.hasOpen() || this.reporter.busy)
     if (!this.session && !this.starting && !busy) this.stopIdlePump()
@@ -584,6 +608,7 @@ export class LiveEngine {
       token = this.brainOpts.getToken() || ''
     } catch { /* storage blocked: signed out */ }
     if (token === this.lastToken) return
+    if (this.lastToken !== undefined) this.link.reset()   // a new sign-in: the kept connection used the old one
     this.lastToken = token
     this.taskList.setLink(token ? this.link : null)
   }
@@ -594,6 +619,23 @@ export class LiveEngine {
       case 'none': return 'Not signed in: commands wait until you sign in.'
       default: return "Can't reach Nandi's brain right now; commands will wait and be tried again."
     }
+  }
+
+  // ── speed marks ─────────────────────────────────────────────────────
+  /** A task ended: how long from your last word to the brain, and the brain's own time. */
+  timed(t) {
+    if (!t.sentAt) return                            // never sent: nothing to time
+    const hangS = this.pack.timing.hangMs / 1000      // the line ends a pause after your last word
+    const startMs = t.heardAt ? (t.sentAt - t.heardAt + hangS) * 1000 : null
+    this.meter.taskTimed({ startMs, brainMs: (t.ended - t.sentAt) * 1000 })
+    this.bus.emit('speed', this.meter.speed())
+  }
+
+  /** A report about these tasks starts: how long after their results came. */
+  spoken(batch) {
+    const now = this.clock()
+    for (const t of batch) if (t.ended) this.meter.taskTimed({ speakMs: (now - t.ended) * 1000 })
+    if (batch.length) this.bus.emit('speed', this.meter.speed())
   }
 
   /** "Stop all": the task the brain is running and every waiting one (Live on or off). */

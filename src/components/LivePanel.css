@@ -40,6 +40,7 @@
 .live__link--ok { color: var(--log-green); }
 .live__link--bad { color: var(--error); }
 .live__link--wait { color: var(--text-muted); }
+.live__speed { margin: 0; font-size: 11px; color: var(--text-muted); }
 .live__empty { margin: 0; color: var(--text-muted); }
 
 .live__heard { display: flex; flex-direction: column; gap: 3px; }
