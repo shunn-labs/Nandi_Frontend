@@ -61,6 +61,7 @@ import {
 } from '../lib/desktop.js'
 import { PHASE } from '../lib/voicePhase.js'
 import { filesOf, namePasted } from './Attachment.jsx'
+import SecretCards, { secretItem } from './SecretCard.jsx'
 
 // Voice mode pulls in the Pipecat client and its WebRTC transport — the
 // biggest dependency in the app — so it is only fetched the first time
@@ -220,6 +221,10 @@ export default function ChatView({ onLogout }) {
   // A window was moved, resized or maximised by hand: offer Auto-arrange.
   const [arranged, setArranged] = useState(false)
   const [toasts, setToasts] = useState([])
+  // Key cards (show_secret): their own state, never `messages`, so a value is in no
+  // transcript, stage window, console list or saved state.
+  const [secrets, setSecrets] = useState([])
+  const hideSecret = useCallback((id) => setSecrets(prev => prev.filter(s => s.id !== id)), [])
   const [caption, setCaption] = useState(null)
   const [isDragging, setIsDragging] = useState(false)
   // Each vision panel's picture shape (width / height), once its media loads.
@@ -826,6 +831,11 @@ export default function ChatView({ onLogout }) {
         // Live's task waits for this card: Live says once that it needs his OK.
         if (liveOnRef.current) liveRef.current.needsYou(asText(f.title) || asText(f.message), true)
         break
+      case 'show_secret': {
+        const it = secretItem(f)
+        if (it) setSecrets(prev => [...prev.filter(s => s.id !== it.id), it].slice(-3))
+        break
+      }
       case 'prompt_closed':
         setMessages(prev => prev.map(m => (m.role === 'prompt' && m.id === f.id ? { ...m, status: asText(f.outcome) || 'closed' } : m)))
         if (liveOnRef.current) liveRef.current.needsYou('', false)
@@ -1894,6 +1904,7 @@ export default function ChatView({ onLogout }) {
         </section>
 
         <Toasts toasts={toasts} onDismiss={dismissToast} />
+        <SecretCards items={secrets} onHide={hideSecret} />
         {liveUi.on && <LivePanel client={liveRef.current} onOff={() => setLive(false)} />}
         {canPopup && <LivePopup ref={popupRef} client={liveRef.current} items={items} />}
         {ambient && <AmbientClock />}
