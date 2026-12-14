@@ -3,7 +3,7 @@
 // the stop words follow the brain-mode rules.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { LiveMode, PendingSave } from './conductor.js'
+import { LiveMode, PendingSave, dictationHandoff } from './conductor.js'
 import { JudgeContext, Tidy, Verdict } from './types.js'
 import { Clock, brainMode, heard, lines, makeConductor, pack, runTest, v, verdictMap } from './test/testRig.js'
 
@@ -172,9 +172,30 @@ test('a_saved_plan_also_goes_to_nandis_notes', () => runTest(async (s) => {
   await s.advanceUntilIdle()
   assert.equal(b.tl.tasks.length, 1)
   const t = b.tl.tasks[0]
-  assert.equal(t.text, 'Save this plan in my notes. Title: Tomorrow. Points: Gym at 6; Project review at 10')
+  assert.equal(t.text, 'I dictated this to you, starting with: "subah chhe baje gym". Do what I asked in it; '
+    + 'if I only asked you to note it, save it in my notes. Title: Tomorrow. Points: Gym at 6; Project review at 10')
   assert.equal(t.readyAt, clock.t)                                // no hold: you just said yes
   assert.equal(m.store.notes().filter(n => n.name.endsWith('.md')).length, 1)   // and the local note, as before
+}))
+
+test('a_dictated_command_reaches_the_brain_with_his_opening_words', () => runTest(async (s) => {
+  // 14 Dec: "add RTK, GNSS … to my pending task sheet" was taken as dictation and handed over as
+  // "Save this plan in my notes": the brain made a note. His first line now goes with it (spec L-010).
+  const clock = new Clock()
+  const m = make(s, clock)
+  const b = brainMode(s, m, clock)
+  m.c.pendingSave = new PendingSave(new Tidy('RTK and GNSS study', ['RTK, GNSS', 'Orthomosaic'], 'Save कर दूँ?'),
+    ['Nandi meri pending task sheet mein ek row add karo', 'RTK GNSS seekhna hai', 'orthomosaic bhi'],
+    clock.t + pack.timing.saveConfirmS)
+  await m.c.handle(heard('haan'))
+  await s.advanceUntilIdle()
+  const t = b.tl.tasks[0]
+  assert.ok(t.text.startsWith('I dictated this to you, starting with: "Nandi meri pending task sheet mein ek row add karo".'))
+  assert.ok(t.text.includes('Do what I asked in it'))
+  assert.ok(!t.text.startsWith('Save this plan'))
+  assert.equal(dictationHandoff([' ', 'note: milk'], '', ['milk']),
+    'I dictated this to you, starting with: "note: milk". Do what I asked in it; if I only asked you to note it, save it in my notes. Points: milk')
+  assert.ok(dictationHandoff(['x'.repeat(500)], 'T', ['p']).includes('"' + 'x'.repeat(300) + '"'))   // the opening line is capped
 }))
 
 test('no_report_starts_while_a_line_is_judged_or_in_dictation', () => runTest(async (s) => {

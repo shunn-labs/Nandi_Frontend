@@ -223,7 +223,7 @@ test('sleep_keeps_a_dictated_plan_and_never_cancels_tasks', () => runTest(async 
   assert.equal(m.judge.tidyCalls.length, 0)                       // no Haiku for the plan
   assert.ok(m.store.notes().some(n => n.name.endsWith('.md')))
   assert.equal(running.status, 'running')                         // sleep is not "ruko"
-  assert.ok(b.tl.tasks.some(x => x.text.startsWith('Save this plan')))
+  assert.ok(b.tl.tasks.some(x => x.text.startsWith('I dictated this to you, starting with: "Nandi mujhe kal ka plan likhwana hai"')))
 }))
 
 // ── waking ──────────────────────────────────────────────────────────────

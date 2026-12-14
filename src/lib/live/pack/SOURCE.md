@@ -34,6 +34,10 @@ Version history:
 - **6** (2026-12-14): the judge's live-data rule for a build without the brain no longer says "this test
   build cannot reach"; it now names its condition (the context does not show "brain: connected"), and the brain
   part no longer needs the sentence that overrode it (spec L-009).
+- **7** (2026-12-14): the `long_plan` kind in every judge prompt says that a line already naming what to do
+  and where ("add … to my pending task sheet", "send this to Rahul") is a quick_command, however long. The
+  dictation hand-off to the brain starts with his own opening words (`dictationHandoff` in `conductor.js`)
+  instead of a fixed "Save this plan in my notes" (spec L-010).
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.
