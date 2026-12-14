@@ -108,8 +108,16 @@ test('pack_v4_carries_hold_by_risk_and_the_link_ping', () => {
   assert.deepEqual(p.words.risky, [])
 })
 
+test('pack_v7_a_command_naming_where_is_not_dictation', () => {
+  for (const [name, system] of Object.entries({ judge: pack.judge.system, brain: pack.brain.system, sleep: pack.sleep.system,
+    sleepBrain: pack.sleep.brainSystem })) {
+    assert.ok(system.includes('is a quick_command, not a long_plan, however long it is'), `${name}: the v7 rule`)
+    assert.ok(system.includes('add RTK and GNSS study to my pending task sheet'), `${name}: its example`)
+  }
+})
+
 test('pack_v5_one_personality_in_every_prompt_and_no_sir', () => {
-  assert.equal(pack.version, 6)
+  assert.equal(pack.version, 7)
   const persona = pack.persona.text
   assert.ok(persona.startsWith("Nandi's voice: you talk with him like a close friend"))
   assert.equal(pack.persona.voiceTags, true)

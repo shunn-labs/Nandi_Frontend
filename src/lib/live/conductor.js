@@ -57,6 +57,18 @@ import { JudgeContext, liveData } from './types.js'
 
 export const LiveMode = Object.freeze({ IDLE: 'idle', TALKING: 'talking', DICTATION: 'dictation', BUSY: 'busy' })
 
+/**
+ * What the brain is told when a dictation ends (spec L-010). His own opening words come first, so a
+ * long command that was taken for dictation ("add these to my pending task sheet: …") is still done
+ * as he asked; only when he just wanted it noted does it become a note.
+ */
+export function dictationHandoff(raw, title, points) {
+  const first = String((raw || []).find(x => !isBlank(x)) || '').trim().slice(0, 300)
+  const head = first ? `I dictated this to you, starting with: "${first}". ` : 'I dictated this to you. '
+  return head + 'Do what I asked in it; if I only asked you to note it, save it in my notes. ' +
+    (title ? `Title: ${title}. ` : '') + 'Points: ' + (points || []).join('; ')
+}
+
 /** A tidied plan waiting for "Save kar doon?" (deadline: Live clock seconds). */
 export class PendingSave {
   constructor(tidy, raw, deadline) {
@@ -241,7 +253,7 @@ export class Conductor {
       if (draft.length) {
         const f = this.store.saveNote('Plan', draft, draft)
         this.bus.emit('notice', { text: `Going to sleep: saved the plan as heard (${f.name})` })
-        if (this.tasks) this.tasks.add('Save this plan in my notes. Points: ' + draft.join('; '), draft.join(' '), 'mixed', { holdS: 0 })
+        if (this.tasks) this.tasks.add(dictationHandoff(draft, '', draft), draft.join(' '), 'mixed', { holdS: 0 })
       }
     }
     this.talkUntil = 0
@@ -706,8 +718,7 @@ export class Conductor {
       const f = this.store.saveNote(ps.tidy.title, ps.tidy.points, ps.raw)
       this.bus.emit('notice', { text: `Plan saved: ${f.name}` })
       if (this.tasks) {                                          // brain mode: into Nandi's notes, by its own tools
-        this.tasks.add(`Save this plan in my notes. Title: ${ps.tidy.title}. Points: ` + ps.tidy.points.join('; '),
-          ps.raw.join(' '), 'mixed', { holdS: 0 })
+        this.tasks.add(dictationHandoff(ps.raw, ps.tidy.title, ps.tidy.points), ps.raw.join(' '), 'mixed', { holdS: 0 })
       }
       if (!quiet) this.clip('saved')
     } else {
