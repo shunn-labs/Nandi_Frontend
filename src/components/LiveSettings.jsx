@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { LiveKeys, cleanKey, maskKey } from '../lib/live/web/keys.js'
+import { LiveKeys, cleanKey, cleanName, maskKey } from '../lib/live/web/keys.js'
 import { testLiveKeys } from '../lib/live.js'
 import { WAKE_SENSITIVITIES, getWakeSensitivity, setWakeSensitivity } from '../lib/voicePrefs.js'
 
@@ -37,6 +37,7 @@ export default function LiveSettings({ focus = false, live = null }) {
   const keys = useMemo(() => new LiveKeys(), [])
   const [k, setK] = useState(() => keys.value)
   const [voice, setVoice] = useState(() => keys.value.voiceId)
+  const [name, setName] = useState(() => keys.value.name)
   const [wakeSens, setWakeSens] = useState(getWakeSensitivity)
   const [checking, setChecking] = useState(false)
   const [results, setResults] = useState([])
@@ -69,6 +70,7 @@ export default function LiveSettings({ focus = false, live = null }) {
     const next = keys.save(patch)
     setK(next)
     if ('voiceId' in patch) setVoice(next.voiceId)
+    if ('name' in patch) setName(next.name)
     setResults([])
   }
 
@@ -130,6 +132,21 @@ export default function LiveSettings({ focus = false, live = null }) {
             placeholder={defaultVoice || 'the default voice'} value={voice} onChange={(e) => setVoice(e.target.value)} />
           <button type="submit" className="settings-url__btn" disabled={cleanKey(voice) === k.voiceId}>Save</button>
           {customVoice && <button type="button" className="settings-url__btn" onClick={() => save({ voiceId: '' })}>Reset</button>}
+        </div>
+      </form>
+      <form className="settings-row settings-row--stack"
+        onSubmit={(e) => { e.preventDefault(); save({ name }) }}>
+        <label className="settings-row__label" htmlFor="live-name">
+          What should Nandi call you?
+          <span className="settings-row__hint">
+            {k.name ? `“${k.name}”, now and then` : 'optional'} · kept in this browser, used only by the judge
+          </span>
+        </label>
+        <div className="settings-url">
+          <input id="live-name" className="settings-url__input" type="text" autoComplete="given-name" spellCheck={false}
+            maxLength={40} placeholder="your first name" value={name} onChange={(e) => setName(e.target.value)} />
+          <button type="submit" className="settings-url__btn" disabled={cleanName(name) === k.name}>Save</button>
+          {k.name && <button type="button" className="settings-url__btn" onClick={() => save({ name: '' })}>Clear</button>}
         </div>
       </form>
       <div className="settings-row">

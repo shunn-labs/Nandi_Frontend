@@ -117,13 +117,14 @@ test('the_owners_words_put_it_to_sleep', () => runTest(async (s) => {
   assert.equal(r.s.lastSleep, 'rule')
 }))
 
-test('no_saved_goodnight_means_only_the_chime', () => runTest(async (s) => {
+test('no_saved_goodnight_is_said_live_then_the_chime', () => runTest(async (s) => {
   const r = await asleepRig(s, { made: false })
   await r.s.wake(r.s.wakeNow())
   await r.s.sleep('rule')
   await s.advanceUntilIdle()
   assert.deepEqual(r.voice.played, ['chime', 'chime'])
-  assert.equal(r.voice.said.length, 0)                            // nothing spoken live
+  assert.equal(r.voice.said.length, 1, 'a goodnight even before the saved lines are made (spec L-007)')
+  assert.ok(pack.clips.sleep.includes(r.voice.said[0]))
 }))
 
 test('a_stale_wake_does_nothing', () => runTest(async (s) => {

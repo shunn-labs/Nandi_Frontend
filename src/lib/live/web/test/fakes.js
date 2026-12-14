@@ -251,6 +251,8 @@ export class FakeNet {
     this.brainAnswer = 'auto'          // auto | hold
     this.brainSpeech = 'Sir, the lights are off.'
     this.held = []                     // brain queries the test answers by hand
+    this.brainPongs = true             // the brain answers a ping (its reader does, even mid-task)
+    this.brainFeatures = ['speech']    // what the sign-in answer says the brain can do ("notes": spec L-008)
     const net = this
     this.fetch = async (url, init = {}) => net.onFetch(String(url), init)
     this.WebSocket = class FakeWebSocket {
@@ -327,12 +329,20 @@ export class FakeNet {
     if (m.type === 'auth') {
       queueMicrotask(() => {
         if (this.brainAuth === 'refuse') ws.drop(1008, 'Invalid or expired token')
-        else ws.recv({ status: 'authenticated', features: ['speech'] })
+        else ws.recv({ status: 'authenticated', features: this.brainFeatures })
       })
       return
     }
     if (m.type === 'cancel') {
       queueMicrotask(() => ws.recv({ type: 'response', request_id: m.request_id, response: '', status: 'cancelled' }))
+      return
+    }
+    if (m.type === 'note') {
+      queueMicrotask(() => ws.recv({ type: 'noted', request_id: m.request_id }))
+      return
+    }
+    if (m.type === 'ping') {
+      if (this.brainPongs) queueMicrotask(() => ws.recv({ type: 'pong' }))
       return
     }
     if (m.query) {

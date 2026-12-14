@@ -51,6 +51,7 @@ export function initialLive() {
     asleep: false,        // Live is on but asleep: only the wake word listens, nothing is sent
     wakes: {},            // wakes since Live was switched on, by why: { word, tap, shortcut, … }
     lastWake: '',         // why it last woke
+    speed: null,          // {start, brain, speak, n}: medians (ms) of the last commands' timing marks
     lastHeard: '',        // the last line meant for Nandi
     link: 'none',         // Live ↔ Nandi's brain: none | ok | down | refused
     linkWhy: '',
@@ -127,6 +128,10 @@ export function liveReduce(s, msg) {
       return { ...s, tasks: upsertTask(s.tasks, msg) }
     case 'notice':
       return { ...s, notice: asText(msg.text) }
+    case 'speed': {
+      const ms = x => (typeof x === 'number' && Number.isFinite(x) ? x : null)
+      return { ...s, speed: { start: ms(msg.start), brain: ms(msg.brain), speak: ms(msg.speak), n: Number(msg.n) || 0 } }
+    }
     default:
       return s
   }
@@ -167,8 +172,9 @@ export async function testLiveKeys() {
 /**
  * Live for this page.
  *
- *   brain          { getToken, url, clientId, deviceName }: Live's commands go to Nandi's brain as
- *                  this page (the token is read for every task)
+ *   brain          { getToken, url, clientId, deviceName, recentChat? }: Live's commands go to Nandi's brain
+ *                  as this page (the token is read for every task); recentChat(n) → [{ who, text }], the
+ *                  last lines of the chat, read at each wake for the judge
  *   createEngine   ({ brain, onMessage }) → engine (default: the in-page engine, loaded on first use)
  *   audioAllowed   () → may the page start sound without a tap (after a reload)
  *   channel        () → a BroadcastChannel-like { postMessage, onmessage, close }, or null

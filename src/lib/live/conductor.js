@@ -22,8 +22,12 @@
 //
 //  Brain mode (`tasks` and `reporter` are set): a command or a question that
 //  needs Nandi's tools becomes a task (tasks.js), one at a time; the quick
-//  "Okay sir" is spoken only when you have paused; results are told by the
-//  reporter at your next pause. "ruko" while Nandi talks stops the talking (and
+//  ack is spoken only when you are not talking; results are told by the
+//  reporter at your next pause (spec L-006: the ack is skipped for the 2nd
+//  low-risk command of a burst and when it repeats a line just said). A risky command (it sends, calls, deletes,
+//  pays, shuts down: the judge's "risk", or a pack words.risky word) waits
+//  hold_s after its ack, so a misheard one can still be stopped with "ruko";
+//  any other goes to the brain at once while the ack plays (spec L-003). "ruko" while Nandi talks stops the talking (and
 //  drops a command given seconds ago); "Nandi, ruko" or "cancel" while it is
 //  silent stops the work. "status?" is answered from the list.
 //
@@ -32,7 +36,7 @@
 //  only "hey Nandi", on this device, wakes it (wake()). It goes to sleep only
 //  when told, never on a timer:
 //    the name + a listed phrase ("Nandi, so jao", "Nandi, you can sleep now") → at once, no model call
-//    Haiku is sure (>= sleep_conf) it heard "go to sleep" in other words → "Sir, क्या मैं सो जाऊँ?",
+//    Haiku is sure (>= sleep_conf) it heard "go to sleep" in other words → "क्या मैं सो जाऊँ?",
 //      and sleeps on yes; no answer or anything else → stays awake
 //    a command that ends with a listed phrase, and Haiku agrees ("lights off karo aur tum so jao")
 //      → the command is handed over first, then it sleeps
@@ -118,6 +122,14 @@ export class Conductor {
     this.cmdText = ''
     // corrections
     this.lastActed = null
+    /** When the last command was taken (only the first of a burst gets an ack, spec L-006). */
+    this.lastCommandAt = -1e9
+    /** () → what Nandi should call the owner ('' = not set; the page's Live settings). */
+    this.ownerName = () => ''
+    /** The chat with the brain just before this conversation (["owner: …", "nandi: …"], oldest first), set at a wake. */
+    this.earlier = []
+    /** (heard, said, lang): a line for Nandi that Haiku answered itself, for Nandi's memory (spec L-008). */
+    this.onExchange = () => {}
     this.lastIgnored = null
     // brain mode
     /** Commands go here, one at a time (null = the test build: pretend commands). */
@@ -132,7 +144,7 @@ export class Conductor {
     /** Puts Live to sleep: async (reason) with reason = "rule", "asked" or "then". */
     this.sleeper = null
     this.asleep = false
-    /** "Should I sleep, sir?" waits for an answer until then (0 = no question open). */
+    /** "Should I sleep?" waits for an answer until then (0 = no question open). */
     this.pendingSleep = 0
     /** A first line of only "hey Nandi" this soon after a word wake is the wake word itself. */
     this.wakeSkipUntil = 0
@@ -354,7 +366,7 @@ export class Conductor {
         await sl('rule')
         return
       }
-      if (this.pendingSleep > 0) {                               // the answer to "Should I sleep, sir?"
+      if (this.pendingSleep > 0) {                               // the answer to "Should I sleep?"
         this.pendingSleep = 0
         const yn = this.rules.yesNo(text)
         if (yn != null && this.rules.wordCount(text) <= this.th.sleepAnswerMaxWords) {
@@ -465,6 +477,8 @@ export class Conductor {
       line: judgedText,
       tasks: this.tasks ? this.tasks.summary() : null,
       canSleep: this.sleeper != null,
+      ownerName: this.ownerName(),
+      earlier: this.earlier,
     })
     this.thinking++
     let v
@@ -493,7 +507,7 @@ export class Conductor {
       return
     }
     this.meter.add('acted')
-    await this.act(v, judgedText, rec)
+    await this.act(v, judgedText, rec, line)
   }
 
   directed(v, named, now) {
@@ -503,7 +517,7 @@ export class Conductor {
     return v.confidence >= this.th.idleConf
   }
 
-  async act(v, text, rec) {
+  async act(v, text, rec, line = null) {
     const sl = this.sleeper
     if (v.kind === 'sleep' && sl != null) {
       const sure = v.to === 'nandi' && v.confidence >= this.th.sleepConf
@@ -515,7 +529,7 @@ export class Conductor {
     }
     this.openTalk()
     rec.say = v.say
-    if (this.tasks != null && await this.actBrain(v, text, rec)) {
+    if (this.tasks != null && await this.actBrain(v, text, rec, line)) {
       // handled as a task, a status or a cancel
     } else if (v.kind === 'presence') {
       this.clip('presence')
@@ -524,12 +538,15 @@ export class Conductor {
       this.clip('dictation_start')
     } else if ((v.kind === 'quick_command' || v.kind === 'correction') && v.command) {
       rec.command = v.command
-      this.startCommand(v.say || 'Okay sir.', v.command)
+      this.startCommand(v.say || 'Okay.', v.command)
     } else if (v.kind === 'cancel') {
       if (this.commandActive) this._cancelCommand(true)
       else this.clip('ok')
     } else if (v.say) {
       this.say(v.say)
+      if (v.kind === 'chat' || v.kind === 'question') {
+        try { this.onExchange(text, v.say, v.lang) } catch (e) { this.onError(e) }
+      }
     }
     this.done(rec, 'nandi', v.kind, 'judge')
     this.lastActed = rec
@@ -549,7 +566,7 @@ export class Conductor {
    * Commands become tasks; "status?" and "cancel" act on the task list. False = not handled here
    * (presence, chat, a plan to dictate, a question Haiku answers itself).
    */
-  async actBrain(v, text, rec) {
+  async actBrain(v, text, rec, line = null) {
     const tl = this.tasks
     if (tl == null) return false
     if (v.kind === 'status') {
@@ -565,10 +582,25 @@ export class Conductor {
     }
     if (v.command && (v.kind === 'quick_command' || v.kind === 'correction' || v.kind === 'question')) {
       rec.command = v.command
-      const task = tl.add(v.command, text, v.lang, { lineId: rec.id })
-      if (task != null && v.say && !this.userTalking) {        // a quick "Okay sir", only in your pause
-        task.readyAt = Infinity                                  // its hold starts after the ack
-        this.spawn(sig => this.ack(v.say, task, sig))
+      const risky = v.risk !== 'low' || this.rules.isRisky(v.command)    // missing = held, to be safe
+      rec.risk = risky ? 'high' : 'low'
+      const task = tl.add(v.command, text, v.lang, { lineId: rec.id, holdS: risky ? this.t.holdS : this.t.holdLowS,
+        heardAt: line ? line.ended : 0 })
+      // the ack (spec L-006): never while you talk; a risky one always (it names what will happen); a
+      // low-risk one only for the first command of a burst, and never the same words as a line just said
+      const now = this.clock()
+      const burst = this.t.ackBurstS > 0 && now - this.lastCommandAt < this.t.ackBurstS
+      this.lastCommandAt = now
+      const repeated = !risky && this.saidLately(v.say)
+      const ack = !!v.say && !this.userTalking && (risky || (!burst && !repeated))
+      if (task != null && v.say && !ack) rec.ack = this.userTalking ? 'skipped: talking' : burst ? 'skipped: burst' : 'skipped: repeat'
+      if (task != null && ack) {
+        if (risky) {
+          task.readyAt = Infinity                                // its hold starts after the ack
+          this.spawn(sig => this.ack(v.say, task, sig))
+        } else {
+          this.say(v.say)                                        // the brain starts now; the ack plays meanwhile
+        }
       }
       return true
     }
@@ -663,7 +695,7 @@ export class Conductor {
     }
     this.pendingSave = new PendingSave(tidy, content, this.clock() + this.t.saveConfirmS)
     this.bus.emit('plan', { title: tidy.title, points: tidy.points })
-    this.say(tidy.say || `Sir, ${tidy.points.length} points. Save कर दूँ?`)
+    this.say(tidy.say || `${tidy.points.length} points. Save कर दूँ?`)
   }
 
   finishSave(yes, quiet = false) {
@@ -762,6 +794,14 @@ export class Conductor {
 
   say(text) {
     this.spawn(sig => this.voice.say(text, sig))
+  }
+
+  /** Is `text` the same words as one of Nandi's last thresholds.ack_repeat_lines lines? */
+  saidLately(text) {
+    const n = this.th.ackRepeatLines ?? 0
+    if (!n || typeof this.voice.recentTexts !== 'function') return false
+    const k = LiveRules.norm(text)
+    return k !== '' && this.voice.recentTexts(n).some(x => LiveRules.norm(x) === k)
   }
 
   clip(key) {

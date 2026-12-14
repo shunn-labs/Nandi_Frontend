@@ -1,34 +1,45 @@
 # Live conversation pack
 
-`conversation-pack.json` is copied unchanged from the Nandi Android app
-(`app/src/main/assets/live/conversation-pack.json` on its `development` branch, last changed in commit a1100b0), so the
-web and the phone run the same pack. Pack version 3: version 2 plus the `brain` section and the `sleep`
-section (the sleep words and fillers, the sleep timings and thresholds, the goodnight and "should I sleep?"
-quick lines, and the judge's instructions and schemas for a device that can sleep).
+`conversation-pack.json` holds the models, prices, timings, thresholds, word lists, quick lines and the
+judge's instructions. The core in `src/lib/live/` reads every number from it (`pack.js`); nothing is tuned in
+the code. The same pack runs on the web, the desktop app (which loads this web app), the Android app and the
+Pi.
 
-Where it comes from: the agent repo `shunn-labs/Nandi_Conversation_Agent` writes the pack
-(`pack/conversation-pack.json`, commit bbe1d0d on `feature/sleep-words`: pack hash 89eccf64141a). The phone
-changed one line, and this copy keeps it: the goodnight line `clips.sleep` drops the Pi's "clap twice", because
-neither the phone nor the web listens for a clap:
+**The web leads.** A change to Live is made and tested here first, then carried into the reference repo
+`shunn-labs/Nandi_Conversation_Agent`, folder `spec/`: the canonical pack, the shared test cases, a state
+diagram, one change card per change (`spec/changes/L-NNN-*.md`) and a ledger of which device has which change.
+The Android and Pi copies are ported from there later. `spec.lock.json` (next to the pack) says which change
+cards this copy has, its pack stamp, and the reference repo commit that `spec/` was last equal to.
 
-    "Okay sir, मैं सो रहा हूँ। ज़रूरत हो तो मेरा नाम लीजिए।"
+**The stamp** (the `hash` field) is worked out from the file's exact text, the same way in every copy
+(`src/lib/live/test/packStamp.js`). `pack.test.js` recomputes it, so a pack edited without re-stamping fails.
 
-So the `hash` field inside the file (89eccf64141a, the one Live shows) is still the agent's, while a hash of
-this file's content, worked out the agent's way, gives 78d4f3a2932b. The `clap` section is in the file but
-unused here (the sleep judge's `sleep.addendum` text still mentions a clap; it is the Pi's wording and harmless).
+**To change the pack:** edit `conversation-pack.json` (keep its layout: one-space indent, keys in place), then
+run `node scripts/live-pack-stamp.mjs`, which writes the new stamp into the pack and `spec.lock.json`, and
+`npm test`. Then carry the change into the reference repo.
 
-It holds the models, prices, timings, thresholds, word lists, quick lines and the judge's instructions. The
-core in `src/lib/live/` reads every number from it (`pack.js`); nothing is tuned in this repo. A version 2 pack
-still loads: no `sleep` section means Live never sleeps, and the sleep timings fall back to the Pi's defaults.
+Version history:
+- **3** (2026-12-11): the `sleep` section (sleep words and fillers, timings and thresholds, the goodnight and
+  "should I sleep?" lines, the judge's instructions and schemas for a device that can sleep). The goodnight
+  line has no "clap twice": neither the phone nor the web listens for a clap. The `clap` section is unused here.
+- **4** (2026-12-14): the brain-mode verdict gains `risk` (low/high) with its instruction and examples, and
+  `words.risky` (call, send, delete, pay, shut down…) forces high: a low-risk command goes to the brain at once
+  (`timing.hold_low_s`), a risky one keeps the hold for "ruko" (`timing.hold_s`). `brain.timing.link_ping_s`,
+  `link_pong_s`, `link_fresh_s`, `link_check_s`: the one brain link kept open while Live is awake is checked
+  with a ping when quiet, and before a task when nothing came from the brain for a while.
+- **5** (2026-12-14): `persona` (the text of Nandi's one personality, the same words as the brain's spoken
+  rules; `voice_tags`; `recent_chat_lines`), in every judge, report and tidy prompt instead of "Jarvis… sir";
+  example lines rewritten (no "sir"); `clips` with 6 to 12 versions each, none saying the wake word;
+  `timing.ack_burst_s` and `thresholds.ack_repeat_lines` (fewer acks); `brain.needs_you` without "sir".
+- **6** (2026-12-14): the judge's live-data rule for a build without the brain no longer says "this test
+  build cannot reach"; it now names its condition (the context does not show "brain: connected"), and the brain
+  part no longer needs the sentence that overrode it (spec L-009).
 
-**To retune:** change it in the agent repo and run `bin/live pack` there, copy it into the Android app, then
-copy the Android app's `app/src/main/assets/live/conversation-pack.json` here and the agent's
-`pack/rule-cases.json` to `src/lib/live/test/rule-cases.json` (the current one is agent bbe1d0d's with one test sentence changed for this public repo: a person's name in "say bye to … for me" became "Mummy"; every expected value is unchanged).
-`rules.test.js` runs every rule case and `pack.test.js` checks the hash string, so `npm test` shows at once
-whether the logic still agrees with the new pack.
+`src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
+`rules.test.js` runs every one.
 
-The logic is ported by hand from the Android app's Kotlin core, itself a port of the agent's Python
-(under `nandi_live/` in the agent repo):
+The code started as a hand port of the Android app's Kotlin core, itself a port of the reference repo's
+Python (under `nandi_live/`). The modules still line up one for one, which keeps porting a change easy:
 
 | Python (agent) | Kotlin (Android) | here |
 |---|---|---|

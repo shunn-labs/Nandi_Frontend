@@ -109,19 +109,58 @@ test('one_result_is_told_in_the_brains_own_words_at_your_pause', () => runTest(a
 test('results_that_finish_together_are_told_together', () => runTest(async (s) => {
   const R = r(s)
   const a = R.task({ text: 'turn off the lights' })
-  const b = R.task({ text: 'turn off the fan', answer: 'Fan is off.' })
+  const b = R.task({ text: 'turn off the fan', answer: 'Fan is off.', status: 'running' })
   R.clock.advance(5.0)
   R.rep.add(a)
-  R.clock.advance(0.6)
-  R.rep.add(b)
-  R.clock.advance(0.6)                                            // b is only 0.6 s old
+  R.clock.advance(0.6)                                            // a is only 0.6 s old and the fan still runs
   assert.equal(R.due(), false)
-  R.clock.advance(0.5)
+  b.status = 'done'
+  R.rep.add(b)                                                    // nothing else open: no other result can come
   assert.equal(R.due(), true)
   await R.tick()
   assert.deepEqual(R.voice.said, ['Sir, two things are done.'])   // one report, not two
   assert.deepEqual(R.judge.facts[0].finished.map(f => f.asked), ['turn off the lights', 'turn off the fan'])
   assert.ok(a.told && b.told)
+}))
+
+// ── spec L-004: one result with nothing else open is told without the batch wait ──
+test('one_result_with_nothing_else_open_needs_no_batch_wait', () => runTest(async (s) => {
+  const R = r(s)
+  const t = R.task()
+  R.clock.advance(5.0)                                            // you stopped talking long ago
+  R.rep.add(t)
+  assert.equal(R.due(), true)                                     // at once, not report_batch_s later
+  const waiting = R.task({ text: 'turn on the fan', status: 'waiting' })
+  const u = R.task({ text: 'turn off the TV' })
+  R.rep.box.length = 0
+  R.rep.add(u)
+  assert.equal(R.due(), false, 'another task is still open: its result may come with this one')
+  assert.equal(waiting.status, 'waiting')
+}))
+
+// ── spec L-001: Live off drops what was not told, and a report cut off by Off is not told again ──
+test('live_off_clears_what_was_not_told', () => runTest(async (s) => {
+  const R = r(s)
+  const t = R.task()
+  R.rep.add(t)
+  R.rep.needsYou('Send the file?', 'en')
+  R.rep.clear()
+  assert.deepEqual([R.rep.box.length, R.rep.notes.length], [0, 0])
+  assert.equal(t.told, true, 'counts as told: it stays on the screen and in the records')
+  R.clock.advance(5.0)
+  assert.equal(R.due(), false, 'nothing left to tell')
+}))
+
+test('a_report_cut_off_by_live_off_is_not_told_again', () => runTest(async (s) => {
+  const R = r(s)
+  const t = R.task()
+  R.rep.add(t)
+  R.clock.advance(5.0)
+  R.voice.during = () => { R.rep.enabled = false }               // Off while it speaks: the speaker stops
+  R.voice.results.push(false)
+  await R.tick()
+  assert.equal(t.told, true)
+  assert.deepEqual(R.rep.box, [], 'not put back to be told after Live is on again')
 }))
 
 test('after_a_long_wait_a_short_gap_is_enough', () => runTest(async (s) => {
@@ -171,7 +210,7 @@ test('without_haiku_a_plain_line_still_tells_the_failure', () => runTest(async (
   R.rep.add(R.task({ text: 'camera photo', status: 'error', answer: '', error: 'Camera offline' }))
   R.clock.advance(5.0)
   await R.tick()
-  assert.deepEqual(R.voice.said, ['Sir, 1 done, 1 did not work, see the screen.'])
+  assert.deepEqual(R.voice.said, ['1 done, 1 did not work, see the screen.'])
 }))
 
 test('fallback_in_hindi_and_when_asked', () => {
@@ -179,9 +218,9 @@ test('fallback_in_hindi_and_when_asked', () => {
   done.status = 'done'
   const bad = new LiveTask('2', 'b', 'b', 'hi')
   bad.status = 'error'
-  assert.equal(Reporter.fallback([done, bad], 'hi', false, 1), 'Sir, 1 काम हो गए, 1 में problem आया, screen देखिए, 1 अभी बाकी हैं।')
-  assert.equal(Reporter.fallback([], 'hi', true, 0), 'Sir, अभी कोई काम नहीं चल रहा।')
-  assert.equal(Reporter.fallback([], 'en', true, 0), 'Sir, nothing is running.')
+  assert.equal(Reporter.fallback([done, bad], 'hi', false, 1), '1 काम हो गए, 1 में problem आया, screen देखो, 1 अभी बाकी हैं।')
+  assert.equal(Reporter.fallback([], 'hi', true, 0), 'अभी कोई काम नहीं चल रहा।')
+  assert.equal(Reporter.fallback([], 'en', true, 0), 'Nothing is running.')
 })
 
 test('a_talked_over_report_is_told_once_more_then_left_on_the_screen', () => runTest(async (s) => {
@@ -234,7 +273,7 @@ test('an_allow_card_is_said_once', () => runTest(async (s) => {
   R.clock.advance(bt.reportQuietS + 0.1)
   assert.equal(R.due(), true)                                     // no batching wait for a card
   await R.tick()
-  assert.deepEqual(R.voice.said, ['Sir, I need your OK on the screen: Allow Nandi to control the PC?'])
+  assert.deepEqual(R.voice.said, ['I need your OK on the screen: Allow Nandi to control the PC?'])
   assert.equal(R.due(), false)
 }))
 
@@ -267,3 +306,19 @@ test('facts_text_matches_python_for_hindi_too', () => {
     '{\n "lang": "hi",\n "asked_for_status": true,\n "finished": [],\n "running": [\n  "सोलर रिपोर्ट बनाओ"\n ],\n' +
     ' "waiting": [\n  "what time is it"\n ]\n}')
 })
+
+test('the_report_knows_his_name_when_it_is_set', () => runTest(async (s) => {
+  const R = r(s)
+  R.rep.ownerName = () => 'Ravi'
+  R.rep.add(R.task({ text: 'lights off' }))
+  R.rep.add(R.task({ text: 'camera photo', status: 'error', answer: '', error: 'Camera offline' }))
+  R.clock.advance(5.0)
+  await R.tick()
+  assert.equal(R.judge.facts[0].his_name, 'Ravi')
+  const R2 = r(s)
+  R2.rep.add(R2.task({ text: 'lights off' }))
+  R2.rep.add(R2.task({ text: 'camera photo', status: 'error', answer: '', error: 'Camera offline' }))
+  R2.clock.advance(5.0)
+  await R2.tick()
+  assert.ok(!('his_name' in R2.judge.facts[0]), 'not set: not sent')
+}))

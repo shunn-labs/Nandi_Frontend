@@ -57,6 +57,12 @@ const dblOr = (o, k, path, def) => (k in o ? dbl(o, k, path) : def)
 const intOr = (o, k, path, def) => (k in o ? int(o, k, path) : def)
 const listOr = (o, k, path) => (k in o ? list(o, k, path) : [])
 
+function persona(root) {
+  if (!('persona' in root)) return { text: '', voiceTags: false, recentChatLines: 0 }
+  const ps = obj(root, 'persona', '')
+  return { text: str(ps, 'text', 'persona.'), voiceTags: ps.voice_tags === true, recentChatLines: intOr(ps, 'recent_chat_lines', 'persona.', 0) }
+}
+
 /** The pack as the core uses it (the Kotlin LivePack's fields, camelCase). */
 export function parsePack(input) {
   const root = typeof input === 'string' ? JSON.parse(input) : input
@@ -116,6 +122,10 @@ export function parsePack(input) {
       busyTimeoutS: dbl(t, 'busy_timeout_s', 'timing.'),
       callSuspectS: dbl(t, 'call_suspect_s', 'timing.'),
       holdS: dbl(t, 'hold_s', 'timing.'),
+      /** v4: the hold of a low-risk command (lights, a question): 0 = it goes at once. */
+      holdLowS: dblOr(t, 'hold_low_s', 'timing.', 0),
+      /** v5: after a command, another low-risk one within this gets no ack (only the first of a burst); 0 = off. */
+      ackBurstS: dblOr(t, 'ack_burst_s', 'timing.', 0),
       pretendWorkS: dbl(t, 'pretend_work_s', 'timing.'),
       echoTailS: dbl(t, 'echo_tail_s', 'timing.'),
       keepDays: int(t, 'keep_days', 'timing.'),
@@ -139,6 +149,8 @@ export function parsePack(input) {
       callSuspectConf: dbl(th, 'call_suspect_conf', 'thresholds.'),
       sleepConf: dblOr(th, 'sleep_conf', 'thresholds.', 0.85),
       sleepAnswerMaxWords: intOr(th, 'sleep_answer_max_words', 'thresholds.', 5),
+      /** v5: a low-risk ack equal to one of Nandi's last n lines is dropped; 0 = off. */
+      ackRepeatLines: intOr(th, 'ack_repeat_lines', 'thresholds.', 0),
     },
     words: {
       name: new Set(list(w, 'name', 'words.')),
@@ -160,9 +172,17 @@ export function parsePack(input) {
       /** Going to sleep: the name + exactly one of these (fillers removed); see LiveRules.isSleep. */
       sleepPhrases: listOr(w, 'sleep_phrases', 'words.'),
       sleepFillers: listOr(w, 'sleep_fillers', 'words.'),
+      /** v4: a command with one of these (sends, calls, deletes, pays, shuts down) is held, whatever the judge said. */
+      risky: listOr(w, 'risky', 'words.'),
     },
     /** Quick lines by key (presence, ok, go_on, …), each with one or more variants. */
     clips,
+    /**
+     * v5: Nandi's one personality (the brain's spoken rules carry the same text), whether voice tags
+     * ([laughs]) go to the voice, and how many lines of the chat with the brain the judge sees at a wake.
+     * An older pack: no tags, no chat lines.
+     */
+    persona: persona(root),
     judge: {
       maxTokens: int(j, 'max_tokens', 'judge.'),
       tidyMaxTokens: int(j, 'tidy_max_tokens', 'judge.'),
@@ -194,6 +214,15 @@ export function parsePack(input) {
         brainConnectS: dbl(bt, 'brain_connect_s', 'brain.timing.'),
         linkRetryS: dbl(bt, 'link_retry_s', 'brain.timing.'),
         linkTries: int(bt, 'link_tries', 'brain.timing.'),
+        /**
+         * v4, the kept connection: a ping after link_ping_s without traffic, given up when a ping goes
+         * unanswered link_pong_s; before a task, checked with a ping (answer within link_check_s) when
+         * nothing came for link_fresh_s.
+         */
+        linkPingS: dblOr(bt, 'link_ping_s', 'brain.timing.', 20),
+        linkPongS: dblOr(bt, 'link_pong_s', 'brain.timing.', 10),
+        linkFreshS: dblOr(bt, 'link_fresh_s', 'brain.timing.', 5),
+        linkCheckS: dblOr(bt, 'link_check_s', 'brain.timing.', 1.5),
       },
     },
     /**

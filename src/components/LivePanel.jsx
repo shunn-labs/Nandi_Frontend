@@ -37,6 +37,13 @@ function detailOf(t) {
   return t.error
 }
 
+/** The timing marks of the last commands (medians): end of your line → sent, the brain's work, result → spoken. */
+function speedLine(sp) {
+  if (!sp || !(sp.n > 0)) return ''
+  const sec = ms => (ms == null ? '–' : `${(ms / 1000).toFixed(1)} s`)
+  return `Speed (last ${sp.n}): to the brain ${sec(sp.start)} · brain ${sec(sp.brain)} · to your ears ${sec(sp.speak)}`
+}
+
 /**
  * Nandi Live's window (lib/live.js): what Live's mic hears and how each line
  * was taken, what Nandi said, and the tasks handed to Nandi's brain with how
@@ -72,7 +79,8 @@ export default function LivePanel({ client, onOff }) {
         </button>
         <button className="live__btn" onClick={() => client.cancelAll()} disabled={!open || s.conn !== 'open'}
           title="Stop every task (or say “Nandi, ruko”)">Stop all</button>
-        <button className="live__btn" onClick={onOff} title="Turn Live off (tasks already given still finish)">Off</button>
+        <button className="live__btn" onClick={onOff}
+          title="Turn Live off: commands not sent yet are dropped; one already running finishes and shows here, unspoken">Off</button>
       </header>
 
       {!folded && (
@@ -80,6 +88,7 @@ export default function LivePanel({ client, onOff }) {
           {s.error && <p className="live__note live__note--bad">{s.error}</p>}
           {on && !s.control && <p className="live__note">Another Nandi page is driving Live. Stop all and Off work from here.</p>}
           {on && <p className={`live__link live__link--${linkTone}`}>{linkText}</p>}
+          {on && speedLine(s.speed) && <p className="live__speed">{speedLine(s.speed)}</p>}
 
           {on && (
             <section className="live__heard" aria-label="Heard">

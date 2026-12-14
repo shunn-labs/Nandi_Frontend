@@ -2,16 +2,30 @@
 //  brainLink.js  –  Nandi's brain over its chat socket (/ws/chat)
 //
 //  Port of the app's BrainLink.kt and core ChatProtocol.kt (agent: act/brain.py's
-//  BrainLink). One short connection per task:
+//  BrainLink), with one change (spec L-002): while Live is awake the link KEEPS
+//  one signed-in connection and every task goes over it, so a command no
+//  longer waits for a new connection and sign-in:
 //
-//    connect → {"type":"auth","token"} → {"status":"authenticated"} → the query
-//            → progress lines → the final "response" frame → close
+//    keep(true) at a wake → connect → {"type":"auth","token"} → {"status":"authenticated"}
+//    each task: the query → progress lines → the final "response" frame (the socket stays)
+//    every link_ping_s without traffic: {"type":"ping"} → {"type":"pong"}; no frame for
+//      link_pong_s after a ping → the connection is given up and the next task opens a new one
+//    before a task, if nothing came from the brain for link_fresh_s: a ping first, and no
+//      answer within link_check_s → a new connection (nothing was sent: a task is never
+//      trusted to a connection that may have died quietly, e.g. after a network change)
+//    keep(false) at sleep / Live off → closed once no task runs on it
+//
+//  Not kept (the default, and a test build): one short connection per task, as before.
+//  The brain runs the queries of one socket one at a time, in order (api/chat.py),
+//  and the task list sends one at a time anyway.
 //
 //  The brain keeps one conversation per person, so a later task still knows
 //  what an earlier one did; `stream` is off, so the whole answer comes in the
-//  final frame. The address and the token are read when a task is sent
-//  (getToken() each time), so a renewed sign-in is used at once; the token is
-//  never logged and never part of toString(). What the task list is told:
+//  final frame (the spoken part is not taken early: a remark the brain makes
+//  before a tool can't be told from its final line until that frame). A new
+//  sign-in (the page's token changed) drops the kept connection: the next one
+//  signs in with the new token. The token is never logged and never part of
+//  toString(). What the task list is told:
 //    LinkDown     the brain could not be reached, nothing was sent (safe to try again)
 //    LinkRefused  the sign-in was refused (the page has to sign in again)
 //    LinkLost     the connection broke after the task was sent (it may have run: never resent)
@@ -23,7 +37,7 @@
 
 import { isBlank } from './pyfmt.js'
 import { Queue } from './queue.js'
-import { errMessage } from './scheduler.js'
+import { deferred, errMessage, guard, isCancel, monotonicNow } from './scheduler.js'
 import { BrainAnswer, LinkDown, LinkLost, LinkRefused } from './tasks.js'
 import { arr, asText, bool, jsonObj, str } from './types.js'
 
@@ -32,6 +46,10 @@ import { arr, asText, bool, jsonObj, str } from './types.js'
 //   → {"query", client_id, device_name, request_id, attachments, stream, speech, mode, lang}
 //   ← progress / delta / speech_delta … then response
 //   → {"type":"cancel","request_id"} · {"type":"ping"} ← {"type":"pong"}
+//   → {"type":"note","request_id","source":"live",client_id,device_name,"lines":[{who,text,lang}]}
+//                                             ← {"type":"noted"} | {"type":"note_error","error"}
+//     (spec L-008: lines Live answered itself, saved in Nandi's conversation; only when the sign-in
+//     answer's features list "notes"; at most 4 lines of 500 characters, no model turn runs)
 
 const isObject = v => v != null && typeof v === 'object' && !Array.isArray(v)
 
@@ -60,6 +78,12 @@ export const ChatProtocol = {
   },
 
   PING: JSON.stringify({ type: 'ping' }),
+
+  /** Lines Live answered itself, to be saved in the conversation: [{ who: owner|nandi, text, lang }], cut to the brain's limits. */
+  note(requestId, lines, clientId, deviceName) {
+    const out = lines.slice(0, 4).map(l => ({ who: l.who, text: String(l.text).slice(0, 500), lang: l.lang || '' }))
+    return JSON.stringify({ type: 'note', request_id: requestId, source: 'live', client_id: clientId, device_name: deviceName, lines: out })
+  },
 
   /**
    * One frame from the brain: { type: authenticated | auth_failed | progress | delta | response | pong | other, … }.
@@ -115,6 +139,31 @@ class Socket {
     this.ws = ws
     this.events = events
     this.scheduler = scheduler
+    /** Clock times: the last frame from the brain, the last frame sent, the unanswered ping (0 = none). */
+    this.lastRecv = 0
+    this.lastSent = 0
+    this.pingAt = 0
+    this.dead = false
+    /** Completed by the next frame from the brain, or when the socket closes (see heard()). */
+    this.recvWait = null
+  }
+
+  /** Resolves when the next frame arrives or the socket closes. */
+  heard() {
+    if (!this.recvWait) this.recvWait = deferred()
+    return this.recvWait.promise
+  }
+
+  /** A frame came, or the socket closed: wakes whoever waits in heard(). */
+  wakeHeard() {
+    const w = this.recvWait
+    this.recvWait = null
+    if (w) w.complete()
+  }
+
+  /** Open, signed in (once returned by open()), and not given up. */
+  get alive() {
+    return !this.dead && this.ws.readyState === OPEN
   }
 
   /** The next event; null when the socket is closed, or after timeoutS (null = no limit). */
@@ -124,10 +173,11 @@ class Socket {
   }
 
   /** OkHttp's send(): false when the socket is not open. */
-  send(text) {
-    if (this.ws.readyState !== OPEN) return false
+  send(text, now = 0) {
+    if (this.dead || this.ws.readyState !== OPEN) return false
     try {
       this.ws.send(text)
+      this.lastSent = now
       return true
     } catch {
       return false
@@ -135,6 +185,8 @@ class Socket {
   }
 
   close() {
+    this.dead = true
+    this.wakeHeard()
     try {
       this.ws.close(1000)
     } catch { /* already closed */ }
@@ -142,6 +194,8 @@ class Socket {
 
   /** Gives the socket up at once (OkHttp's cancel()): nothing more is read from it. */
   cancel() {
+    this.dead = true
+    this.wakeHeard()
     this.events.close()
     try {
       this.ws.close()
@@ -158,7 +212,8 @@ export class BrainLink {
    * getToken   () → the brain's JWT, or null / "" when signed out (read for every task, never stored)
    * connectS   the pack's brain_connect_s: for the connection and for the sign-in answer
    */
-  constructor({ url, getToken, clientId, deviceName, connectS, WebSocket = globalThis.WebSocket, scheduler }) {
+  constructor({ url, getToken, clientId, deviceName, connectS, WebSocket = globalThis.WebSocket, scheduler,
+    clock = monotonicNow, pingS = 20, pongS = 10, freshS = 5, checkS = 1.5 }) {
     this.url = url
     this.getToken = getToken
     this.clientId = clientId
@@ -166,8 +221,24 @@ export class BrainLink {
     this.connectS = connectS
     this.WebSocket = WebSocket
     this.scheduler = scheduler
+    this.clock = clock
+    this.pingS = pingS
+    this.pongS = pongS
+    this.freshS = freshS
+    this.checkS = checkS
     /** The socket of the task running now (for cancel). */
     this.current = null
+    /** Keep the connection between tasks (Live awake). */
+    this.keeping = false
+    /** The kept, signed-in connection, and the sign-in under way (shared by whoever needs it). */
+    this.sock = null
+    this.opening = null
+    /** Tasks or checks using the connection now. */
+    this.users = 0
+    /** What the brain said it can do at the last sign-in (e.g. "speech", "notes"). */
+    this.features = []
+    /** Bumped by reset(): a connection opened with the old token is not kept. */
+    this.gen = 0
   }
 
   address() {
@@ -177,13 +248,20 @@ export class BrainLink {
   connect() {
     const events = new Queue()
     const ws = new this.WebSocket(this.address())
+    const sock = new Socket(ws, events, this.scheduler)
     ws.onopen = () => {
       events.send({ type: 'open' })
     }
     ws.onmessage = (ev) => {
-      if (typeof ev.data === 'string') events.send({ type: 'text', text: ev.data })   // the brain sends text frames only
+      if (typeof ev.data !== 'string') return                        // the brain sends text frames only
+      sock.lastRecv = this.clock()
+      sock.pingAt = 0                                                // any frame answers a ping
+      sock.wakeHeard()
+      if (ev.data.length < 40 && ChatProtocol.parse(ev.data).type === 'pong') return
+      events.send({ type: 'text', text: ev.data })
     }
     ws.onclose = (ev) => {
+      sock.wakeHeard()
       events.send({ type: 'closed', code: ev && ev.code, reason: (ev && ev.reason) || '' })   // the brain's code says why
       events.close()
     }
@@ -192,7 +270,7 @@ export class BrainLink {
       events.send({ type: 'failed', why })
       events.close()
     }
-    return new Socket(ws, events, this.scheduler)
+    return sock
   }
 
   /** Connects and signs in. Rejects with LinkDown / LinkRefused; nothing has been asked yet. */
@@ -211,11 +289,13 @@ export class BrainLink {
       if (ev.type === 'failed') throw new LinkDown(`brain unreachable (${ev.why})`)
       if (ev.type === 'closed') throw new LinkDown(`brain closed the link at once (${ev.code})`)
       if (ev.type === 'text') throw new LinkDown('a frame before the connection opened')
-      if (!s.send(ChatProtocol.auth(t))) throw new LinkDown('brain closed the link while signing in')
+      if (!s.send(ChatProtocol.auth(t), this.clock())) throw new LinkDown('brain closed the link while signing in')
       const ans = await s.next(this.connectS, signal)
       if (ans == null || ans.type === 'open') throw new LinkDown('no sign-in answer from the brain')
       if (ans.type === 'text') {
-        if (ChatProtocol.parse(ans.text).type !== 'authenticated') throw new LinkRefused(REFUSED)
+        const f = ChatProtocol.parse(ans.text)
+        if (f.type !== 'authenticated') throw new LinkRefused(REFUSED)
+        this.features = f.features
       } else if (ans.type === 'closed') {
         throw REFUSED_CODES.has(ans.code) ? new LinkRefused(REFUSED)
           : new LinkDown(`brain closed the link while signing in (${ans.code} ${ans.reason})`)
@@ -229,14 +309,125 @@ export class BrainLink {
     }
   }
 
+  // ── the kept connection ─────────────────────────────────────────────
+  /** Keep the connection between tasks (Live awake), or let it go once nothing uses it (asleep, off). */
+  keep(on) {
+    this.keeping = !!on
+    if (!this.keeping) this.release()
+  }
+
+  /** Opens (and signs in) the kept connection ahead of the first task; problems are left for that task. */
+  warm() {
+    this.keep(true)
+    this.acquire(null).then(() => this.done(), () => {})
+  }
+
+  /** A new sign-in: the kept connection was signed in with the old token, so it goes. */
+  reset() {
+    this.gen++
+    const s = this.sock
+    this.sock = null
+    if (s && this.current !== s) s.close()
+    else if (s) s.dead = true                                      // closed when its task ends
+  }
+
+  /** The connection to use now: the kept one, or a new one. Rejects with LinkDown / LinkRefused. */
+  async acquire(signal) {
+    this.users++
+    try {
+      for (let opened = 0; ; opened++) {
+        const s = this.sock
+        if (s && s.alive && await this.fresh(s, signal)) return s
+        if (s && this.sock === s) this.forget(s)
+        if (opened >= 2) throw new LinkDown('the brain keeps closing the link')
+        if (!this.opening) {
+          const gen = this.gen
+          // shared: one caller giving up stops nobody else; the connect and sign-in have their own limits
+          this.opening = this.open(null).finally(() => { this.opening = null })
+          this.opening.then((x) => {
+            if (gen !== this.gen) {
+              x.close()                                          // signed in with the old token
+              return
+            }
+            this.sock = x
+            this.release()                                       // everyone gave up meanwhile, not kept: closed
+          }, () => {})
+        }
+        await guard(this.opening, signal)
+      }
+    } catch (e) {
+      this.users--
+      throw e
+    }
+  }
+
+  /**
+   * True when the connection can be trusted with a task: something came from the brain in the last
+   * link_fresh_s, or it answers a ping within link_check_s.
+   */
+  async fresh(s, signal) {
+    const now = this.clock()
+    if (now - s.lastRecv < this.freshS) return true
+    const heard = s.heard()
+    if (!s.send(ChatProtocol.PING, now)) return false
+    s.pingAt = now
+    const ok = await this.scheduler.timeout(heard.then(() => true), this.checkS, signal)
+    return ok === true && s.alive
+  }
+
+  /** A user of the connection is finished with it. */
+  done() {
+    this.users = Math.max(0, this.users - 1)
+    this.release()
+  }
+
+  /** Not kept and nobody uses it: closed. */
+  release() {
+    if (this.keeping || this.users > 0) return
+    const s = this.sock
+    this.sock = null
+    if (s) s.close()
+  }
+
+  forget(s) {
+    if (this.sock === s) this.sock = null
+    s.cancel()
+  }
+
+  /**
+   * About every 0.25 s (the engine's tick and page timer): a ping when the connection has been
+   * quiet link_ping_s, and the connection given up when a ping went unanswered link_pong_s.
+   */
+  tick() {
+    const s = this.sock
+    if (!s) return
+    if (!s.alive) {
+      if (this.current !== s) this.forget(s)
+      return
+    }
+    const now = this.clock()
+    if (s.pingAt > 0) {
+      if (now - s.pingAt >= this.pongS) this.forget(s)             // no answer: gone (a task on it ends "unknown")
+      return
+    }
+    if (now - Math.max(s.lastRecv, s.lastSent) >= this.pingS && s.send(ChatProtocol.PING, now)) s.pingAt = now
+  }
+
   /** One task: resolves with its BrainAnswer; onProgress(message) for the brain's progress lines. */
   async run(task, onProgress, signal) {
-    const s = await this.open(signal)                            // LinkDown / LinkRefused: nothing was sent
+    const query = ChatProtocol.query(task.query(), this.clientId, this.deviceName, task.id,
+      { voice: true, lang: task.lang === 'en' ? 'en' : 'hi', stream: false })
+    let s = null
+    for (let attempt = 0; ; attempt++) {
+      s = await this.acquire(signal)                             // LinkDown / LinkRefused: nothing was sent
+      if (s.send(query, this.clock())) break
+      this.forget(s)                                             // closed meanwhile: nothing was sent
+      this.done()
+      if (attempt >= 1) throw new LinkDown('the brain closed the link before the task was sent')
+    }
+    task.sentAt = this.clock()
     this.current = s
     try {
-      const query = ChatProtocol.query(task.query(), this.clientId, this.deviceName, task.id,
-        { voice: true, lang: task.lang === 'en' ? 'en' : 'hi', stream: false })
-      if (!s.send(query)) throw new LinkLost('the link closed while sending')
       for (;;) {
         const ev = await s.next(null, signal)
         if (ev == null) throw new LinkLost('the link closed while the brain worked')
@@ -248,29 +439,58 @@ export class BrainLink {
           if (!f.requestId || f.requestId === task.id) onProgress(f.message)
         } else if (f.type === 'response') {
           if (!f.requestId || f.requestId === task.id) return new BrainAnswer(f.status, f.speech, f.response, f.errors)
-        }                                                        // pongs, another request's frames
+        }                                                        // another request's frames
       }
+    } catch (e) {
+      if (e instanceof LinkLost) this.forget(s)
+      // given up here (the task list's time limit, or its worker stopped): the brain is told to stop it
+      // too, as closing a per-task connection used to tell it
+      else if (isCancel(e) && s.alive) s.send(ChatProtocol.cancel(task.id), this.clock())
+      throw e
     } finally {
       this.current = null
-      s.close()
+      if (s.dead && this.sock !== s) s.close()
+      this.done()
+    }
+  }
+
+  /**
+   * Saves lines Live answered itself into Nandi's conversation (spec L-008), over the connection Live
+   * keeps; nothing waits for the answer. False when the brain can't take notes (an older brain) or can't
+   * be reached: the lines are then simply not saved.
+   */
+  async note(lines, signal) {
+    if (!this.features.includes('notes') || !lines.length) return false
+    let s
+    try {
+      s = await this.acquire(signal)
+    } catch (e) {
+      if (isCancel(e)) throw e
+      return false
+    }
+    try {
+      this.notes = (this.notes || 0) + 1
+      return s.send(ChatProtocol.note(`live-note-${Math.round(this.clock() * 1000)}-${this.notes}`, lines, this.clientId,
+        this.deviceName), this.clock())
+    } finally {
+      this.done()
     }
   }
 
   /** Asks the brain to stop the running task (it answers that task with status "cancelled"). */
   async cancel(task) {
-    if (this.current) this.current.send(ChatProtocol.cancel(task.id))
+    if (this.current) this.current.send(ChatProtocol.cancel(task.id), this.clock())
   }
 
-  /** Signs in and hangs up: [true, "ok"], or [false, why]. */
+  /** Signs in (or finds the kept connection signed in): [true, "ok"], or [false, why]. Not kept: hangs up. */
   async check(signal) {
-    let s
     try {
-      s = await this.open(signal)
+      await this.acquire(signal)
     } catch (e) {
       if (e instanceof LinkDown) return [false, e.message || 'down']
       throw e
     }
-    s.close()
+    this.done()
     return [true, 'ok']
   }
 

@@ -35,6 +35,11 @@ function keep(xs, x) {
   while (xs.length > 100) xs.shift()
 }
 
+function keepLast(xs, x) {
+  xs.push(Math.max(0, x))
+  while (xs.length > 20) xs.shift()
+}
+
 export class LiveMeter {
   constructor({ storage = null, prices, micRate = 16000, frameMs = 10, today = () => localDay(), prefix = 'nandi.live.' }) {
     this.storage = storage
@@ -48,6 +53,10 @@ export class LiveMeter {
     this.sttMs = []
     this.llmMs = []
     this.ttsMs = []
+    /** Speed marks per command, in ms (spec L-004): your last word → sent; sent → result; result → spoken. */
+    this.startMs = []
+    this.brainMs = []
+    this.speakMs = []
     // accuracy: what was decided for each line, and how you marked it (right or wrong)
     this.decidedTo = new Map()
     this.marked = new Map()
@@ -55,6 +64,19 @@ export class LiveMeter {
     this.cpuAt = null
     this.frameBytes = Math.trunc(micRate * 2 * frameMs / 1000)
     this.load()
+  }
+
+  // ── speed of commands ───────────────────────────────────────────────
+  /** One command's marks (any may be null: not sent, not spoken). */
+  taskTimed({ startMs = null, brainMs = null, speakMs = null } = {}) {
+    if (startMs != null) keepLast(this.startMs, startMs)
+    if (brainMs != null) keepLast(this.brainMs, brainMs)
+    if (speakMs != null) keepLast(this.speakMs, speakMs)
+  }
+
+  /** The medians of the last 20 commands, in ms: { start, brain, speak, n }. */
+  speed() {
+    return { start: median(this.startMs), brain: median(this.brainMs), speak: median(this.speakMs), n: this.startMs.length }
   }
 
   // ── counting ────────────────────────────────────────────────────────

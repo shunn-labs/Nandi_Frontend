@@ -375,3 +375,45 @@ test('norm_keeps_every_script_like_the_python', () => {
   assert.notEqual(norm('लाइट बंद करो'), norm('पंखा बंद करो'))
   assert.equal(norm('add_a task'), 'add a task')
 })
+
+// ── spec L-001: Live off drops what was not sent; what runs finishes on the screen only ──
+test('live_off_drops_waiting_tasks_and_quiets_the_running_one', () => runTest(async (s) => {
+  const brain = new FakeBrain()
+  brain.gate = deferred()
+  const r = rig(s)
+  const ended = []
+  r.tl.onEnded = t => { ended.push(t.id) }
+  const shown = []
+  r.bus.subscribe(ev => { if (ev.kind === 'answer') shown.push(ev) })
+  r.tl.setLink(brain)
+  r.start()
+  const a = r.tl.add('make a long report', 'report', 'en', { holdS: 0 })
+  const b = r.tl.add('turn off the lights', 'lights off', 'en', { holdS: 0 })
+  const c = r.tl.add('send Rahul the bill', 'bill bhejo', 'en')                  // still in its hold
+  await s.advanceTimeBy(0.01)
+  assert.equal(a.status, 'running')
+  assert.equal(r.tl.dropUnsent(), 2)
+  assert.deepEqual([b.status, c.status], ['cancelled', 'cancelled'])
+  assert.ok(b.told && c.told, 'nothing to tell about them')
+  assert.equal(b.error, 'Live was turned off before it started')
+  assert.ok(a.quiet)
+  brain.gate.complete('ok')
+  await s.advanceUntilIdle()
+  assert.equal(a.status, 'done')
+  assert.ok(a.told, 'a result that came after Live off is never spoken')
+  assert.deepEqual(r.finished, [], 'the reporter is given nothing')
+  assert.deepEqual(brain.queries.map(q => q[0]), [a.id], 'the dropped ones were never sent')
+  assert.deepEqual(shown.map(e => [e.id, e.text]), [[a.id, 'screen text']], 'shown as a card instead')
+  assert.deepEqual(ended, [b.id, c.id, a.id])
+  r.stop()
+}))
+
+test('a_task_carries_its_own_hold_and_when_it_was_heard', () => runTest(async (s) => {
+  const r = rig(s)
+  const now = s.clock()
+  const low = r.tl.add('turn on the fan', 'fan on', 'en', { holdS: 0, heardAt: now - 1 })
+  const high = r.tl.add('call Papa', 'Papa ko call karo', 'hi', { heardAt: now - 1 })
+  assert.equal(low.readyAt, now)
+  assert.equal(high.readyAt, now + hold)
+  assert.deepEqual([low.heardAt, high.heardAt], [now - 1, now - 1])
+}))

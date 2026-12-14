@@ -25,12 +25,18 @@
 //  - Time comes from the audio: each 10 ms frame pumps the scheduler. A slow
 //    page timer pumps only while no audio flows (Live off with tasks still
 //    open, a stalled mic), so brain tasks, holds and retries keep moving.
-//  - Stop: the mic, the voice and Scribe stop at once; the task list, the
-//    link and the reporter live on (they belong to the engine, not the
-//    session): tasks already given still finish, and their results are told
-//    at the next pause after Live is on again (Kotlin and the agent do the
-//    same: the reporter speaks only while Live listens). The page timer runs
+//  - Stop (Live off, spec L-001): the mic, the voice and Scribe stop at once;
+//    tasks not sent yet are dropped, the one the brain runs finishes quietly
+//    (its result goes to the screen, never spoken), and nothing waiting to be
+//    told is told, now or after Live is on again. The task list, the link and
+//    the reporter belong to the engine, not the session; the page timer runs
 //    until no task is open.
+//  - The brain link keeps one signed-in connection while Live is awake
+//    (spec L-002): opened at each wake, pinged while quiet, let go at sleep
+//    and Off once no task runs on it.
+//  - Speed marks per command (spec L-004): your last word → sent to the
+//    brain, sent → its result, result → spoken; the medians of the last 20
+//    go to the panel as { kind: speed }.
 //
 //  Everything browser-specific comes in through `deps` (browserDeps.js in a
 //  page, fakes in engine.test.js). What the panel reads goes to onMessage:
@@ -53,7 +59,7 @@ import { CancelledError, cancelReason, childController, createScheduler, errMess
 import { Sleeper } from '../sleeper.js'
 import { LiveStore } from '../store.js'
 import { KEEP_TASKS, TaskList } from '../tasks.js'
-import { LiveClips, LiveVoice, MemoryClipStore, PretendExecutor, chunksOf } from '../voice.js'
+import { LiveClips, LiveVoice, MemoryClipStore, PretendExecutor, chunksOf, stripTags } from '../voice.js'
 import { ClaudeJudge } from './judge.js'
 import { LiveKeys, missingText } from './keys.js'
 import { joinPcm } from './pcm.js'
@@ -110,8 +116,10 @@ export class LiveEngine {
    * deps        the page: { locks, openMic, loadVad, loadWake?, createSpeaker, clips, WebSocket, fetch, loadSdk?,
    *             judgeClient?, setTimer, clearTimer, setRepeat, clearRepeat, online }
    * storage     localStorage (keys, meter, day logs, task records), or a fake
-   * brain       { getToken, url, clientId, deviceName } – commands go to Nandi's brain; null = the
-   *             test build's pretend commands (the lab)
+   * brain       { getToken, url, clientId, deviceName, recentChat? } – commands go to Nandi's brain; null =
+   *             the test build's pretend commands (the lab). recentChat(n) → [{ who: owner|nandi, text }]:
+   *             the chat's last lines, read at each wake for the judge
+   *             (deps.random: the quick lines' chooser, Math.random by default)
    * voice       false = Live never speaks (the lab's pipeline mode: no voice credits)
    * sleeps      true (default) = Live starts asleep and wakes on "hey Nandi" (deps.loadWake) or wake();
    *             false = always awake, as before (the lab's pipeline mode)
@@ -143,23 +151,35 @@ export class LiveEngine {
     this.lastAudio = -1e9
     this.idleTimer = null
     this.lastToken = undefined
-    this.offBus = this.bus.subscribe(ev => this.send(ev))
+    this.offBus = this.bus.subscribe((ev) => {
+      if (ev.kind === 'sleep' && this.link) {                     // the kept brain connection: awake only
+        if (ev.asleep) this.link.keep(false)
+        else {
+          this.link.warm()
+          this.loadEarlier()                                      // the chat just before this conversation (L-005)
+        }
+      }
+      this.send(ev)
+    })
 
     // Brain mode: the list, the link and the reporter outlive a session (Kotlin: fields of the engine).
     this.taskList = new TaskList({
       bus: this.bus, store: this.store, timing: pack.brain.timing, defaultHoldS: pack.timing.holdS,
       onFinished: t => this.reporter.add(t), onNotice: t => this.notice(t), clock, scheduler: this.sched, wallMs,
+      onEnded: t => this.timed(t),
     })
     this.reporter = new Reporter({
       voice: () => (this.session ? this.session.voice : null), judge: () => (this.session ? this.session.judge : null),
       tasks: this.taskList, timing: pack.brain.timing, needsYouText: pack.brain.needsYou, clock,
-      signal: this.root.signal, onError,
+      signal: this.root.signal, onError, onTold: batch => this.spoken(batch), ownerName: () => this.keys.value.name,
     })
     this.link = null
     if (brain) {
       this.link = new BrainLink({
         url: brain.url, getToken: brain.getToken, clientId: brain.clientId, deviceName: brain.deviceName,
-        connectS: pack.brain.timing.brainConnectS, WebSocket: deps.WebSocket, scheduler: this.sched,
+        connectS: pack.brain.timing.brainConnectS, WebSocket: deps.WebSocket, scheduler: this.sched, clock,
+        pingS: pack.brain.timing.linkPingS, pongS: pack.brain.timing.linkPongS,
+        freshS: pack.brain.timing.linkFreshS, checkS: pack.brain.timing.linkCheckS,
       })
       launch(sig => this.taskList.run(sig), { signal: this.root.signal, onError })   // the one worker
     }
@@ -252,8 +272,10 @@ export class LiveEngine {
       ? new ElevenTts({ key: s.keys.elevenLabs, voiceId: s.keys.voiceId, pack, meter: this.meter, onNotice: t => this.notice(t),
         fetch: deps.fetch, now: clock, setTimer: deps.setTimer, clearTimer: deps.clearTimer })
       : SILENT_TTS
-    s.clips = new LiveClips({ tts: s.tts, texts: pack.clips, store: this.clipStore })
-    s.voice = new LiveVoice({ speaker: s.speaker, tts: s.tts, clips: s.clips, meter: this.meter, echoTailS: pack.timing.echoTailS, clock })
+    s.clips = new LiveClips({ tts: s.tts, texts: pack.clips, store: this.clipStore, random: deps.random || Math.random,
+      recent: clipMemory(this.storage) })
+    s.voice = new LiveVoice({ speaker: s.speaker, tts: s.tts, clips: s.clips, meter: this.meter, echoTailS: pack.timing.echoTailS, clock,
+      tags: pack.persona.voiceTags })
     s.judge = new ClaudeJudge({ apiKey: s.keys.anthropic, pack, meter: this.meter,
       client: deps.judgeClient ? deps.judgeClient(s.keys.anthropic) : null, loadSdk: deps.loadSdk, now: clock })
     s.executor = new PretendExecutor(pack.timing.pretendWorkS, (st, cmd) => this.bus.emit('command', { state: st, command: cmd }),
@@ -273,6 +295,16 @@ export class LiveEngine {
       s.conductor.onVoiceChange(speaking)
     }
     s.voice.onSaid = (text, how) => s.conductor.onSaid(text, how)
+    s.conductor.ownerName = () => this.keys.value.name           // what Nandi calls the owner (Live settings)
+    if (this.link) {
+      // small talk Haiku answered itself goes into Nandi's conversation too (spec L-008), in the background
+      s.conductor.onExchange = (heard, said, lang) => {
+        const plain = stripTags(said)
+        if (!plain) return
+        launch(g => this.link.note([{ who: 'owner', text: heard, lang }, { who: 'nandi', text: plain, lang }], g),
+          { signal: sig, onError: this.onError })
+      }
+    }
     if (this.link) {
       s.conductor.tasks = this.taskList                           // brain mode: commands go to Nandi's brain
       s.conductor.reporter = this.reporter
@@ -297,6 +329,7 @@ export class LiveEngine {
   sleeperVoice(s) {
     return {
       playPcm: (text, pcm, signal) => s.voice.playPcm(text, pcm, signal),
+      say: (text, signal) => s.voice.say(text, signal),
       sound: async (pcm, signal) => {
         if (pcm === s.chimes.wake) {
           await this.replayed(s, signal)
@@ -345,6 +378,10 @@ export class LiveEngine {
     if (this.link) {
       this.reporter.enabled = true
       this.refreshLink()
+      if (!s.sleeper) {                              // always awake (the lab): kept from now on
+        this.link.warm()
+        this.loadEarlier()
+      }
     }
     const where = this.link ? "commands go to Nandi's brain" : 'commands are pretend (no brain)'
     if (s.sleeper) {
@@ -403,7 +440,11 @@ export class LiveEngine {
     }
     const s = this.session
     if (!s) return
-    this.reporter.enabled = false                    // results wait for the next pause after Live is on again
+    const dropped = this.taskList.dropUnsent()       // not sent: dropped; the running one finishes quietly
+    this.reporter.enabled = false
+    this.reporter.clear()                            // nothing from before is told after Live is on again
+    if (this.link) this.link.keep(false)             // let go once the running task (if any) is done
+    if (dropped) this.notice(`Dropped ${dropped} command${dropped > 1 ? 's' : ''} not sent yet`)
     this.teardown(s)
     this.send({ type: 'control', control: false, listening: false })
     this.bus.emit('listening', { on: false })
@@ -552,6 +593,7 @@ export class LiveEngine {
 
   tick(s) {
     s.n++
+    if (this.link) this.link.tick()
     s.conductor.tick()
     if (s.n % 120 === 0) this.meter.save()
     if (s.n % (4 * 3600) === 0) this.store.cleanup(this.pack.timing.keepDays)
@@ -570,7 +612,10 @@ export class LiveEngine {
   }
 
   idle() {
-    if (this.link) this.refreshLink()
+    if (this.link) {
+      this.refreshLink()
+      if (!this.session) this.link.tick()
+    }
     if (!this.session || this.clock() - this.lastAudio > NO_AUDIO_S) this.sched.pump()
     const busy = this.link != null && (this.taskList.hasOpen() || this.reporter.busy)
     if (!this.session && !this.starting && !busy) this.stopIdlePump()
@@ -584,6 +629,7 @@ export class LiveEngine {
       token = this.brainOpts.getToken() || ''
     } catch { /* storage blocked: signed out */ }
     if (token === this.lastToken) return
+    if (this.lastToken !== undefined) this.link.reset()   // a new sign-in: the kept connection used the old one
     this.lastToken = token
     this.taskList.setLink(token ? this.link : null)
   }
@@ -594,6 +640,45 @@ export class LiveEngine {
       case 'none': return 'Not signed in: commands wait until you sign in.'
       default: return "Can't reach Nandi's brain right now; commands will wait and be tried again."
     }
+  }
+
+  // ── the chat before this conversation (spec L-005) ───────────────────
+  /**
+   * The last persona.recent_chat_lines lines of the conversation with the brain (the chat page's too), for
+   * the judge: at each wake, so Nandi knows what was just talked about. Nothing when the brain can't say.
+   */
+  loadEarlier() {
+    const n = this.pack.persona.recentChatLines
+    const get = this.brainOpts && this.brainOpts.recentChat
+    if (!n || typeof get !== 'function') return
+    Promise.resolve()
+      .then(() => get(n))
+      .then((lines) => {
+        const s = this.session
+        if (!s || !Array.isArray(lines)) return
+        s.conductor.earlier = lines
+          .filter(l => l && (l.who === 'owner' || l.who === 'nandi') && String(l.text || '').trim())
+          .slice(-n)
+          .map(l => `${l.who}: ${String(l.text).trim()}`)
+      })
+      .catch(() => {})                               // the judge simply goes without
+  }
+
+  // ── speed marks ─────────────────────────────────────────────────────
+  /** A task ended: how long from your last word to the brain, and the brain's own time. */
+  timed(t) {
+    if (!t.sentAt) return                            // never sent: nothing to time
+    const hangS = this.pack.timing.hangMs / 1000      // the line ends a pause after your last word
+    const startMs = t.heardAt ? (t.sentAt - t.heardAt + hangS) * 1000 : null
+    this.meter.taskTimed({ startMs, brainMs: (t.ended - t.sentAt) * 1000 })
+    this.bus.emit('speed', this.meter.speed())
+  }
+
+  /** A report about these tasks starts: how long after their results came. */
+  spoken(batch) {
+    const now = this.clock()
+    for (const t of batch) if (t.ended) this.meter.taskTimed({ speakMs: (now - t.ended) * 1000 })
+    if (batch.length) this.bus.emit('speed', this.meter.speed())
   }
 
   /** "Stop all": the task the brain is running and every waiting one (Live on or off). */
@@ -694,6 +779,31 @@ export class LiveEngine {
     const made = await s.clips.ensure({ onError: t => this.notice(t), signal })
     this.notice(`Made ${made} of ${missing} saved quick lines with the voice (one-time cost)` +
       (made < missing ? ' — the rest will be spoken live' : ''))
+  }
+}
+
+/**
+ * The quick-line versions used last (spec L-007), kept in this browser so a reload doesn't repeat them:
+ * nandi.live.clip_recent = {"<kind>": [n, …]}. Null (in memory) when the browser keeps no site data.
+ */
+export function clipMemory(storage) {
+  if (!storage) return null
+  const KEY = 'nandi.live.clip_recent'
+  const all = () => {
+    try {
+      const o = JSON.parse(storage.getItem(KEY) || '{}')
+      return o && typeof o === 'object' && !Array.isArray(o) ? o : {}
+    } catch {
+      return {}
+    }
+  }
+  return {
+    get: k => (Array.isArray(all()[k]) ? all()[k] : []),
+    set: (k, v) => {
+      const o = all()
+      o[k] = v
+      try { storage.setItem(KEY, JSON.stringify(o)) } catch { /* full or blocked: not kept */ }
+    },
   }
 }
 

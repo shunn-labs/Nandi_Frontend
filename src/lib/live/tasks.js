@@ -9,14 +9,18 @@
 //
 //  Rules, so nothing overlaps:
 //    one at a time   the next task goes to the brain only after the brain answered the last one
-//    a short hold    a new task waits hold_s (counted after the "Okay sir" when one is spoken):
-//                    "ruko" or "cancel" right after a misheard command drops it before anything runs
+//    a short hold    a risky task (it sends, calls, deletes, pays, shuts down) waits hold_s, counted
+//                    after its spoken ack: "ruko" or "cancel" right after a misheard command drops it
+//                    before anything runs. A low-risk one (lights, volume, a question) goes at once.
 //    no repeats      the same command again while the first still waits or runs is dropped
 //    never retried   if the link breaks after a task was sent, the task is "unknown": it may have
 //                    run. Only a task that never left (brain unreachable) is tried again, link_tries times.
 //
-//  Each task opens its own short connection (brainLink.js). Every status change goes on the bus
-//  ("task", for the screen) and into the store's task records.
+//  Live off: tasks not sent yet are dropped; the one the brain is running finishes "quietly": its
+//  result goes to the screen (an answer card) and is never spoken, now or after Live is on again.
+//
+//  The tasks share one signed-in connection while Live is awake (brainLink.js). Every status change
+//  goes on the bus ("task", for the screen) and into the store's task records.
 //
 //  The one deliberate difference from Kotlin: norm() (the duplicate check) follows the Python
 //  `re.sub(r"[\W_]+", " ", …)`, which keeps every letter and digit of any script (and, like
@@ -105,6 +109,11 @@ export class LiveTask {
     this.told = false
     /** Its report was talked over once and is told again. */
     this.retold = false
+    /** Live was turned off while the brain ran it: the result is shown, never spoken. */
+    this.quiet = false
+    /** Clock times for the speed marks: the end of the line it came from, when it was sent. */
+    this.heardAt = 0
+    this.sentAt = 0
   }
 
   get finished() {
@@ -129,13 +138,15 @@ export class LiveTask {
  */
 export class TaskList {
   constructor({ bus, store, timing, defaultHoldS, onFinished = () => {}, onNotice = () => {}, clock, scheduler,
-    timeoutS = timing.taskTimeoutS, wallMs = () => Date.now() }) {
+    timeoutS = timing.taskTimeoutS, wallMs = () => Date.now(), onEnded = () => {} }) {
     this.bus = bus
     this.store = store
     this.timing = timing
     /** The pack's hold_s: the pause between "Okay sir" and sending. */
     this.defaultHoldS = defaultHoldS
     this.onFinished = onFinished
+    /** Every task that ended, told or not (the speed marks). */
+    this.onEnded = onEnded
     this.onNotice = onNotice
     this.clock = clock
     this.scheduler = scheduler
@@ -177,7 +188,7 @@ export class TaskList {
 
   // ── what the conductor uses ─────────────────────────────────────────
   /** A new command. Null when it repeats one that is still waiting or running. */
-  add(text, words, lang, { lineId = '', holdS = this.defaultHoldS } = {}) {
+  add(text, words, lang, { lineId = '', holdS = this.defaultHoldS, heardAt = 0 } = {}) {
     const now = this.clock()
     const key = norm(text)
     for (const t of this.tasks) {
@@ -189,6 +200,7 @@ export class TaskList {
     const t = new LiveTask(`live-${Math.floor(this.wallMs() / 1000)}-${++this.ids}`, pyStrip(text), pyStrip(words), lang, lineId)
     t.created = now
     t.readyAt = now + holdS
+    t.heardAt = heardAt
     this.tasks.push(t)
     this.trim()
     this.changed(t)
@@ -258,6 +270,23 @@ export class TaskList {
       await l.cancel(cur)
       n++
     }
+    return n
+  }
+
+  /**
+   * Live off: every task not sent yet is dropped (nothing of it ran), and the one the brain is
+   * running finishes quietly (shown, never spoken). Returns how many were dropped.
+   */
+  dropUnsent() {
+    let n = 0
+    for (const t of this.tasks) {
+      if (t.status === 'waiting') {
+        this.finish(t, 'cancelled', { error: 'Live was turned off before it started', notify: false })
+        n++
+      }
+    }
+    const cur = this.current
+    if (cur != null && RUNNING.has(cur.status)) cur.quiet = true
     return n
   }
 
@@ -335,14 +364,18 @@ export class TaskList {
       const quiet = status === 'duplicate' || (mapped === 'cancelled' && this.stoppedByYou.has(task.id))
       if (status === 'duplicate') err = 'another of your devices already asked for this'
       else if (quiet) err = err || 'stopped by you'
-      this.finish(task, mapped, { answer: frame.speech, shown: cpTake(frame.response, SHOWN_CHARS), error: err, notify: !quiet })
+      const offQuiet = task.quiet && !quiet                     // Live went off while it ran: shown, never spoken
+      this.finish(task, mapped, { answer: frame.speech, shown: cpTake(frame.response, SHOWN_CHARS), error: err,
+        notify: !quiet && !offQuiet })
       // What the brain wrote to be shown (a list, a table, a story) goes to the page whole, once, for
       // its Answer card. Only when there is more than the spoken line: the brain sends the same text
-      // in both when it has nothing else. Not kept: the task's stored copy is the cut one.
+      // in both when it has nothing else. Not kept: the task's stored copy is the cut one. A task
+      // that finished after Live went off gets its card even then: the screen is all it has.
       const shownText = String(frame.response ?? '').trim()
-      if (!quiet && (mapped === 'done' || mapped === 'partial') && shownText
-          && shownText !== String(frame.speech ?? '').trim()) {
-        this.bus.emit('answer', { id: task.id, text: shownText, asked: task.text })
+      const spoken = String(frame.speech ?? '').trim()
+      if (!quiet && (mapped === 'done' || mapped === 'partial') && (shownText || offQuiet)
+          && (offQuiet || shownText !== spoken)) {
+        this.bus.emit('answer', { id: task.id, text: shownText || spoken, asked: task.text })
       }
     } catch (e) {
       if (e instanceof LinkRefused) {
@@ -383,6 +416,7 @@ export class TaskList {
     task.error = error
     if (!notify) task.told = true              // cancelled by you: nothing to tell
     this.changed(task)
+    this.onEnded(task)
     if (notify) this.onFinished(task)
   }
 

@@ -17,6 +17,7 @@
 import { pcmFromBytes } from '../ears.js'
 import { cpLen, cpTake } from '../pyfmt.js'
 import { CancelledError, cancelReason, childController, errMessage, monotonicNow } from '../scheduler.js'
+import { stripTags } from '../voice.js'
 
 export const ELEVEN_BASE = 'https://api.elevenlabs.io'
 /** No bytes for this long: the voice request has failed (Kotlin Http.speech readTimeout). */
@@ -93,7 +94,8 @@ export class ElevenTts {
     const fallback = this.pack.models.ttsFallback
     for (let attempt = 0; attempt <= 1; attempt++) {
       const m = this.model
-      const { path, body } = ttsRequest(m, this.voiceId, text)
+      // voice tags ([laughs]) only for a model that acts them out (v4 / v3); Flash would read them aloud
+      const { path, body } = ttsRequest(m, this.voiceId, usesDialogue(m) ? text : stripTags(text))
       const t0 = this.now()
       // our own controller: the stall watchdog aborts the request; `signal` (a stop) does too
       const c = childController(signal)

@@ -38,6 +38,8 @@ export function engineRig({ brain = true, keys = true, voice = true, sleeps = fa
   r.wakeError = wake ? null : new Error('the wake word model did not load (hey_nandi.onnx: HTTP 404)')
   r.online = true
   r.token = token
+  r.chat = []                                            // the chat's last lines, as the page's recentChat gives them
+  r.chatAsked = []
   r.verdicts = new Map([[LINE, { to: 'nandi', kind: 'quick_command', confidence: 0.95, say: 'Okay sir.', command: 'Turn off the lights', lang: 'en' }]])
   r.claude = new FakeClaude((params) => {
     if (params.system[0].text === pack.brain.reportSystem) return message(JSON.stringify({ say: REPORT }))
@@ -71,6 +73,7 @@ export function engineRig({ brain = true, keys = true, voice = true, sleeps = fa
       return s
     },
     clips: madeClips(pack, pack.models.defaultVoice, pack.models.tts),
+    random: () => 0,                                     // the quick lines: the first version not used last
     WebSocket: r.net.WebSocket,
     fetch: r.net.fetch,
     judgeClient: () => r.claude,
@@ -86,7 +89,8 @@ export function engineRig({ brain = true, keys = true, voice = true, sleeps = fa
   r.errors = []
   r.engine = new LiveEngine({
     pack, deps: r.deps, storage: r.storage, voice, sleeps,
-    brain: brain ? { getToken: () => r.token, url: BRAIN_URL, clientId: 'web-test', deviceName: 'Test page' } : null,
+    brain: brain ? { getToken: () => r.token, url: BRAIN_URL, clientId: 'web-test', deviceName: 'Test page',
+      recentChat: async (n) => { r.chatAsked.push(n); return r.chat } } : null,
     onMessage: (m) => {
       if (m.kind === 'level') r.levels.push(m)          // ~8 a second while awake: kept apart from the messages tests read
       else r.msgs.push(m)

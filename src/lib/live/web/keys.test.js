@@ -20,11 +20,11 @@ test('a key is shown masked: enough to tell which one it is', () => {
 test('saving: null leaves a value, "" clears it, the voice falls back to the default', () => {
   const storage = new MemoryStorage()
   const keys = new LiveKeys({ storage, defaultVoice: 'GEORGE' })
-  assert.deepEqual(keys.value, { elevenLabs: '', anthropic: '', voiceId: 'GEORGE', missing: ['ElevenLabs key', 'Anthropic key'] })
+  assert.deepEqual(keys.value, { elevenLabs: '', anthropic: '', voiceId: 'GEORGE', name: '', missing: ['ElevenLabs key', 'Anthropic key'] })
   keys.save({ elevenLabs: ' xi-key ', anthropic: '"sk-ant-key"', voiceId: 'VOICE1' })
   assert.equal(storage.getItem(KEY_ITEMS.elevenLabs), 'xi-key')
   assert.equal(storage.getItem(KEY_ITEMS.anthropic), 'sk-ant-key')
-  assert.deepEqual(keys.value, { elevenLabs: 'xi-key', anthropic: 'sk-ant-key', voiceId: 'VOICE1', missing: [] })
+  assert.deepEqual(keys.value, { elevenLabs: 'xi-key', anthropic: 'sk-ant-key', voiceId: 'VOICE1', name: '', missing: [] })
   keys.save({ anthropic: null, voiceId: '' })
   assert.equal(keys.value.anthropic, 'sk-ant-key')
   assert.equal(keys.value.voiceId, 'GEORGE')
@@ -35,7 +35,7 @@ test('saving: null leaves a value, "" clears it, the voice falls back to the def
 })
 
 test('the keys live under nandi.live.* and the message names what is missing', () => {
-  assert.deepEqual(Object.values(KEY_ITEMS), ['nandi.live.elevenlabs', 'nandi.live.anthropic', 'nandi.live.voice_id'])
+  assert.deepEqual(Object.values(KEY_ITEMS), ['nandi.live.elevenlabs', 'nandi.live.anthropic', 'nandi.live.voice_id', 'nandi.live.name'])
   assert.equal(missingText(['ElevenLabs key', 'Anthropic key']), 'Paste your ElevenLabs key and Anthropic key in Live settings first.')
 })
 
@@ -45,4 +45,16 @@ test('blocked site data: no keys, and nothing throws', () => {
   assert.deepEqual(keys.value.missing, ['ElevenLabs key', 'Anthropic key'])
   assert.doesNotThrow(() => keys.save({ elevenLabs: 'x' }))
   assert.deepEqual(new LiveKeys({ storage: null }).value.missing, ['ElevenLabs key', 'Anthropic key'])
+})
+
+test('the name Nandi calls you: tidied, kept, cleared', () => {
+  const storage = new MemoryStorage()
+  const keys = new LiveKeys({ storage })
+  keys.save({ name: '  Ravi   Kumar \n' })
+  assert.equal(keys.value.name, 'Ravi Kumar')
+  assert.equal(storage.getItem(KEY_ITEMS.name), 'Ravi Kumar')
+  keys.save({ name: 'x'.repeat(60) })
+  assert.equal(keys.value.name.length, 40)
+  keys.save({ name: '' })
+  assert.equal(keys.value.name, '')
 })

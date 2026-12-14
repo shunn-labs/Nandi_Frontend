@@ -17,13 +17,12 @@ import ProblemList from './ProblemList.jsx'
 import PromptCard from './PromptCard.jsx'
 import PlanCard from './PlanCard.jsx'
 import NotificationCard from './NotificationCard.jsx'
-import Feedback from './Feedback.jsx'
 import ActivityCard, { applyActivity } from './ActivityCard.jsx'
 import LivePanel from './LivePanel.jsx'
 import LivePopup from './desktop/LivePopup.jsx'
 import useVisionBoxes from '../hooks/useVisionBoxes.js'
 import useStageItems, { isImageBox, isLiveBox } from '../hooks/useStageItems.js'
-import { loadRecentConversation } from '../lib/conversationApi.js'
+import { loadRecentConversation, loadRecentLines } from '../lib/conversationApi.js'
 import { getAmbientDelay, setAmbientDelay, normalizeUiControl } from '../lib/uiPrefs.js'
 import {
   ensureConnection,
@@ -38,7 +37,7 @@ import {
   VOICE_WAKE_EVENT, getSpeakFirst, setSpeakFirst, getVoiceKeep, setVoiceKeep, getWakeEnabled,
 } from '../lib/voicePrefs.js'
 import { playChime } from '../lib/chime.js'
-import { onUiFrame, sendDisplay, sendFeedback, serverHas } from '../lib/clientControl.js'
+import { onUiFrame, sendDisplay, serverHas } from '../lib/clientControl.js'
 import { createTalkClient } from '../lib/talk.js'
 import { createLiveClient } from '../lib/live.js'
 import { liveKeysMissing } from '../lib/live/web/keys.js'
@@ -140,18 +139,14 @@ function useNarrow() {
 }
 
 /**
- * A long or structured answer, in its own window. It ends in a thumbs-up /
- * thumbs-down when the answer can be pointed at (msg.feedbackRef: its request
- * or turn id); msg.feedback is what was sent.
+ * A long or structured answer, in its own window. (The thumbs-up / thumbs-down
+ * under it is gone: Nandi now learns from what he says — "from next time …".)
  */
-const AnswerCard = memo(function AnswerCard({ msg, onFeedback }) {
+const AnswerCard = memo(function AnswerCard({ msg }) {
   return (
     <div className={`answer${msg.isError ? ' msg__error-text' : ''}`}>
       <Markdown>{msg.text}</Markdown>
       {msg.errors?.length > 0 && <ProblemList errors={msg.errors} />}
-      {onFeedback && msg.feedbackRef && (
-        <Feedback verdict={msg.feedback} onSend={(verdict, note) => onFeedback(msg, verdict, note)} />
-      )}
     </div>
   )
 })
@@ -406,6 +401,7 @@ export default function ChatView({ onLogout }) {
       brain: {
         getToken: () => localStorage.getItem('user_token') || '',     // read for every task
         url: CHAT_WS, clientId: getClientId(), deviceName: getDeviceName(),
+        recentChat: n => loadRecentLines(n),                           // at each wake: what was just said in chat
       },
     })
   }
@@ -456,7 +452,7 @@ export default function ChatView({ onLogout }) {
       if (!shown) return
       const reply = {
         role: 'ai', id: `live-answer-${id}`, text: shown, ts: Date.now(),
-        isError: false, fromServer: true, errors: [], panel: true, feedbackRef: id,
+        isError: false, fromServer: true, errors: [], panel: true,
       }
       setMessages(prev => (prev.some(m => m.id === reply.id) ? prev : [...prev, reply]))
     })
@@ -698,8 +694,6 @@ export default function ChatView({ onLogout }) {
         fromServer: true,
         errors,
         panel,
-        // What a thumbs-up / thumbs-down on this answer points at.
-        feedbackRef: typeof requestId === 'string' ? requestId : '',
       }
 
       setMessages(prev => {
@@ -961,18 +955,6 @@ export default function ChatView({ onLogout }) {
     setMessages(prev => prev.map(m => (m.role === 'activity' && m.id === item.id ? { ...m, stopping: true } : m)))
   }, [])
 
-  // A thumbs-up / thumbs-down on an answer or a notification card: one frame to
-  // the brain (it learns from it and sends no reply). What was sent stays on
-  // the message, so the card still shows it when it is opened again.
-  const handleFeedback = useCallback((m, verdict, note) => {
-    const about = m.role === 'notification'
-      ? { ref: m.notificationId, kind: 'notification' }
-      : { ref: m.feedbackRef, kind: 'answer' }
-    if (!sendFeedback({ ...about, verdict, note })) return false
-    setMessages(prev => prev.map(x => (x.id === m.id ? { ...x, feedback: verdict } : x)))
-    return true
-  }, [])
-
   // ── Sending ────────────────────────────────────────────
   // `spoken`: one spoken turn (the desktop app's globe): its reply is read out.
   const handleSend = useCallback((text, attachments, { spoken = false } = {}) => {
@@ -1117,8 +1099,7 @@ export default function ChatView({ onLogout }) {
   // socket, so the chat socket never saw it — it is added to the transcript here.
   // `reply` is what the brain showed (it may be long, like a story); only its
   // short spoken line was said, so a long one opens in its own window.
-  // `id` is the turn's request id at the brain: what feedback on the answer points at.
-  const handleVoiceTurn = useCallback(({ id, user, reply, status }) => {
+  const handleVoiceTurn = useCallback(({ user, reply, status }) => {
     // Another device of his answered the same "Hey Nandi" (the brain's wake referee): it shows the
     // turn, this one shows nothing.
     if (status === 'duplicate') return
@@ -1127,8 +1108,7 @@ export default function ChatView({ onLogout }) {
     if (user) added.push({ role: 'user', text: user, ts, voice: true })
     if (reply) {
       added.push({ role: 'ai', id: `voice-${ts}`, text: reply, ts, voice: true, fromServer: true,
-                   isError: status === 'error', errors: [], panel: needsPanel(reply, []),
-                   feedbackRef: typeof id === 'string' ? id : '' })
+                   isError: status === 'error', errors: [], panel: needsPanel(reply, []) })
     }
     if (added.length) setMessages(prev => [...prev, ...added])
   }, [])
@@ -1274,11 +1254,11 @@ export default function ChatView({ onLogout }) {
       case 'plan': return <PlanCard msg={m} onAnswer={handlePromptAnswer} onChange={handlePlanChange} />
       case 'prompt': return <PromptCard msg={m} onAnswer={handlePromptAnswer} />
       case 'job': return <ActivityCard item={m} onStop={handleStopTask} />
-      case 'notification': return <NotificationCard msg={m} onFeedback={handleFeedback} onTalkAck={handleTalkAck} />
-      case 'answer': return <AnswerCard msg={m} onFeedback={handleFeedback} />
+      case 'notification': return <NotificationCard msg={m} onTalkAck={handleTalkAck} />
+      case 'answer': return <AnswerCard msg={m} />
       default: return null
     }
-  }, [handleVisionCapture, handlePromptAnswer, handlePlanChange, handleStopTask, setAspect, handleFeedback, handleTalkAck])
+  }, [handleVisionCapture, handlePromptAnswer, handlePlanChange, handleStopTask, setAspect, handleTalkAck])
 
   // On the stage.
   const renderContent = renderBody
