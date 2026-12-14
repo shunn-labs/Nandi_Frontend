@@ -31,6 +31,9 @@ Version history:
   rules; `voice_tags`; `recent_chat_lines`), in every judge, report and tidy prompt instead of "Jarvis… sir";
   example lines rewritten (no "sir"); `clips` with 6 to 12 versions each, none saying the wake word;
   `timing.ack_burst_s` and `thresholds.ack_repeat_lines` (fewer acks); `brain.needs_you` without "sir".
+- **6** (2026-12-14): the judge's live-data rule for a build without the brain no longer says "this test
+  build cannot reach"; it now names its condition (the context does not show "brain: connected"), and the brain
+  part no longer needs the sentence that overrode it (spec L-009).
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.

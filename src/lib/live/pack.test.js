@@ -109,7 +109,7 @@ test('pack_v4_carries_hold_by_risk_and_the_link_ping', () => {
 })
 
 test('pack_v5_one_personality_in_every_prompt_and_no_sir', () => {
-  assert.equal(pack.version, 5)
+  assert.equal(pack.version, 6)
   const persona = pack.persona.text
   assert.ok(persona.startsWith("Nandi's voice: you talk with him like a close friend"))
   assert.equal(pack.persona.voiceTags, true)
@@ -144,4 +144,13 @@ test('pack_v5_quick_lines_have_6_to_12_versions_and_never_say_the_wake_word', ()
   assert.deepEqual(p.persona, { text: '', voiceTags: false, recentChatLines: 0 })
   assert.equal(p.timing.ackBurstS, 0)
   assert.equal(p.thresholds.ackRepeatLines, 0)
+})
+
+test('pack_v6_the_brainless_rule_only_applies_without_the_brain', () => {
+  // L-009: no "test build" wording, and no sentence overriding an earlier rule; the live-data rule names its condition.
+  for (const system of [pack.judge.system, pack.brain.system, pack.sleep.system, pack.sleep.brainSystem]) {
+    assert.ok(!system.includes('test build'))
+    assert.ok(!system.includes('This replaces the rule above'))
+    assert.ok(system.includes('and the context does not show "brain: connected"'))
+  }
 })
