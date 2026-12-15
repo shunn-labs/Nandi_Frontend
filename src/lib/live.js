@@ -190,6 +190,7 @@ export function createLiveClient({
   let engine = null
   let enginePromise = null
   let role = null               // null | 'driver' | 'follower'
+  let wakeOnDrive = ''          // a wake asked for while this page was still starting Live (the talk key): given once it drives
   let chan = null
   let watch = null              // a follower's wait for the lock (the driver gone)
   let starting = false
@@ -335,6 +336,7 @@ export function createLiveClient({
   async function begin() {
     const g = gen
     starting = true
+    wakeOnDrive = ''
     set({ ...initialLive(), on: true, conn: 'connecting' })
     let r
     try {
@@ -357,6 +359,11 @@ export function createLiveClient({
       role = 'driver'
       openChannel()
       if (state.conn !== 'open') set({ ...state, conn: 'open' })
+      if (wakeOnDrive) {
+        const reason = wakeOnDrive
+        wakeOnDrive = ''
+        engine.wake(reason).catch(() => {})
+      }
     } else if (r.busy) {
       if (state.on) follow()
     } else if (!r.stopped) {
@@ -393,6 +400,7 @@ export function createLiveClient({
         return
       }
       starting = false
+      wakeOnDrive = ''
       if (engine) engine.stop()
       role = null
       closeChannel()
@@ -416,6 +424,7 @@ export function createLiveClient({
     wake(reason = 'tap') {
       if (role === 'follower') post({ t: 'wake', reason: reasonOf(reason) })
       else if (role === 'driver' && engine) engine.wake(reasonOf(reason)).catch(() => {})
+      else if (starting) wakeOnDrive = reasonOf(reason)            // still starting: Live already listens, but this page drives it a moment later
     },
     /** Puts Live to sleep without the words (the panel's Sleep), on the page that drives it. */
     sleep(reason = 'tap') {

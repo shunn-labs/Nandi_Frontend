@@ -439,3 +439,21 @@ test('the timing marks reach the panel (spec L-004)', () => {
   s = liveReduce(s, { kind: 'speed', start: 'x', n: '2' })
   assert.deepEqual(s.speed, { start: null, brain: null, speak: null, n: 2 })
 })
+
+test('the talk key from Off: a wake asked for as Live first listens is kept until this page drives it, then Live is awake', async () => {
+  const p = page({ sleeps: true })
+  let asked = false
+  p.client.subscribe((st) => {                                  // as ChatView does: wake the moment it listens
+    if (!asked && st.on && st.conn === 'open' && st.listening && st.asleep) {
+      asked = true
+      p.client.wake('shortcut')
+    }
+  })
+  p.client.start()
+  for (let i = 0; i < 6; i++) await settle()
+  assert.ok(asked, 'the wake was asked for while Live was still starting')
+  const s = p.client.getState()
+  assert.deepEqual([s.asleep, s.lastWake], [false, 'shortcut'])
+  p.client.stop()
+  await settle()
+})
