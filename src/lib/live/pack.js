@@ -231,6 +231,22 @@ export function parsePack(input) {
      * older pack: Live never sleeps.
      */
     sleep: sleepOf(root),
+    /**
+     * Pack v8 (spec L-011): voice ID's timings — a short line counts as the owner's when his voice was
+     * confirmed within followS; Nandi says she takes only his commands at most every refuseEveryS; under
+     * minSpeechS of speech is too short to tell. Null in an older pack (the conductor's defaults).
+     */
+    voiceId: voiceIdOf(root),
+  }
+}
+
+function voiceIdOf(root) {
+  const v = root.voice_id
+  if (v == null || typeof v !== 'object' || Array.isArray(v)) return null
+  return {
+    followS: dbl(v, 'follow_s', 'voice_id.'),
+    refuseEveryS: dbl(v, 'refuse_every_s', 'voice_id.'),
+    minSpeechS: dbl(v, 'min_speech_s', 'voice_id.'),
   }
 }
 
