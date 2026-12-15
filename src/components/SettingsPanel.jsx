@@ -30,6 +30,7 @@ import { isSoundEnabled, setSoundEnabled, playChime } from '../lib/chime.js'
 import { AMBIENT_CHOICES } from '../lib/uiPrefs.js'
 import { isDesktop, desktop, canOpenDesktopSettings, openDesktopSettings, talkShortcut } from '../lib/desktop.js'
 import LiveSettings from './LiveSettings.jsx'
+import VoiceIdSettings from './VoiceIdSettings.jsx'
 
 const PERM_LABEL = { granted: 'allowed ✓', prompt: 'not yet', denied: 'blocked', unknown: '—', unavailable: 'unavailable' }
 // The desktop app's talk key (desktop app 0.3 and later), as it registered it.
@@ -407,6 +408,9 @@ export default function SettingsPanel({
 
           {/* Nandi Live: the owner's own keys (every platform) */}
           <LiveSettings focus={focus === 'live'} live={live} />
+
+          {/* Voice ID: the owner's voiceprint on the voice server (hidden where it has none) */}
+          <VoiceIdSettings />
 
           {/* Appearance */}
           <div>
