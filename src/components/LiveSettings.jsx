@@ -45,6 +45,7 @@ export default function LiveSettings({ focus = false, live = null }) {
   const [liveState, setLiveState] = useState(() => (live ? live.getState() : null))
   const [echoing, setEchoing] = useState(false)
   const [echo, setEcho] = useState(null)          // { text } | { error }
+  const [server, setServer] = useState(null)      // the voice server's Live ({ running, voice_id }), or null
   const sectionRef = useRef(null)
   const elevenRef = useRef(null)
   const anthropicRef = useRef(null)
@@ -58,13 +59,21 @@ export default function LiveSettings({ focus = false, live = null }) {
 
   useEffect(() => (live ? live.subscribe(setLiveState) : undefined), [live])
 
+  // Does Nandi's voice server run Live for this page? Then no keys are needed here.
+  useEffect(() => {
+    let alive = true
+    import('../lib/live/web/serverLive.js').then(m => m.serverLiveInfo()).then((v) => { if (alive) setServer(v) }).catch(() => {})
+    return () => { alive = false }
+  }, [])
+
   useEffect(() => {
     if (!focus) return
     sectionRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+    if (server) return
     const now = keys.value
     const field = !now.elevenLabs ? elevenRef : !now.anthropic ? anthropicRef : null
     field?.current?.focus()
-  }, [focus, keys])
+  }, [focus, keys, server])
 
   const save = (patch) => {
     const next = keys.save(patch)
@@ -106,6 +115,22 @@ export default function LiveSettings({ focus = false, live = null }) {
   return (
     <div ref={sectionRef}>
       <div className="settings-section__label">Live conversation</div>
+      {server ? (
+        <div className="settings-row settings-row--stack">
+          <span className="settings-row__label">
+            On Nandi&apos;s voice server
+            <span className="settings-row__hint live-keys__note">
+              Live runs on Nandi&apos;s voice server for this page: no keys are kept in this browser. Asleep, only
+              “Hey Nandi” is listened for, here, and nothing is sent; awake, your speech goes to the voice server, which
+              hears it, decides what was meant for Nandi, answers by voice and sends your commands to Nandi&apos;s brain.
+              {server.voice_id
+                ? ' Voice ID is on there: once your voice is enrolled (Voice ID, below), only your voice can command Nandi.'
+                : ' Voice ID is off on the voice server.'}
+              {server.running ? '' : ' The voice server says Live is not running right now.'}
+            </span>
+          </span>
+        </div>
+      ) : (<>
       <div className="settings-row settings-row--stack">
         <span className="settings-row__label">
           Your own keys
@@ -134,12 +159,13 @@ export default function LiveSettings({ focus = false, live = null }) {
           {customVoice && <button type="button" className="settings-url__btn" onClick={() => save({ voiceId: '' })}>Reset</button>}
         </div>
       </form>
+      </>)}
       <form className="settings-row settings-row--stack"
         onSubmit={(e) => { e.preventDefault(); save({ name }) }}>
         <label className="settings-row__label" htmlFor="live-name">
           What should Nandi call you?
           <span className="settings-row__hint">
-            {k.name ? `“${k.name}”, now and then` : 'optional'} · kept in this browser, used only by the judge
+            {k.name ? `“${k.name}”, now and then` : 'optional'} · kept in this browser, used only by the judge{server ? ' (sent to the voice server when Live starts)' : ''}
           </span>
         </label>
         <div className="settings-url">
@@ -162,7 +188,7 @@ export default function LiveSettings({ focus = false, live = null }) {
           {WAKE_SENSITIVITIES.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       </div>
-      <div className="settings-row settings-row--stack">
+      {!server && <div className="settings-row settings-row--stack">
         <span className="settings-row__label">
           Check
           <span className="settings-row__hint live-keys__note">
@@ -181,7 +207,7 @@ export default function LiveSettings({ focus = false, live = null }) {
             ))}
           </ul>
         )}
-      </div>
+      </div>}
       {live && (
         <div className="settings-row settings-row--stack">
           <span className="settings-row__label">
@@ -205,7 +231,7 @@ export default function LiveSettings({ focus = false, live = null }) {
           )}
         </div>
       )}
-      {pack && (
+      {pack && !server && (
         <p className="settings-row__hint live-keys__note live-keys__uses">
           Hearing: ElevenLabs {pack.models.stt} (only your speech is sent) · Voice: {pack.models.tts} (falls back
           to {pack.models.ttsFallback}) · Judge: {pack.models.judge} · Conversation pack {pack.hash} (v{pack.version}).

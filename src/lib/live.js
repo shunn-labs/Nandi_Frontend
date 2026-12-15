@@ -146,7 +146,16 @@ function siteStorage() {
   }
 }
 
+/**
+ * Live on Nandi's voice server where it offers it (no keys in this browser), else Live in this page with
+ * the owner's keys. Asked again at each first start of a page's Live.
+ */
 async function loadBrowserEngine({ brain, onMessage }) {
+  const { serverLiveInfo, serverLiveUrl } = await import('./live/web/serverLive.js')
+  if (await serverLiveInfo({ fresh: true })) {
+    const [{ RemoteEngine }, b] = await Promise.all([import('./live/web/remoteEngine.js'), import('./live/web/browserDeps.js')])
+    return new RemoteEngine({ deps: b.browserDeps(), url: serverLiveUrl(), brain, storage: siteStorage(), onMessage })
+  }
   const [{ LiveEngine }, b] = await Promise.all([import('./live/web/engine.js'), import('./live/web/browserDeps.js')])
   return new LiveEngine({ pack: b.livePack(), deps: b.browserDeps(), storage: siteStorage(), brain, onMessage })
 }
