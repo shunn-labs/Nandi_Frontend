@@ -1,6 +1,6 @@
 {
- "hash": "9806fc84dfe2",
- "pack_version": 7,
+ "hash": "4fd62787053a",
+ "pack_version": 8,
  "models": {
   "stt": "scribe_v3_live",
   "stt_keyterms": [
@@ -590,6 +590,16 @@
    "Want me to sleep?",
    "मैं आराम करूँ?",
    "Shall I rest now?"
+  ],
+  "not_owner": [
+   "Sorry, I only take commands from my owner.",
+   "माफ़ कीजिए, मैं सिर्फ़ अपने मालिक की बात मानता हूँ।",
+   "Sorry, I only listen to my owner.",
+   "माफ़ करना, मैं बस अपने मालिक के कहने पर काम करता हूँ।",
+   "I'm sorry, only my owner can give me commands.",
+   "सॉरी, मुझे काम सिर्फ़ मेरे मालिक बता सकते हैं।",
+   "Sorry, I can only do that for my owner.",
+   "माफ़ कीजिए, ये काम मैं सिर्फ़ अपने मालिक के लिए करता हूँ।"
   ]
  },
  "persona": {
@@ -951,5 +961,10 @@
    -0.3,
    0.15
   ]
+ },
+ "voice_id": {
+  "follow_s": 20,
+  "refuse_every_s": 60,
+  "min_speech_s": 1.0
  }
 }

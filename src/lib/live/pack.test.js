@@ -117,7 +117,7 @@ test('pack_v7_a_command_naming_where_is_not_dictation', () => {
 })
 
 test('pack_v5_one_personality_in_every_prompt_and_no_sir', () => {
-  assert.equal(pack.version, 7)
+  assert.equal(pack.version, 8)
   const persona = pack.persona.text
   assert.ok(persona.startsWith("Nandi's voice: you talk with him like a close friend"))
   assert.equal(pack.persona.voiceTags, true)
@@ -161,4 +161,20 @@ test('pack_v6_the_brainless_rule_only_applies_without_the_brain', () => {
     assert.ok(!system.includes('This replaces the rule above'))
     assert.ok(system.includes('and the context does not show "brain: connected"'))
   }
+})
+
+test('pack_v8_voice_id_timings_and_the_refusal_lines', () => {
+  assert.deepEqual(pack.voiceId, { followS: 20, refuseEveryS: 60, minSpeechS: 1.0 })
+  const lines = pack.clips.not_owner
+  assert.ok(lines.length >= 6 && lines.length <= 12, 'the refusal has 6 to 12 versions')
+  assert.ok(lines.some(t => /[\u0900-\u097F]/.test(t)) && lines.some(t => /^[\x20-\x7E]+$/.test(t)), 'English and Hindi')
+  for (const t of lines) {
+    assert.ok(!/nandi|नंदी/i.test(t), `never says the wake word: ${t}`)
+    assert.ok(/owner|मालिक/i.test(t), `says it is about the owner: ${t}`)
+  }
+  const old = JSON.parse(packText)
+  delete old.voice_id
+  assert.equal(parsePack(old).voiceId, null, 'a pack before v8 has no voice ID section')
+  old.voice_id = { follow_s: 20 }
+  assert.throws(() => parsePack(old), /voice_id\.refuse_every_s/)
 })
