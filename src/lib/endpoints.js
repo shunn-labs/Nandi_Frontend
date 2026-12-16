@@ -117,8 +117,8 @@ export function getVisionViewUrl(streamId) {
 }
 
 // ── Nandi Audio Server ──────────────────────────────────────
-// STT (/v1/stt), TTS (/v1/tts), voice conversation over WebRTC (/v1/voice/offer)
-// and live audio streams (/v1/streams). Every endpoint takes the brain JWT the
+// STT (/v1/stt), TTS (/v1/tts), Live (/v1/live), Voice ID (/v1/voiceid) and
+// live audio streams (/v1/streams). Every endpoint takes the brain JWT the
 // app already holds, as `Authorization: Bearer …`.
 
 /** An http(s) origin + path without a trailing slash, or '' if `value` is not one. */
@@ -156,7 +156,6 @@ function resolveAudioBase() {
 // bindings, so every module that reads AUDIO_BASE at call time picks up a new
 // override from Settings without a page reload.
 export let AUDIO_BASE = resolveAudioBase()
-export let AUDIO_OFFER_URL = `${AUDIO_BASE}/v1/voice/offer`
 
 /** The override stored in this browser ('' when there is none). */
 export function getAudioBaseOverride() {
@@ -174,7 +173,6 @@ export function setAudioBaseOverride(value) {
   if (base && base !== DEFAULT_AUDIO_BASE) localStorage.setItem(AUDIO_OVERRIDE_KEY, base)
   else localStorage.removeItem(AUDIO_OVERRIDE_KEY)
   AUDIO_BASE = resolveAudioBase()
-  AUDIO_OFFER_URL = `${AUDIO_BASE}/v1/voice/offer`
   console.info(`[nandi] audio server → ${AUDIO_BASE}`)
   return AUDIO_BASE
 }

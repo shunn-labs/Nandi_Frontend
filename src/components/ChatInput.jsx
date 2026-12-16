@@ -1,7 +1,7 @@
 import React, { useState, useRef, useCallback, useEffect, forwardRef, useImperativeHandle } from 'react'
 import Attachment, { filesOf, namePasted } from './Attachment.jsx'
 import MicWave from './MicWave.jsx'
-import { IconPaperclip, IconMic, IconSend, IconVoice } from './Icons.jsx'
+import { IconPaperclip, IconMic, IconSend, IconCamera } from './Icons.jsx'
 import { startRecording, stopRecording, cancelRecording } from '../lib/audioRecorder.js'
 import { stopSpeech, isSpeechBusy } from '../lib/speechBus.js'
 
@@ -14,28 +14,35 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
  * The compact, voice-first bar: a big mic button first, then a short text box,
  * attach, and Send only once there is something to send.
  *
- * The mic is press to start, press again to stop and transcribe — it no longer
- * stops by itself on a pause. While it records, the text box gives way to a
- * dotted wave of your voice, the time, and ✕ to throw the recording away.
+ * The mic (the Talk button, or hold Space) is press to start, press again to
+ * stop and transcribe — it no longer stops by itself on a pause. While it
+ * records, the text box gives way to a dotted wave of your voice, the time, and
+ * ✕ to throw the recording away. The speech server checks the voice against the
+ * owner's voiceprint (lib/audioRecorder.js): someone else's recording is refused
+ * with "Not authorized…" on the line above the bar, and nothing is sent.
+ *
+ * A recording sent straight away is a spoken turn: its answer is read out. One
+ * that only fills the text box ("Auto-send after speech" off) is sent later as
+ * a typed message, and answered in text.
  *
  * Typing or starting the mic while Nandi is speaking (or about to) cuts her
  * voice off — her clips included. The mic button then listens at once; the
  * globe and Space only stop her (ChatView).
  *
  * onMicPhase(phase)         'idle' | 'recording' | 'transcribing'
- * onVoiceMode()             opens voice mode (a live spoken conversation); the
- *                           mic button is one-shot dictation into this bar
+ * camera                    optional { on, onToggle }: the camera button (this device's camera,
+ *                           shared with Nandi — the menu's "Share camera")
  * micBlocked()              optional: '' or why the mic may not start now (Live listens instead)
- * onSend(text, attachments, { spoken })   spoken: one spoken turn (below), its reply is read out
+ * onSend(text, attachments, { spoken })   spoken: a spoken turn (the mic), its reply is read out
  * ref: focus(), toggleMic(opts), startMic(opts), stopMic(), cancelMic(),
  *      send() → true when something was sent (Enter pressed outside the text box)
- *      opts { spoken: true }: one spoken turn (the desktop app's globe) — the transcript is
- *      always sent at once, whatever "Auto-send after speech" says.
+ *      opts { spoken: true }: the desktop app's globe — the transcript is always sent at
+ *      once, whatever "Auto-send after speech" says.
  */
 const ChatInput = forwardRef(function ChatInput({
   onSend,
   onMicPhase,
-  onVoiceMode,
+  camera,
   micBlocked,
 }, ref) {
   const [text, setText] = useState('')
@@ -125,10 +132,11 @@ const ChatInput = forwardRef(function ChatInput({
         { onStop: () => setPhase('transcribing') },
       )
       if (transcribed) {
-        // A spoken turn always goes at once; otherwise the auto-send setting decides.
+        // The globe's turn always goes at once; otherwise the auto-send setting decides.
+        // Sent at once, it is a spoken turn: the answer is read out.
         const autoSend = spoken || localStorage.getItem('nandi_auto_send_stt') !== 'false'
         if (autoSend) {
-          onSend(transcribed, attachmentsRef.current, { spoken })
+          onSend(transcribed, attachmentsRef.current, { spoken: true })
           attachRef.current?.clear()
         } else {
           setText(prev => prev ? `${prev} ${transcribed}` : transcribed)
@@ -141,7 +149,8 @@ const ChatInput = forwardRef(function ChatInput({
       const noDevice = err?.name === 'NotFoundError'
 
       // transcribe() says in words what failed (session expired, speech
-      // service down, server unreachable); anything else gets the raw reason.
+      // service down, server unreachable, not the owner's voice); anything
+      // else gets the raw reason.
       setMicError(
         denied
           ? 'Microphone blocked. Allow mic access for this site, then try again.'
@@ -253,17 +262,19 @@ const ChatInput = forwardRef(function ChatInput({
         )}
         {transcribing && <div className="chat-input-bar__rec chat-input-bar__rec--busy" role="status">Transcribing…</div>}
 
-        {/* Voice mode: a live, spoken conversation. Not while dictating: the
-            two would fight over the microphone. */}
-        {onVoiceMode && (
+        {/* This device's camera, shared with Nandi (a live window on the stage). */}
+        {camera && (
           <button
-            className="chat-input-bar__icon-btn"
-            title="Voice mode — talk with Nandi"
-            aria-label="Voice mode"
-            onClick={onVoiceMode}
-            disabled={phase !== 'idle'}
+            className={`chat-input-bar__icon-btn${camera.on ? ' chat-input-bar__icon-btn--on' : ''}`}
+            title={camera.on ? 'Stop camera' : 'Start camera'}
+            aria-label={camera.on ? 'Stop camera' : 'Start camera'}
+            aria-pressed={!!camera.on}
+            onClick={(e) => {
+              if (e.detail > 0) e.currentTarget.blur()     // a later Space is hold-to-talk, not this button
+              camera.onToggle()
+            }}
           >
-            <IconVoice size={16} />
+            <IconCamera size={16} />
           </button>
         )}
 

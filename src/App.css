@@ -1086,6 +1086,7 @@ kbd {
 }
 .chat-input-bar__icon-btn:hover { color: var(--text-primary); }
 .chat-input-bar__icon-btn--send { color: var(--cyan); }
+.chat-input-bar__icon-btn--on { color: var(--cyan); }
 .chat-input-bar__icon-btn:disabled { opacity: 0.4; cursor: default; }
 .chat-input-bar__textarea {
   flex: 1; min-width: 0; min-height: 24px; max-height: 120px; padding: 10px 4px 9px 6px;
@@ -1464,8 +1465,6 @@ kbd {
 .notif__talk { flex-wrap: wrap; align-items: center; margin-top: 10px; }
 .notif__talk-note { font-size: 12px; color: var(--text-muted); }
 .notif__outcome { margin: 8px 0 0; font-size: 12.5px; color: var(--text-muted); }
-/* The top bar's Speak switch (TopBar), next to the listen switch. */
-.speak-toggle--on { color: var(--cyan); }
 .tr__tag--link { border: none; background: none; padding: 0; cursor: pointer; }
 .tr__tag--link:hover { color: var(--text-primary); text-decoration: underline; }
 
@@ -1519,106 +1518,19 @@ kbd {
 .routine-form__row { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-end; }
 
 /* ════════════════════════ AUDIO ════════════════════════════
-   Voice mode, audio cards, live audio and the voice settings. Built from the
+   The chat bar's column, audio cards, live audio and the voice settings. Built from the
    theme tokens above, so light, dark and every accent apply. */
 
-/* ── Voice mode (VoiceMode.jsx), docked in the voice bar ── */
+/* ── The chat bar's column in the dock ── */
 .voice__input { display: flex; flex-direction: column; gap: 6px; }
-.voice-mode {
-  display: flex; flex-direction: column; gap: 10px;
-  padding: 12px 12px 10px;
-  background: var(--glass); backdrop-filter: blur(14px);
-  border: 1px solid var(--cyan-edge); border-radius: 22px;
-  box-shadow: var(--shadow);
-}
-.voice-mode--error { border-color: var(--error); }
-.voice-mode--loading { color: var(--text-muted); font-size: 13px; padding: 14px 16px; }
-
-.voice-mode__head { display: flex; align-items: center; gap: 8px; padding: 0 2px; }
-.voice-mode__state {
-  display: flex; align-items: center; gap: 8px;
-  font: 500 12.5px var(--font-body); letter-spacing: 0.02em; color: var(--text-primary);
-}
-.voice-mode__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); flex-shrink: 0; }
-.voice-mode--connecting .voice-mode__dot { background: var(--needs); animation: voice-pulse 1.2s ease-in-out infinite; }
-.voice-mode--listening .voice-mode__dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
-.voice-mode--thinking .voice-mode__dot { background: var(--cyan); animation: voice-pulse 0.9s ease-in-out infinite; }
-.voice-mode--speaking .voice-mode__dot { background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
-.voice-mode--error .voice-mode__dot { background: var(--red); }
 @keyframes voice-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-
-/* Your voice while voice mode listens: a dotted wave between the state and the badge. */
-.voice-mode__wave { flex: 1; min-width: 30px; height: 22px; }
-.voice-mode__engine {
-  padding: 1px 8px; border: 1px solid var(--border-light); border-radius: 999px;
-  font: 500 10.5px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase;
-  color: var(--text-secondary); white-space: nowrap; cursor: help;
-}
-.voice-mode__engine--cloud { border-color: var(--needs-edge); color: var(--needs); }
-.voice-mode__end {
-  height: 26px; padding: 0 12px; border: 1px solid var(--border-light); border-radius: 13px;
-  background: none; color: var(--text-primary); font: 500 12px var(--font-body); cursor: pointer;
-  transition: border-color var(--transition), color var(--transition);
-}
-.voice-mode__end:hover { border-color: var(--red); color: var(--red); }
-
-.voice-mode__body { display: flex; flex-direction: column; gap: 6px; max-height: 30vh; overflow-y: auto; padding: 0 4px; }
-.voice-mode__body:empty { display: none; }
-.voice-mode__line { font-size: 14px; line-height: 1.5; color: var(--text-primary); white-space: pre-wrap; word-break: break-word; }
-.voice-mode__line--user { color: var(--text-secondary); }
-.voice-mode__who {
-  display: inline-block; min-width: 48px; margin-right: 6px;
-  font: 600 10.5px var(--font-body); letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-muted);
-}
-.voice-mode__line--bot .voice-mode__who { color: var(--cyan); }
-.voice-mode__progress { font-size: 12.5px; color: var(--cyan); font-style: italic; }
-.voice-mode__notice { font-size: 12.5px; color: var(--needs); }
-.voice-mode__hint { font-size: 12.5px; color: var(--text-muted); }
-.voice-mode__error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--error); font-size: 13px; line-height: 1.4; }
-.voice-mode__retry,
+/* "Tap anywhere to resume Live", just above the chat bar. */
 .voice-mode__unblock {
+  align-self: flex-start;
   height: 26px; padding: 0 12px; border: 1px solid var(--border-light); border-radius: 13px;
   background: var(--hover); color: var(--text-primary); font: 400 12.5px var(--font-body); cursor: pointer;
 }
-.voice-mode__retry:hover,
 .voice-mode__unblock:hover { border-color: var(--cyan); }
-.voice-mode__unblock { align-self: flex-start; }
-
-.voice-mode__controls { display: flex; align-items: center; gap: 6px; }
-.voice-mode__mute,
-.voice-mode__send {
-  display: grid; place-items: center; flex-shrink: 0;
-  width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--border-light);
-  background: none; color: var(--text-secondary); cursor: pointer;
-  transition: color var(--transition), border-color var(--transition), background var(--transition);
-}
-.voice-mode__mute:hover:not(:disabled) { color: var(--cyan); border-color: var(--cyan-edge); }
-.voice-mode__mute--on { color: var(--red); border-color: var(--red); background: var(--hover); }
-.voice-mode__send { background: var(--cyan); border-color: var(--cyan); color: var(--on-cyan); }
-/* Wake word (Pi-style phases). Asleep: a calm dot; awake: listening green; follow-up: green, softer. */
-.voice-mode--phase-sleeping .voice-mode__dot { background: var(--text-muted); box-shadow: none; animation: voice-pulse 3s ease-in-out infinite; }
-.voice-mode--phase-listen .voice-mode__dot,
-.voice-mode--phase-hearing .voice-mode__dot { background: var(--green); box-shadow: 0 0 10px var(--green); animation: none; }
-.voice-mode--phase-followup .voice-mode__dot { background: var(--green); box-shadow: 0 0 6px var(--green); opacity: 0.75; }
-.voice-mode__wake {
-  flex-shrink: 0; height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid var(--border-light);
-  background: none; color: var(--text-secondary); font: 500 13px var(--font-body); cursor: pointer;
-  transition: color var(--transition), border-color var(--transition), background var(--transition);
-}
-.voice-mode__wake:hover:not(:disabled) { color: var(--green); border-color: var(--green); }
-.voice-mode__wake:disabled { opacity: 0.4; cursor: default; }
-
-.voice-mode__mute:disabled,
-.voice-mode__send:disabled { opacity: 0.4; cursor: default; }
-.voice-mode__send:disabled { background: none; border-color: var(--border); color: var(--text-muted); }
-.voice-mode__input {
-  flex: 1; min-width: 0; height: 40px; padding: 0 12px;
-  background: none; border: 1px solid var(--border); border-radius: 20px; outline: none;
-  color: var(--text-primary); font: 400 14px var(--font-body);
-}
-.voice-mode__input:focus { border-color: var(--border-light); }
-.voice-mode__input::placeholder { color: var(--text-muted); }
-.voice-mode__input:disabled { opacity: 0.6; }
 
 /* ── Audio cards (AudioBox.jsx): a clip or a live mic, on the stage ── */
 .abox { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; }
@@ -1730,14 +1642,11 @@ kbd {
 .live-keys__bad { color: var(--error); }
 
 @media (max-width: 640px) {
-  .voice-mode { padding: 10px 10px 8px; }
-  .voice-mode__mute, .voice-mode__send { width: 36px; height: 36px; }
-  .voice-mode__body { max-height: 24vh; }
   .topbar__notice { padding: 0 8px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .voice-mode__dot, .abox__dot, .topbar__notice i { animation: none !important; }
+  .abox__dot, .topbar__notice i { animation: none !important; }
 }
 
 /* ── "Nandi was updated" (buildCheck.js) ── */

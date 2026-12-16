@@ -50,15 +50,14 @@ export function setCameraFacing(facing) {
 // What the brain may ask this app to do besides showing media: open a part of
 // it, or change a setting. Mirrors UI_VIEWS / UI_TARGETS in the brain
 // (manager/client_hub.py). Anything else is ignored, so a newer brain never
-// breaks an older screen.
+// breaks an older screen. Voice mode and its switches (navigate `voice`, ui_set
+// `tts`, `speak_first`, `voice_keep`) are gone from this page: Live is its voice.
 export const UI_VIEWS = new Set([
   'chat', 'transcript', 'logs', 'activity', 'devices', 'files', 'tasks', 'routines',
-  'settings', 'voice', 'streams',
+  'settings', 'streams',
 ])
 const UI_NAMES = new Set(['theme', 'scheme'])          // take a name
-// on / off. speak_first = "Nandi may speak first", voice_keep = "Keep voice mode on"
-// (Settings ▸ Voice; the choices themselves live in voicePrefs.js).
-const UI_SWITCHES = new Set(['tts', 'ambient', 'camera', 'logs', 'speak_first', 'voice_keep'])
+const UI_SWITCHES = new Set(['ambient', 'camera', 'logs'])  // on / off
 
 function asSwitch(value) {
   if (typeof value === 'boolean') return value
