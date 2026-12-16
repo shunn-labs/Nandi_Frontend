@@ -27,7 +27,7 @@ function KeyField({ id, title, what, current, onSave, inputRef }) {
 /**
  * Settings › Live conversation: the owner's own ElevenLabs and Anthropic keys for Nandi Live
  * (lib/live/web/keys.js keeps them in this browser's storage for this site), an optional voice,
- * the wake sensitivity (shared with voice mode's wake word: lib/voicePrefs.js),
+ * the wake sensitivity (kept in lib/voicePrefs.js),
  * Test keys (a tiny real call to each service) and Check echo (with Live on: how much of Nandi's
  * own voice the mic still hears). `focus`: the Live button opened Settings because a key is
  * missing, so this section scrolls into view with the missing key's field focused. `live`: the
@@ -179,8 +179,7 @@ export default function LiveSettings({ focus = false, live = null }) {
         <label className="settings-row__label" htmlFor="live-wake-sens">
           Wake sensitivity
           <span className="settings-row__hint">
-            How easily “Hey Nandi” wakes Live (the same setting as voice mode&apos;s wake word). Raise it if she misses
-            you; lower it if she wakes by herself.
+            How easily “Hey Nandi” wakes Live. Raise it if she misses you; lower it if she wakes by herself.
           </span>
         </label>
         <select id="live-wake-sens" className="settings-select" value={wakeSens}
