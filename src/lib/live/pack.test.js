@@ -117,7 +117,7 @@ test('pack_v7_a_command_naming_where_is_not_dictation', () => {
 })
 
 test('pack_v5_one_personality_in_every_prompt_and_no_sir', () => {
-  assert.equal(pack.version, 8)
+  assert.ok(pack.version >= 5)
   const persona = pack.persona.text
   assert.ok(persona.startsWith("Nandi's voice: you talk with him like a close friend"))
   assert.equal(pack.persona.voiceTags, true)
@@ -177,4 +177,16 @@ test('pack_v8_voice_id_timings_and_the_refusal_lines', () => {
   assert.equal(parsePack(old).voiceId, null, 'a pack before v8 has no voice ID section')
   old.voice_id = { follow_s: 20 }
   assert.throws(() => parsePack(old), /voice_id\.refuse_every_s/)
+})
+
+test('pack_v9_reports_are_short_batched_and_skip_what_is_still_open', () => {
+  assert.ok(pack.version >= 9)
+  assert.equal(pack.brain.reportVerbatimMaxWords, 15)
+  assert.equal(pack.brain.timing.reportHoldOpenS, 20)
+  assert.equal(pack.brain.timing.reportQuietS, 2.5)
+  const r = pack.brain.reportSystem
+  assert.ok(r.includes('At most 20 words'), 'a word limit for the whole report')
+  assert.ok(r.includes('Tasks still running or waiting: do not mention them'), 'no leftover line unless asked')
+  assert.ok(r.includes('"asked_for_status" is true'), 'status still tells what runs and waits')
+  assert.ok(r.includes('Never hide a failure'))
 })

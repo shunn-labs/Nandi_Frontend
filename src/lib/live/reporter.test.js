@@ -67,7 +67,7 @@ function r(s, line = 'Sir, two things are done.') {
   const tl = new TaskList({ bus: new LiveBus(), store: new LiveStore({ storage: new MemoryStorage() }), timing: bt,
     defaultHoldS: pack.timing.holdS, clock: () => clock.t, scheduler: s.sched })
   const rep = new Reporter({ voice: () => voice, judge: () => judge, tasks: tl, timing: bt, needsYouText: pack.brain.needsYou,
-    clock: () => clock.t, signal: s.signal, onError: s.onError })
+    clock: () => clock.t, signal: s.signal, onError: s.onError, verbatimMaxWords: pack.brain.reportVerbatimMaxWords })
   rep.enabled = true
   const R = {
     clock, voice, judge, tl, rep,
@@ -321,4 +321,77 @@ test('the_report_knows_his_name_when_it_is_set', () => runTest(async (s) => {
   R2.clock.advance(5.0)
   await R2.tick()
   assert.ok(!('his_name' in R2.judge.facts[0]), 'not set: not sent')
+}))
+
+// ── pack v9 (2026-12-17): short reports, told together, nothing about what is still open ──
+test('a_long_brain_answer_is_said_briefly_through_the_report_call', () => runTest(async (s) => {
+  const R = r(s, 'Done, the lights are off.')
+  const long = 'I have turned off all three lights in the bedroom, including the lamp near the window, ' +
+    'and the room should be completely dark now.'
+  const t = R.task({ answer: long })
+  R.rep.add(t)
+  R.clock.advance(5.0)
+  await R.tick()
+  assert.deepEqual(R.voice.said, ['Done, the lights are off.'])
+  assert.equal(R.judge.facts.length, 1, 'one Haiku call shortens it')
+  assert.equal(R.judge.facts[0].finished[0].brain_said, long, 'with the full answer, so a real value is kept')
+  assert.ok(t.told)
+}))
+
+test('a_short_brain_answer_is_still_said_as_it_is', () => runTest(async (s) => {
+  const R = r(s)
+  R.rep.add(R.task({ answer: 'It is 4:30 in the afternoon.' }))
+  R.clock.advance(5.0)
+  await R.tick()
+  assert.deepEqual(R.voice.said, ['It is 4:30 in the afternoon.'])
+  assert.equal(R.judge.facts.length, 0, 'no Haiku call')
+}))
+
+test('a_result_waits_while_his_next_task_runs_then_both_are_told_together', () => runTest(async (s) => {
+  const R = r(s)
+  const a = R.task({ text: 'turn off the lights' })
+  const b = R.task({ text: 'play some music', answer: 'Music is playing.', status: 'running' })
+  R.clock.advance(5.0)                                            // he stopped talking long ago
+  R.rep.add(a)
+  R.clock.advance(bt.reportBatchS + 0.1)
+  assert.equal(R.due(), false, 'the music task is still running: hold the lights result')
+  R.clock.advance(5.0)
+  assert.equal(R.due(), false, 'still within report_hold_open_s')
+  b.status = 'done'
+  R.rep.add(b)
+  assert.equal(R.due(), true, 'nothing open any more: tell both')
+  await R.tick()
+  assert.deepEqual(R.voice.said, ['Sir, two things are done.'])
+  assert.equal(R.judge.facts[0].finished.length, 2)
+}))
+
+test('the_hold_ends_after_report_hold_open_s', () => runTest(async (s) => {
+  const R = r(s)
+  R.task({ text: 'write a long report on solar panels', status: 'running' })
+  R.clock.advance(5.0)
+  R.rep.add(R.task())
+  R.clock.advance(bt.reportHoldOpenS - 0.5)
+  assert.equal(R.due(), false)
+  R.clock.advance(1.0)
+  assert.equal(R.due(), true, 'he never waits more than report_hold_open_s for a result')
+  await R.tick()
+  assert.deepEqual(R.voice.said, ['Lights are off, sir.'])
+}))
+
+test('a_failure_does_not_wait_for_other_tasks', () => runTest(async (s) => {
+  const R = r(s)
+  R.task({ text: 'write a long report on solar panels', status: 'running' })
+  R.clock.advance(5.0)
+  R.rep.add(R.task({ text: 'camera photo', status: 'error', answer: '', error: 'Camera offline' }))
+  R.clock.advance(bt.reportBatchS + 0.1)
+  assert.equal(R.due(), true)
+}))
+
+test('after_he_talks_the_report_waits_report_quiet_s', () => runTest(async (s) => {
+  const R = r(s)
+  R.rep.add(R.task())
+  R.clock.advance(bt.reportQuietS - 0.2)
+  assert.equal(R.due(), false, 'he may be about to say more')
+  R.clock.advance(0.3)
+  assert.equal(R.due(), true)
 }))
