@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react'
+import { LIGHT_RGB, asidePlace } from '../lib/globe.js'
 
 /**
  * The living core: a sphere of dots drawn on a canvas that covers the main
@@ -19,6 +20,10 @@ import React, { useEffect, useRef } from 'react'
  * Colours come from the theme's CSS variables (--acc-rgb, --needs-rgb, --glow),
  * so light and dark and every accent just work.
  *
+ * With Nandi Live on, a thin ring and a small dot around it are Live's light
+ * (lib/globe.js): green while Live is awake, red while it is asleep, amber while
+ * it starts. Tapping the globe then wakes or sleeps Live (ChatView decides).
+ *
  * Props:
  *   state         a key of CORE_STATES
  *   mode          where it sits:
@@ -27,6 +32,8 @@ import React, { useEffect, useRef } from 'react'
  *                                right of the chat bar (dockRef)
  *                   narrow-dock  the same on a phone (the slot is left of the bar)
  *                   ambient      bigger, in the middle
+ *                   aside        task cards take the middle (WorkStack): smaller,
+ *                                on the left (above them on a narrow screen)
  *   dockRef       the element whose box the core sits in when docked. Its
  *                 rect is measured on resize, never per frame.
  *   amplitudeRef  ref holding Nandi's current voice level (0..1). A ref, so
@@ -38,8 +45,11 @@ import React, { useEffect, useRef } from 'react'
  *                 its pill stay clear of them (it moves up, and only shrinks if
  *                 that is not enough) — the voice panel is much taller than the
  *                 chat bar, and the captions float above whichever is there.
- *   onActivate    called when the core itself is clicked (centre / ambient;
+ *   onActivate    called when the core itself is clicked (centre / ambient / aside;
  *                 when docked the slot is a button of its own)
+ *   light         Live's light: off | connecting | asleep | awake (lib/globe.js liveLight)
+ *   liveSpeaking  Nandi is talking through Live: the ripples move by themselves (Live's
+ *                 voice level does not reach this page)
  */
 export const CORE_STATES = {
   idle:      { label: 'Standing by',       spin: 0.12 },
@@ -113,19 +123,21 @@ function readColours() {
   }
 }
 
-export default function Core({ state, mode = 'center', dockRef, amplitudeRef, anchorRefs, bottomTakenRef, onActivate }) {
+export default function Core({ state, mode = 'center', dockRef, amplitudeRef, anchorRefs, bottomTakenRef, onActivate,
+  light = 'off', liveSpeaking = false }) {
   const canvasRef = useRef(null)
   // Everything the animation loop reads lives in refs, so props can change
   // without restarting the loop.
   const propsRef = useRef({})
-  propsRef.current = { state, mode, dockRef, amplitudeRef, anchorRefs, bottomTakenRef }
+  propsRef.current = { state, mode, dockRef, amplitudeRef, anchorRefs, bottomTakenRef, light, liveSpeaking }
   const geomRef = useRef({ x: 0, y: 0, r: 0 })
 
   useEffect(() => {
     const canvas = canvasRef.current
     const ctx = canvas.getContext('2d')
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    const sim = { t: 0, rot: 0, spin: 0.12, level: 0, swirl: 0, col: null, init: false, x: 0, y: 0, r: 0 }
+    const sim = { t: 0, rot: 0, spin: 0.12, level: 0, swirl: 0, col: null, init: false, x: 0, y: 0, r: 0,
+      light: null, lightA: 0, lightKind: 'off' }
     let colours = readColours()
     let w = 0, h = 0, dpr = 1, raf = 0, last = performance.now()
     // Resizing the backing store clears the canvas. Done from the observer it
@@ -181,6 +193,7 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
       // Where the core should be.
       let tx = w / 2, ty, tr
       if (p.mode === 'ambient') { ty = h * 0.4; tr = clamp(Math.min(w, h) * 0.17, 60, 140) }
+      else if (p.mode === 'aside') { const a = asidePlace(w, h, p.bottomTakenRef?.current || 0); tx = a.x; ty = a.y; tr = a.r }
       else if (DOCKED.has(p.mode) && slot) { tx = slot.x; ty = slot.y; tr = Math.max(10, Math.min(slot.w, slot.h) * 0.34) }
       else { const c = centerPlace(w, h, p.bottomTakenRef?.current || 0); ty = c.y; tr = c.r }
       if (!sim.init) Object.assign(sim, { x: tx, y: ty, r: tr, init: true })
@@ -195,16 +208,30 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
       sim.spin += (CORE_STATES[st].spin - sim.spin) * k
       sim.rot += dt * sim.spin * speed
       sim.swirl += ((st === 'thinking' ? 1 : 0) - sim.swirl) * k
-      // Only Nandi's voice moves it.
-      const level = st === 'speaking' ? Math.min(1, p.amplitudeRef?.current || 0) : 0
+      // Only Nandi's voice moves it. Through Live her voice level is not known here: a calm
+      // made-up one, so the ripples still say "speaking".
+      let level = st === 'speaking' ? Math.min(1, p.amplitudeRef?.current || 0) : 0
+      if (st === 'speaking' && p.liveSpeaking && level < 0.02 && !reduceMotion) {
+        level = 0.22 + 0.2 * (0.5 + 0.5 * Math.sin(sim.t * 9)) * (0.6 + 0.4 * Math.sin(sim.t * 2.3))
+      }
       sim.level += (level - sim.level) * (1 - Math.exp(-dt * 16))
 
+      // Live's light: its colour glides to the new state's; it fades out with Live off.
+      const lightRgb = LIGHT_RGB[p.light]
+      if (lightRgb) {
+        if (!sim.light) sim.light = lightRgb.slice()
+        for (let i = 0; i < 3; i++) sim.light[i] += (lightRgb[i] - sim.light[i]) * k
+        sim.lightKind = p.light
+      }
+      sim.lightA += ((lightRgb ? 1 : 0) - sim.lightA) * k
+
       const R = draw(ctx, dpr, w, h, sim, st, colours.glow)
+      if (sim.lightA > 0.01 && sim.light) drawLight(ctx, sim, R, reduceMotion)
 
       // Keep the hint and job pill just under the core while it is in the
       // middle. Compared with the element's own value, so one that was just
       // mounted (the hint comes and goes) gets its place on the next frame.
-      if (!DOCKED.has(p.mode)) {
+      if (!DOCKED.has(p.mode) && p.mode !== 'aside') {
         const top = `${Math.round(sim.y + R * 1.5 + 18)}px`
         for (const ref of p.anchorRefs || []) {
           if (ref.current && ref.current.style.top !== top) ref.current.style.top = top
@@ -227,15 +254,55 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
     if (Math.hypot(e.clientX - rect.left - x, e.clientY - rect.top - y) < r * 1.4) onActivate?.()
   }
 
+  const liveWords = { awake: ' Live is awake: click the core to put it to sleep.',
+    asleep: ' Live is asleep: click the core to wake it.', connecting: ' Live is starting.' }[light]
   return (
     <canvas
       ref={canvasRef}
       className={`core core--${mode}`}
       onPointerDown={handlePointerDown}
-      aria-label={`Nandi: ${(CORE_STATES[state] || CORE_STATES.idle).label}. Click the core to talk.`}
+      aria-label={`Nandi: ${(CORE_STATES[state] || CORE_STATES.idle).label}.${liveWords || ' Click the core to talk.'}`}
       role="img"
     />
   )
+}
+
+/**
+ * Live's light: a thin ring just outside the dots and a small dot on it (lower right). Awake: green,
+ * steady; asleep: red, breathing slowly; starting: amber, an arc that runs round.
+ */
+function drawLight(ctx, sim, R, reduceMotion) {
+  const { x, y } = sim
+  const [r, g, b] = sim.light.map(Math.round)
+  const a = sim.lightA
+  const rgba = (al) => `rgba(${r},${g},${b},${al})`
+  const ring = R * 1.3
+  const width = Math.max(1, Math.min(2, R / 45))
+  const t = reduceMotion ? 0 : sim.t
+  const breathe = sim.lightKind === 'asleep' ? 0.75 + 0.25 * Math.sin(t * 1.6) : 1
+  ctx.lineWidth = width
+  if (sim.lightKind === 'connecting') {
+    const start = t * 2.4
+    ctx.strokeStyle = rgba(0.14 * a)
+    ctx.beginPath(); ctx.arc(x, y, ring, 0, TAU); ctx.stroke()
+    ctx.strokeStyle = rgba(0.75 * a)
+    ctx.beginPath(); ctx.arc(x, y, ring, start, start + Math.PI * 0.6); ctx.stroke()
+  } else {
+    ctx.strokeStyle = rgba(0.38 * a * breathe)
+    ctx.beginPath(); ctx.arc(x, y, ring, 0, TAU); ctx.stroke()
+  }
+  // The dot, with a soft halo.
+  const ang = Math.PI * 0.25
+  const dx = x + Math.cos(ang) * ring
+  const dy = y + Math.sin(ang) * ring
+  const dot = Math.max(2.6, Math.min(5, R / 16))
+  const halo = ctx.createRadialGradient(dx, dy, 0, dx, dy, dot * 4)
+  halo.addColorStop(0, rgba(0.45 * a * breathe))
+  halo.addColorStop(1, rgba(0))
+  ctx.fillStyle = halo
+  ctx.beginPath(); ctx.arc(dx, dy, dot * 4, 0, TAU); ctx.fill()
+  ctx.fillStyle = rgba(Math.min(1, 0.95 * a))
+  ctx.beginPath(); ctx.arc(dx, dy, dot, 0, TAU); ctx.fill()
 }
 
 /** Draws one frame; returns the radius actually drawn (it breathes and pulses). */

@@ -3,7 +3,7 @@ import TopBar, { AmbientClock } from './TopBar.jsx'
 import Core from './Core.jsx'
 import Stage from './Stage.jsx'
 import JobStrip from './JobStrip.jsx'
-import Captions from './Captions.jsx'
+import Captions, { LiveCaptions } from './Captions.jsx'
 import Toasts from './Toasts.jsx'
 import ChatInput from './ChatInput.jsx'
 import Console from './Console.jsx'
@@ -17,7 +17,7 @@ import PromptCard from './PromptCard.jsx'
 import PlanCard from './PlanCard.jsx'
 import NotificationCard from './NotificationCard.jsx'
 import ActivityCard, { applyActivity } from './ActivityCard.jsx'
-import LivePanel from './LivePanel.jsx'
+import WorkStack from './WorkStack.jsx'
 import LivePopup from './desktop/LivePopup.jsx'
 import useVisionBoxes from '../hooks/useVisionBoxes.js'
 import useStageItems, { isImageBox, isLiveBox } from '../hooks/useStageItems.js'
@@ -36,6 +36,9 @@ import { playChime } from '../lib/chime.js'
 import { onUiFrame, sendDisplay, serverHas } from '../lib/clientControl.js'
 import { createTalkClient } from '../lib/talk.js'
 import { createLiveClient } from '../lib/live.js'
+import { anyRunning, historyCards, initialWork, markAsked, workLine, workReduce } from '../lib/work.js'
+import { globeTapAction, liveLight } from '../lib/globe.js'
+import { initialLiveLog, liveLogStep, noticeToShow } from '../lib/liveLog.js'
 import { liveKeysMissing } from '../lib/live/web/keys.js'
 import { markNotificationsRead } from '../lib/filesApi.js'
 import { scheduleText, waitingText } from '../lib/taskText.js'
@@ -137,6 +140,9 @@ export default function ChatView({ onLogout }) {
   const [connected, setConnected] = useState(false)
   // What each capability has connected now ({android: [{id, name, ...}]}), from the brain.
   const [capDevices, setCapDevices] = useState({})
+  // The brain's work as task cards (lib/work.js), and whether any are up (the core stands aside).
+  const [work, setWork] = useState(initialWork)
+  const [workUp, setWorkUp] = useState(false)
 
   // ── Settings ───────────────────────────────────────────
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -292,8 +298,12 @@ export default function ChatView({ onLogout }) {
       },
     })
   }
-  const [liveUi, setLiveUi] = useState({ on: false, listening: false, asleep: false, tap: false, error: '' })
+  const [liveUi, setLiveUi] = useState({ on: false, listening: false, asleep: false, tap: false, speaking: false, door: false, error: '' })
+  // Everything Live heard and said, for the console's Transcript (the screen shows two lines).
+  const [liveLog, setLiveLog] = useState(initialLiveLog)
   const liveOnRef = useRef(false)
+  // Live listening and awake: cards say what to say to answer them by voice.
+  const liveAwake = liveUi.on && liveUi.listening && !liveUi.asleep
   // The desktop app's Live card (contract 3), and the talk key's wake that waits for Live to start.
   const popupRef = useRef(null)
   const wakeWhenReadyRef = useRef(0)          // until when (ms) Live is woken as soon as it listens; 0 = no
@@ -302,6 +312,7 @@ export default function ChatView({ onLogout }) {
   useEffect(() => {
     const client = liveRef.current
     let lastError = ''
+    let lastNotice = ''
     const off = client.subscribe((st) => {
       liveOnRef.current = st.on
       if (!st.on) {
@@ -313,6 +324,10 @@ export default function ChatView({ onLogout }) {
         toast('Live', st.error, 'alert')
       }
       lastError = st.error
+      // A problem Live reports while on (the wake word did not load, the brain refused the sign-in):
+      // once, as a pop-up. The old Live panel showed these on its notice line.
+      if (st.on && st.notice !== lastNotice && noticeToShow(st.notice)) toast('Live', st.notice)
+      lastNotice = st.on ? st.notice : ''
       const listening = st.on && st.conn === 'open' && st.listening
       // Started by the talk key: wake it the moment it listens (it starts asleep), and bring up its card.
       if (wakeWhenReadyRef.current) {
@@ -323,10 +338,13 @@ export default function ChatView({ onLogout }) {
           popupRef.current?.summon()
         }
       }
+      // door: Live hands his spoken answers to the brain's open cards (a brain with "control").
       const next = { on: st.on, listening, asleep: listening && !!st.asleep, tap: st.on && !!st.tap,
-        error: st.on ? '' : asText(st.error) }
+        speaking: st.on && !!st.speaking, door: listening && !!st.door, error: st.on ? '' : asText(st.error) }
       setLiveUi(prev => (prev.on === next.on && prev.listening === next.listening && prev.asleep === next.asleep
-        && prev.tap === next.tap && prev.error === next.error ? prev : next))
+        && prev.tap === next.tap && prev.speaking === next.speaking && prev.door === next.door
+        && prev.error === next.error ? prev : next))
+      if (st.on) setLiveLog(log => liveLogStep(log, st))
     })
     // Reloaded while Live was on here: start it again (after one tap if the page may not play sound yet).
     let wasOn = false
@@ -615,6 +633,16 @@ export default function ChatView({ onLogout }) {
           return next.map(m => (m.role === 'prompt' && (m.status === 'open' || m.status === 'sent') && !open.has(m.id))
             ? { ...m, status: 'expired' } : m)
         })
+        setWork(w => workReduce(w, f))
+        break
+      case 'work':
+        // The brain's work as task cards (lib/work.js). A task still moving keeps the reply that
+        // waits on it from timing out, as a job card does.
+        if (f.state === 'running' && replyTimersRef.current.has(f.request_id)) armReplyTimer(f.request_id)
+        setWork(w => workReduce(w, f))
+        break
+      case 'work_stop_ack':
+        setWork(w => workReduce(w, f))
         break
       case 'ui_disconnected':
         setCapDevices({})
@@ -633,7 +661,9 @@ export default function ChatView({ onLogout }) {
         break
       }
       case 'prompt_closed':
-        setMessages(prev => prev.map(m => (m.role === 'prompt' && m.id === f.id ? { ...m, status: asText(f.outcome) || 'closed' } : m)))
+        // by: 'voice' — answered by his words to Live (the brain's voice door), not a tap.
+        setMessages(prev => prev.map(m => (m.role === 'prompt' && m.id === f.id
+          ? { ...m, status: asText(f.outcome) || 'closed', by: asText(f.by) } : m)))
         if (liveOnRef.current) liveRef.current.needsYou('', false)
         break
       case 'prompt_invalid':
@@ -740,6 +770,12 @@ export default function ChatView({ onLogout }) {
   const handleStopTask = useCallback((item) => {
     if (!sendDisplay({ type: 'activity_stop', id: item.id })) return
     setMessages(prev => prev.map(m => (m.role === 'activity' && m.id === item.id ? { ...m, stopping: true } : m)))
+  }, [])
+
+  // A task card's Stop: the whole task, or one step of it (lib/work.js; the brain's manager/work.py).
+  const handleWorkStop = useCallback((requestId, stepId) => {
+    if (!sendDisplay({ type: 'work_stop', request_id: requestId, ...(stepId ? { step_id: stepId } : {}) })) return
+    setWork(w => markAsked(w, requestId, stepId))
   }, [])
 
   // ── Sending ────────────────────────────────────────────
@@ -921,13 +957,13 @@ export default function ChatView({ onLogout }) {
     switch (item.type) {
       case 'vision': return <VisionBox box={m} onCapture={handleVisionCapture} onAspect={setAspect} />
       case 'plan': return <PlanCard msg={m} onAnswer={handlePromptAnswer} onChange={handlePlanChange} />
-      case 'prompt': return <PromptCard msg={m} onAnswer={handlePromptAnswer} />
+      case 'prompt': return <PromptCard msg={m} onAnswer={handlePromptAnswer} voice={liveAwake && liveUi.door} />
       case 'job': return <ActivityCard item={m} onStop={handleStopTask} />
       case 'notification': return <NotificationCard msg={m} onTalkAck={handleTalkAck} />
       case 'answer': return <AnswerCard msg={m} />
       default: return null
     }
-  }, [handleVisionCapture, handlePromptAnswer, handlePlanChange, handleStopTask, setAspect, handleTalkAck])
+  }, [handleVisionCapture, handlePromptAnswer, handlePlanChange, handleStopTask, setAspect, handleTalkAck, liveAwake, liveUi.door])
 
   // On the stage.
   const renderContent = renderBody
@@ -1088,15 +1124,17 @@ export default function ChatView({ onLogout }) {
   const activities = useMemo(() => messages.filter(m => m.role === 'activity'), [messages])
   const runningJob = useMemo(() => [...activities].reverse().find(a => a.state !== 'done'), [activities])
   const promptOpen = messages.some(isOpenPrompt)
+  const workRunning = anyRunning(work)
   // The core moves for Nandi only: while the user talks (the Talk button) it
   // keeps whatever calm state it would otherwise show.
   const coreState = !connected ? 'offline'
-    : speaking ? 'speaking'
+    : speaking || liveUi.speaking ? 'speaking'
     : promptOpen ? 'needs'
-    : runningJob ? 'working'
+    : runningJob || workRunning ? 'working'
     : micPhase === 'transcribing' || pending ? 'thinking'
     : 'idle'
-  const coreMode = ambient ? 'ambient' : stageMode ? (narrow ? 'narrow-dock' : 'dock') : 'center'
+  // Task cards in the middle: the core stands aside for them (lib/globe.js).
+  const coreMode = ambient ? 'ambient' : stageMode ? (narrow ? 'narrow-dock' : 'dock') : workUp ? 'aside' : 'center'
 
   const stopAllJobs = useCallback(() => {
     activities.filter(a => a.state !== 'done' && a.can_stop).forEach(handleStopTask)
@@ -1119,7 +1157,7 @@ export default function ChatView({ onLogout }) {
   const ambientGate = useRef({})
   ambientGate.current = {
     ambient, delay: ambientDelay,
-    blocked: micPhase !== 'idle' || speaking || !!pending || promptOpen || !!runningJob
+    blocked: micPhase !== 'idle' || speaking || !!pending || promptOpen || !!runningJob || workUp || workRunning
       || paletteOpen || settingsOpen || consoleOpen || streamsOpen || isDragging || hasItems,
   }
   useEffect(() => {
@@ -1137,7 +1175,7 @@ export default function ChatView({ onLogout }) {
     if (itemCount > prevItemCount.current) setAmbient(false)
     prevItemCount.current = itemCount
   }, [itemCount])
-  useEffect(() => { if (speaking || promptOpen) setAmbient(false) }, [speaking, promptOpen])
+  useEffect(() => { if (speaking || promptOpen || workUp) setAmbient(false) }, [speaking, promptOpen, workUp])
 
   // ── Commands (menu and palette) ────────────────────────
   const openConsole = useCallback((tab) => { setConsoleTab(tab); setConsoleOpen(true) }, [])
@@ -1168,7 +1206,14 @@ export default function ChatView({ onLogout }) {
   // The globe. While Nandi talks (or is about to) a tap only stops her — the
   // next tap listens. Otherwise it toggles the mic, as the Talk button does; in
   // the desktop app it is always sent at once (one spoken turn, the reply read out).
+  // With Nandi Live on, the globe is Live's switch instead: a tap wakes it or puts it to sleep
+  // (its light: green awake, red asleep), as Wake and Sleep on the old Live panel did.
   const globeTap = useCallback(() => {
+    const st = liveRef.current.getState()
+    const action = globeTapAction({ on: st.on, listening: st.conn === 'open' && st.listening, asleep: st.asleep })
+    if (action === 'wake') { liveRef.current.wake('tap'); return }
+    if (action === 'sleep') { liveRef.current.sleep('tap'); return }
+    if (action === 'none') return
     if (isSpeechBusy()) { stopSpeech(); return }
     chatInputRef.current?.toggleMic(isDesktop ? { spoken: true } : undefined)
   }, [])
@@ -1356,7 +1401,7 @@ export default function ChatView({ onLogout }) {
     }
   }, [])
 
-  const showHint = messages.length === 0 && !hasItems && coreState === 'idle'
+  const showHint = messages.length === 0 && !hasItems && coreState === 'idle' && coreMode === 'center'
   // The camera button in the chat bar: the same switch as the menu's "Share camera".
   const cameraOn = vision.cameraOn
   const toggleCamera = vision.toggleCamera
@@ -1364,7 +1409,13 @@ export default function ChatView({ onLogout }) {
   const micNotice = micShare.on && !micShare.busy
     ? { label: 'Mic shared', title: `This device's microphone is being shared as ${micStreamId()}`, onClick: openStreams }
     : null
-  const jobStrip = <JobStrip job={runningJob} pending={pending ? pending.progress : null} onStop={handleStopTask} />
+  // A brain that sends task cards (work.known) shows them instead of the old job pill.
+  const jobStrip = work.known ? null : <JobStrip job={runningJob} pending={pending ? pending.progress : null} onStop={handleStopTask} />
+  const openPrompts = messages.filter(isOpenPrompt)
+  const workStack = (placement) => (
+    <WorkStack work={work} prompts={openPrompts} activities={activities} live={liveUi.on ? liveRef.current : null}
+      placement={placement} onStop={handleWorkStop} onShown={setWorkUp} />
+  )
 
   return (
     <div className={`screen${stageMode ? ' screen--stage' : ''}${ambient ? ' screen--ambient' : ''}${liveUi.on ? ' screen--live' : ''}`}
@@ -1375,7 +1426,9 @@ export default function ChatView({ onLogout }) {
       <main className="screen__main" ref={mainRef}>
         <Core state={coreState} mode={coreMode} dockRef={globeRef}
           amplitudeRef={voiceLevelRef} anchorRefs={coreAnchors} bottomTakenRef={bottomTakenRef}
-          onActivate={globeTap} />
+          onActivate={globeTap} light={liveLight(liveUi)} liveSpeaking={liveUi.speaking} />
+
+        {!stageMode && work.known && workStack('middle')}
 
         <Stage ref={stageRef} items={items} renderContent={renderContent} onClose={closeCard}
           onClear={clearStage} narrow={narrow} onArrangedChange={setArranged}
@@ -1384,7 +1437,11 @@ export default function ChatView({ onLogout }) {
         <section className="voice" aria-label="Nandi">
           {showHint && (
             <p className="voice__hint" ref={hintRef}>
-              Click the core or hold <kbd>Space</kbd> to talk · tap either to stop Nandi
+              {/* With Live on the globe is Live's switch (its light: green awake, red asleep). */}
+              {liveUi.on && liveUi.listening
+                ? (liveUi.asleep ? <>Say “Hey Nandi”, or tap the globe, to wake Live</>
+                  : <>Live is listening · tap the globe to put it to sleep</>)
+                : <>Click the core or hold <kbd>Space</kbd> to talk · tap either to stop Nandi</>}
             </p>
           )}
           {/* Under the core while it is in the middle; in the dock otherwise. */}
@@ -1407,14 +1464,18 @@ export default function ChatView({ onLogout }) {
             {/* Where the core sits while windows are on the stage. */}
             <button className="dock__globe" ref={globeRef} onClick={dockGlobeClick} tabIndex={stageMode ? 0 : -1}
               aria-hidden={!stageMode}
-              aria-label={speaking ? 'Stop Nandi talking' : 'Talk to Nandi'}
-              title={speaking ? 'Stop talking (Space)' : 'Talk (or hold Space)'} />
+              aria-label={liveUi.on && liveUi.listening ? (liveUi.asleep ? 'Wake Nandi Live' : 'Put Nandi Live to sleep')
+                : speaking ? 'Stop Nandi talking' : 'Talk to Nandi'}
+              title={liveUi.on && liveUi.listening ? (liveUi.asleep ? 'Live is asleep: click to wake it' : 'Live is awake: click to put it to sleep')
+                : speaking ? 'Stop talking (Space)' : 'Talk (or hold Space)'} />
 
             <div className="dock__rest" ref={restRef}>
-              <Captions caption={caption} hold={!!pending || speaking} docked={stageMode && !narrow} />
+              {liveUi.on
+                ? <LiveCaptions client={liveRef.current} caption={caption} docked={stageMode && !narrow} />
+                : <Captions caption={caption} hold={!!pending || speaking} docked={stageMode && !narrow} />}
               {stageMode && (
                 <div className="dock__end">
-                  {jobStrip}
+                  {work.known ? workStack('dock') : jobStrip}
                   <span className="dock__count">{items.length === 1 ? '1 window' : `${items.length} windows`}</span>
                   {arranged && (
                     <button className="dock__btn" onClick={autoArrange} title="Put every window back in place (O)">Auto-arrange</button>
@@ -1428,8 +1489,7 @@ export default function ChatView({ onLogout }) {
 
         <Toasts toasts={toasts} onDismiss={dismissToast} />
         <SecretCards items={secrets} onHide={hideSecret} />
-        {liveUi.on && <LivePanel client={liveRef.current} onOff={() => setLive(false)} />}
-        {canPopup && <LivePopup ref={popupRef} client={liveRef.current} items={items} />}
+        {canPopup && <LivePopup ref={popupRef} client={liveRef.current} items={items} workLine={workLine(work)} />}
         {ambient && <AmbientClock />}
       </main>
 
@@ -1437,6 +1497,7 @@ export default function ChatView({ onLogout }) {
         open={consoleOpen} onToggle={() => setConsoleOpen(o => !o)}
         tab={consoleTab} onTab={setConsoleTab}
         messages={messages} activities={activities} onStopActivity={handleStopTask} onOpenAnswer={reopenAnswer}
+        workHistory={historyCards(work)} liveLines={liveLog.entries}
         showLogs={showLogs} connected={connected} capDevices={capDevices}
         vision={consoleVision} tasksVersion={tasksVersion} routinesVersion={routinesVersion}
       />

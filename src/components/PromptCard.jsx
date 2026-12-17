@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { voiceHint } from '../lib/messages.js'
 
 /**
  * Something needs your answer — from any capability, through the brain (an MCP server's
@@ -7,11 +8,14 @@ import React, { useEffect, useState } from 'react'
  *
  * msg: { role: 'prompt', id, kind: 'confirm'|'form', source, title, message, detail, device,
  *        fields: [{name, type, title, description, enum, enum_names, required, default}],
- *        suggestions, expiresAt, status: 'open'|'sent'|<outcome> }
+ *        suggestions, expiresAt, status: 'open'|'sent'|<outcome>, by: 'voice'? }
  *
  * onAnswer(id, action: 'accept'|'decline', content)
+ * voice   Nandi Live is awake: the card says what to say to answer it (the brain's voice door,
+ *         manager/voice_door.py, answers it from his words; only his own voice can allow).
+ *         A card answered that way closes with "by voice".
  */
-export default function PromptCard({ msg, onAnswer }) {
+export default function PromptCard({ msg, onAnswer, voice = false }) {
   const [values, setValues] = useState(() => initialValues(msg.fields))
   const { left, expired, live } = usePromptClock(msg)
   const fields = msg.fields || []
@@ -36,6 +40,14 @@ export default function PromptCard({ msg, onAnswer }) {
       <div className="prompt-card__what">{msg.message}</div>
       {msg.detail && <div className="prompt-card__why">For: {msg.detail}</div>}
       {msg.status === 'invalid' && <div className="prompt-card__why">That answer doesn't fit — try again.</div>}
+      {live && voice && (
+        <div className="prompt-card__voice">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v3" />
+          </svg>
+          {voiceHint(msg)}
+        </div>
+      )}
 
       {live && msg.kind === 'confirm' && (
         <div className="prompt-card__actions">
@@ -104,8 +116,9 @@ export default function PromptCard({ msg, onAnswer }) {
       )}
 
       {!live && (
-        <div className="prompt-card__outcome">
+        <div className={`prompt-card__outcome${msg.by === 'voice' && !expired ? ' prompt-card__outcome--voice' : ''}`}>
           {expired ? 'No answer in time: not done.' : outcomeText(msg.status)}
+          {msg.by === 'voice' && !expired && <span className="prompt-card__by"> by voice</span>}
         </div>
       )}
     </div>

@@ -112,6 +112,16 @@ export function badgeOf(s) {
   return s.mode && s.mode !== 'idle' ? String(s.mode) : 'awake'
 }
 
+/**
+ * The light by the badge, the globe's own colours (lib/globe.js): 'awake' green, 'asleep' red,
+ * 'connecting' amber, 'off' none.
+ */
+export function lightOf(s) {
+  if (!s || !s.on) return 'off'
+  if (s.conn !== 'open' || !s.listening) return 'connecting'
+  return s.asleep ? 'asleep' : 'awake'
+}
+
 /** One line on what Live is doing now (the phone's Live card has the same lines). */
 export function popupStatus(s) {
   if (!s || !s.on) return 'Not listening'

@@ -1,0 +1,254 @@
+/* ── Task cards: what Nandi's brain is doing (WorkStack.jsx, lib/work.js) ──
+   In the middle while the globe stands aside (lib/globe.js asidePlace: the same
+   numbers as --globe-r here keep the cards clear of it), or one line per task
+   in the dock while windows are on the stage. Colours are the theme's. */
+
+.work-stack {
+  --globe-r: clamp(36px, min(8vw, 13vh), 84px);
+  position: absolute; z-index: 2;
+  top: clamp(40px, 8vh, 88px);
+  left: calc(max(17vw, 1.9 * var(--globe-r) + 16px) + 1.9 * var(--globe-r) + 14px);
+  right: max(4vw, 24px);
+  bottom: calc(var(--dock-h, 52px) + 116px);
+  max-width: 680px;
+  display: flex; flex-direction: column; gap: 12px;
+  overflow: hidden auto; scrollbar-width: thin;
+  /* room for the cards' shadows inside the scrolling box (it clips), the cards where they were */
+  margin-left: -22px; padding: 4px 24px 40px 24px;
+  pointer-events: auto;
+}
+@media (max-width: 719px) {
+  .work-stack {
+    --globe-r: clamp(22px, 9vw, 44px);
+    left: 0; right: 0; max-width: none; margin-left: 0; padding: 4px 12px 40px;
+    top: calc(3.2 * var(--globe-r) + 30px);
+  }
+}
+
+/* ── one card ── */
+.wcard {
+  position: relative; flex-shrink: 0;
+  border: 1px solid var(--border-light); border-radius: var(--radius-lg);
+  background: var(--glass); backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow: 0 18px 44px -26px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  padding: 13px 14px 12px 16px; overflow: hidden;
+  animation: wcard-in 0.42s cubic-bezier(0.2, 0.9, 0.25, 1.15) both;
+  transition: border-color 0.4s, box-shadow 0.4s;
+}
+.wcard--still { animation: none; backdrop-filter: none; background: var(--bg-surface); box-shadow: none; }
+.wcard--leaving { animation: wcard-out 0.45s ease-in forwards; pointer-events: none; }
+.wcard--ok { border-color: color-mix(in srgb, var(--green) 38%, var(--border-light)); }
+.wcard--failed { border-color: color-mix(in srgb, var(--red) 45%, var(--border-light)); }
+.wcard--partial { border-color: color-mix(in srgb, var(--amber) 45%, var(--border-light)); }
+.wcard--stopped, .wcard--unknown { border-color: var(--border-light); }
+.wcard--stopping { border-color: color-mix(in srgb, var(--amber) 40%, var(--border-light)); }
+
+@keyframes wcard-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.97); filter: blur(3px); }
+  to   { opacity: 1; transform: none; filter: none; }
+}
+@keyframes wcard-out {
+  0%   { opacity: 1; transform: none; max-height: 600px; }
+  60%  { opacity: 0; transform: translateY(-10px) scale(0.98); max-height: 600px; }
+  100% { opacity: 0; transform: translateY(-10px) scale(0.98); max-height: 0; padding-top: 0; padding-bottom: 0;
+         margin-top: -12px; border-width: 0; }
+}
+
+/* The bar along the top: a sweep while it runs, then the outcome's colour fills it. */
+.wcard__bar { position: absolute; left: 0; right: 0; top: 0; height: 2px; overflow: hidden; }
+.wcard__bar i {
+  position: absolute; inset: 0; display: block;
+  background: linear-gradient(90deg, transparent, rgba(var(--acc-rgb), 0.95), transparent);
+  transform: translateX(-100%); animation: wcard-sweep 1.6s ease-in-out infinite;
+}
+.wcard--stopping .wcard__bar i { background: linear-gradient(90deg, transparent, var(--amber), transparent); }
+.wcard--ok .wcard__bar i, .wcard--failed .wcard__bar i, .wcard--partial .wcard__bar i,
+.wcard--stopped .wcard__bar i, .wcard--unknown .wcard__bar i {
+  animation: wcard-fill 0.6s ease-out forwards; transform: scaleX(0); transform-origin: left;
+}
+.wcard--ok .wcard__bar i { background: var(--green); }
+.wcard--failed .wcard__bar i { background: var(--red); }
+.wcard--partial .wcard__bar i { background: var(--amber); }
+.wcard--stopped .wcard__bar i, .wcard--unknown .wcard__bar i { background: var(--text-muted); }
+.wcard--still .wcard__bar i { animation: none; transform: none; }
+@keyframes wcard-sweep { to { transform: translateX(100%); } }
+@keyframes wcard-fill { to { transform: scaleX(1); } }
+
+.wcard__head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.wcard__src {
+  flex-shrink: 0; width: 24px; height: 24px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--cyan); background: var(--cyan-soft);
+}
+.wcard__src--scheduled { color: var(--needs); background: var(--needs-soft); }
+.wcard__src--chat { color: var(--text-secondary); background: var(--hover); }
+.wcard__title {
+  flex: 1; min-width: 0; margin: 0;
+  font-family: var(--font-display); font-size: 15px; font-weight: 600; letter-spacing: 0.01em;
+  color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.wcard__time { flex-shrink: 0; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.wcard__stop {
+  flex-shrink: 0; height: 24px; padding: 0 11px; border-radius: 12px;
+  border: 1px solid var(--border-light); background: transparent;
+  color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer;
+  transition: color 0.2s, border-color 0.2s, background 0.2s;
+}
+.wcard__stop:hover:not(:disabled) { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, transparent); background: color-mix(in srgb, var(--red) 8%, transparent); }
+.wcard__stop:disabled { cursor: default; color: var(--amber); border-color: color-mix(in srgb, var(--amber) 45%, transparent); }
+
+/* ── its steps ── */
+.wcard__steps { list-style: none; margin: 11px 0 0; padding: 0 0 0 2px; display: flex; flex-direction: column; gap: 7px; }
+.wstep {
+  position: relative; display: flex; align-items: flex-start; gap: 10px; min-width: 0;
+  animation: wstep-in 0.35s ease-out both;
+}
+/* The thread that joins one step's mark to the next. */
+.wstep:not(:last-child)::after {
+  content: ''; position: absolute; left: 9px; top: 21px; bottom: -8px; width: 1.5px;
+  background: linear-gradient(var(--border-light), transparent);
+}
+.wcard--still .wstep { animation: none; }
+@keyframes wstep-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
+.wstep--failed { animation: wstep-in 0.35s ease-out both, wstep-shake 0.42s 0.15s ease-in-out; }
+@keyframes wstep-shake {
+  20% { transform: translateX(-3px); } 40% { transform: translateX(3px); }
+  60% { transform: translateX(-2px); } 80% { transform: translateX(1px); }
+}
+.wstep__body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding-top: 1px; }
+.wstep__title { font-size: 13.5px; line-height: 1.35; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wstep--ok .wstep__title, .wstep--stopped .wstep__title { color: var(--text-secondary); }
+.wstep__line { font-size: 12px; color: var(--text-muted); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wstep__why { font-size: 12px; line-height: 1.4; color: var(--error); overflow-wrap: anywhere; }
+.wstep--unknown .wstep__why { color: var(--amber); }
+.wstep__ms { flex-shrink: 0; padding-top: 2px; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.wstep__stop {
+  flex-shrink: 0; width: 22px; height: 22px; margin-top: -1px; border-radius: 6px;
+  border: 1px solid transparent; background: transparent; color: var(--text-muted); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  opacity: 0.55; transition: opacity 0.2s, color 0.2s, border-color 0.2s;
+}
+.wstep__stop svg { fill: currentColor; }
+.wstep:hover .wstep__stop, .wstep__stop:focus-visible { opacity: 1; }
+.wstep__stop:hover { color: var(--red); border-color: color-mix(in srgb, var(--red) 50%, transparent); }
+
+/* ── the marks ── */
+.wmark { position: relative; flex-shrink: 0; width: 19px; height: 19px; display: inline-block; }
+.wmark svg { width: 100%; height: 100%; overflow: visible; }
+.wmark__ring { fill: none; stroke-width: 1.5; }
+.wmark__draw { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 24; stroke-dashoffset: 24; animation: wmark-draw 0.45s 0.08s ease-out forwards; }
+.wmark__fill { animation: wmark-pop 0.3s ease-out both; }
+.wcard--still .wmark__draw, .wpill .wmark__draw, .wdock .wmark__draw { animation: none; stroke-dashoffset: 0; }
+@keyframes wmark-draw { to { stroke-dashoffset: 0; } }
+@keyframes wmark-pop { from { transform: scale(0.2); opacity: 0; transform-origin: 10px 10px; } to { transform: none; opacity: 1; } }
+
+.wmark--running {
+  border-radius: 50%; border: 1.8px solid color-mix(in srgb, var(--cyan) 22%, transparent);
+  border-top-color: var(--cyan); border-right-color: var(--cyan);
+  animation: activity-spin 0.85s linear infinite;
+  box-shadow: 0 0 10px -2px rgba(var(--acc-rgb), 0.55);
+}
+.wstep--halting .wmark--running { border-top-color: var(--amber); border-right-color: var(--amber); box-shadow: none; }
+.wmark--ok .wmark__ring { stroke: color-mix(in srgb, var(--green) 55%, transparent); fill: color-mix(in srgb, var(--green) 12%, transparent); }
+.wmark--ok .wmark__draw { stroke: var(--green); }
+.wmark--failed .wmark__ring { stroke: color-mix(in srgb, var(--red) 60%, transparent); fill: color-mix(in srgb, var(--red) 12%, transparent); }
+.wmark--failed .wmark__draw { stroke: var(--red); }
+.wmark--stopped .wmark__ring { stroke: var(--border-light); }
+.wmark--stopped .wmark__fill { fill: var(--text-secondary); }
+.wmark--unknown .wmark__ring { stroke: color-mix(in srgb, var(--amber) 55%, transparent); }
+.wmark--unknown .wmark__draw { stroke: var(--amber); stroke-width: 1.7; }
+
+/* ── no step yet, waiting on him, the end ── */
+.wcard__thinking { margin: 10px 0 0; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted); }
+.wcard__dots { display: inline-flex; gap: 3px; }
+.wcard__dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--cyan); opacity: 0.35; animation: wdots 1.2s ease-in-out infinite; }
+.wcard__dots i:nth-child(2) { animation-delay: 0.15s; }
+.wcard__dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes wdots { 40% { opacity: 1; transform: translateY(-2px); } }
+
+.wcard__needs {
+  margin: 11px 0 0; padding: 7px 10px; border-radius: var(--radius-md);
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12.5px; color: var(--needs); background: var(--needs-soft); border: 1px solid var(--needs-edge);
+}
+.wcard__needs-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--needs); flex-shrink: 0;
+  animation: wneeds 1.6s ease-in-out infinite; }
+@keyframes wneeds { 0%, 100% { box-shadow: 0 0 0 0 var(--needs-edge); } 50% { box-shadow: 0 0 0 6px transparent; } }
+
+.wcard__end {
+  margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 4px;
+  font-size: 12.5px; color: var(--text-secondary);
+  animation: wstep-in 0.35s ease-out both;
+}
+.wcard--still .wcard__end { animation: none; }
+.wcard__end--ok > span { color: var(--green); }
+.wcard__end--failed > span { color: var(--error); }
+.wcard__end--partial > span { color: var(--amber); }
+.wcard__said { color: var(--text-primary); font-size: 13px; line-height: 1.45; quotes: '“' '”'; }
+
+/* ── pills: older tasks, and what Live will send next ── */
+.work-pills { display: flex; flex-wrap: wrap; gap: 6px; animation: wstep-in 0.3s ease-out both; }
+.wpill {
+  display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
+  height: 28px; padding: 0 11px 0 7px; border-radius: 14px;
+  border: 1px solid var(--border-light); background: var(--glass); backdrop-filter: blur(12px);
+  font-size: 12px; color: var(--text-secondary);
+}
+.wpill .wmark { width: 14px; height: 14px; }
+.wpill__text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.wpill__next {
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--cyan); padding: 2px 6px; border-radius: 8px; background: var(--cyan-soft);
+}
+.wpill--next { padding-left: 5px; border-style: dashed; }
+
+/* ── in the dock: one line per task ── */
+.work-dock { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: min(520px, 46vw); pointer-events: auto; }
+.wdock {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  height: 30px; padding: 0 6px 0 9px; border-radius: 15px;
+  border: 1px solid var(--border); background: var(--glass); backdrop-filter: blur(12px);
+  font-size: 12.5px; color: var(--text-secondary);
+  animation: wstep-in 0.3s ease-out both;
+}
+.wdock--leaving { animation: wcard-out 0.45s ease-in forwards; }
+.wdock .wmark { width: 14px; height: 14px; }
+.wdock__text { flex: 1 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wdock__state { flex: 0 1 auto; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.wdock__state--ok { color: var(--green); }
+.wdock__state--failed, .wdock__state--partial { color: var(--red); }
+.wdock__text b { font-weight: 500; color: var(--text-primary); }
+.wdock__trail { display: inline-flex; gap: 3px; flex-shrink: 0; }
+.wdock__pip { width: 6px; height: 6px; border-radius: 50%; background: var(--border-light); }
+.wdock__pip--ok { background: var(--green); }
+.wdock__pip--failed { background: var(--red); }
+.wdock__pip--unknown { background: var(--amber); }
+.wdock__pip--running { background: var(--cyan); animation: wneeds-acc 1.2s ease-in-out infinite; }
+@keyframes wneeds-acc { 50% { opacity: 0.35; } }
+.wdock__stop {
+  height: 22px; padding: 0 9px; border: none; border-radius: 11px;
+  background: var(--hover); color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer;
+}
+.wdock__stop:hover:not(:disabled) { color: var(--red); }
+.wdock--needs { border-color: var(--needs-edge); }
+.wdock--needs .wcard__needs-dot { margin: 0 3px; }
+.wdock__state--needs { color: var(--needs); flex-shrink: 0; }
+
+/* The console's Activity tab: finished cards, still. */
+.console__work {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; margin-bottom: 10px;
+  font: 400 13px/1.45 var(--font-body);
+}
+.console__work .wcard { padding: 10px 12px 10px 14px; }
+.console__work .wcard__title { font-size: 13.5px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wcard, .wcard--leaving, .wstep, .wstep--failed, .wcard__end, .work-pills, .wdock, .wdock--leaving { animation: none; }
+  .wcard--leaving, .wdock--leaving { opacity: 0; }
+  .wcard__bar i { animation: none; transform: none; opacity: 0.6; }
+  .wmark__draw { animation: none; stroke-dashoffset: 0; }
+  .wmark--running { animation-duration: 2.4s; }
+  .wcard__dots i, .wcard__needs-dot, .wdock__pip--running { animation: none; opacity: 1; }
+}

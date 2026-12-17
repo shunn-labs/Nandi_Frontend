@@ -61,9 +61,9 @@ The **LIVE** button in the top bar turns on Nandi Live. Live runs inside this pa
 desktop app; no PC service is needed.
 - Live starts **asleep**, like the phone and the Pi: only the "hey Nandi" model listens, inside this page.
   Nothing is sent anywhere and nothing costs while it sleeps.
-- **"Hey Nandi"** (or the panel's **Wake**) wakes it, with a short chime. The last 2 s before the wake word go to
+- **"Hey Nandi"** (or a tap on the globe) wakes it, with a short chime. The last 2 s before the wake word go to
   Live too, so "Hey Nandi, lights off" works in one breath.
-- **"Nandi, so jao"**, **"Nandi, bye bye"**, "Nandi, you can sleep now" (or the panel's **Sleep**) put it back to
+- **"Nandi, so jao"**, **"Nandi, bye bye"**, "Nandi, you can sleep now" (or a tap on the globe) put it back to
   sleep at once, with a saved goodnight line and a chime. If only the judge thinks you meant sleep, Nandi asks
   first ("Sir, क्या मैं सो जाऊँ?"); "haan" sleeps, anything else keeps it awake.
 - Awake, Live listens through this page's mic, all the time, and works out which lines are meant for Nandi.
@@ -105,17 +105,36 @@ press it again to stop.
 - After a reload while Live was on, Live starts again by itself if the page may play sound. If it may not
   yet, it shows "Tap anywhere to resume Live".
 - Only one page drives Live at a time. Pressing LIVE in a second tab follows the first one: it shows what Live
-  hears, and its Wake, Sleep, Stop all, Off and Check echo reach the page that drives it.
+  hears (the captions and the Transcript), and its globe tap (wake, sleep), Off and Check echo reach the page
+  that drives it.
 - Off stops the mic, the voice and the transcriber at once. Commands not yet sent to the brain are dropped.
   One the brain is already running finishes and shows on screen, but is never spoken, not even after Live is
   on again.
 
-**The panel** (top left) shows each heard line as "for Nandi", "ignored" or "skipped", what Nandi said, and
-the tasks with their status. Asleep, it says so ("Asleep", and "nothing is sent until you say “Hey Nandi”"),
-and the top bar's LIVE dot is hollow. **Wake** / **Sleep** do what the words do; **Stop all** stops every task; **Off** turns Live off.
-A speed line shows the medians of the last commands: from the end of your line to the brain, the brain's
-work, and from its result to Nandi speaking.
+**On the screen** there is no Live panel: the globe is Live's light and switch.
+- A thin ring and a dot round the globe are green while Live is awake, red while it is asleep (the top bar's
+  LIVE dot is hollow then) and amber while it starts. Tapping the globe wakes Live or puts it to sleep, as
+  "hey Nandi" and "Nandi, so jao" do. LIVE in the top bar turns it on and off.
+- The captions show two lines only: your words (live while you speak) and what Nandi last said. They fade
+  about 4 s after the last change.
+- The console's **Transcript** tab keeps everything Live heard, with how it took each line ("for Nandi",
+  "ignored", "skipped"), and everything Nandi said, next to the chat.
+- What the brain does for each command shows as a task card (below). "Nandi, ruko" still stops everything.
 Tasks given before Live fell asleep still finish, and their results are told in the brain's own words.
+
+**Task cards.** A brain that sends them (Nandi_Brain_Server `manager/work.py`) shows each task as a card
+while it runs: a command said to Live, typed, or a scheduled run.
+- **Steps:** each tool call is a step. It shows a turning ring while it runs, a ✓ that draws itself when it
+  worked, a ✗ with the reason when it failed, and ■ when stopped.
+- **Stop:** **Stop** on the card stops the whole task. The small ■ on a running step stops only that step,
+  and a phone or PC task also gets the device's own stop.
+- **Folding away:** a card folds away 4 s after it ends (10 s after a failure). It stays in the console's
+  **Activity** tab.
+- **Layout:** while cards show, the globe moves aside (left; on a phone, above them). Up to three cards
+  show. Older running tasks, and commands Live has not sent yet ("Next"), are pills under them. With windows
+  on the stage, each task is one line in the dock.
+- **Waiting on you:** a task that waits on an Allow card says so. With Live awake, it tells you what to say.
+- **An older brain** sends no task cards: the old job pill shows instead.
 - While Live is on, voice mode and the mic in the chat bar wait, and replies are shown but not read out.
   Nandi has one voice and one ear.
 - An Allow/Deny card for Live's task is passed on to Live, so Nandi says once that she needs your OK.
@@ -149,7 +168,9 @@ Tasks given before Live fell asleep still finish, and their results are told in 
 - `src/lib/live/pack/conversation-pack.json`: every number, word list and instruction Live uses. After editing
   it run `node scripts/live-pack-stamp.mjs` (a pack edited without its new stamp fails the tests).
 - `src/lib/live/web/`: the browser parts and the engine.
-- `src/components/LiveSettings.jsx` and `LivePanel.jsx`.
+- `src/components/LiveSettings.jsx`; the globe's light and tap (`Core.jsx`, `src/lib/globe.js`); the captions
+  (`Captions.jsx`); the task cards (`WorkStack.jsx`, `src/lib/work.js`); Live's lines in the Transcript
+  (`src/lib/liveLog.js`).
 - Tests run with `npm test`; none of them need a browser, the network or keys.
 
 ### The Live lab (dev only)

@@ -206,7 +206,7 @@ export class RemoteEngine {
       await this.connect(s)
       this.check(s)
       s.tokenTimer = this.deps.setRepeat(() => this.refreshToken(s), TOKEN_EVERY_MS)
-      if (!s.wake) this.notice(`The wake word model couldn't load (${s.wakeWhy || 'unknown'}): wake Nandi with the Wake button.`)
+      if (!s.wake) this.notice(`The wake word model couldn't load (${s.wakeWhy || 'unknown'}): tap the globe to wake Nandi.`)
       return { ok: true }
     } catch (e) {
       const stopped = s.closed

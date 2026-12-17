@@ -456,7 +456,7 @@ export function createLiveClient({
     async echoCheck() {
       if (role === 'follower') {
         post({ t: 'echo_check' })
-        return { text: 'Asked the page that drives Live: its result shows in the Live panel.' }
+        return { text: 'Asked the page that drives Live: its result shows on that page.' }
       }
       if (role !== 'driver' || !engine) return { error: 'Turn Live on first.' }
       try {
