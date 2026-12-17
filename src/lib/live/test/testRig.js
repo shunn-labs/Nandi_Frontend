@@ -271,7 +271,8 @@ export function brainMode(s, m, clock, report = 'Sir, the lights are off.') {
     onFinished: (t) => rep.add(t), clock: () => clock.t, scheduler: s.sched,
   })
   rep = new Reporter({ voice: () => m.voice, judge: () => m.judge, tasks: tl, timing: pack.brain.timing,
-    needsYouText: pack.brain.needsYou, clock: () => clock.t, signal: s.signal, onError: s.onError })
+    needsYouText: pack.brain.needsYou, clock: () => clock.t, signal: s.signal, onError: s.onError,
+    verbatimMaxWords: pack.brain.reportVerbatimMaxWords })
   rep.enabled = true
   const link = new FakeLink()
   tl.setLink(link)

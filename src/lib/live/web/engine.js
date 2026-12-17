@@ -174,6 +174,7 @@ export class LiveEngine {
       voice: () => (this.session ? this.session.voice : null), judge: () => (this.session ? this.session.judge : null),
       tasks: this.taskList, timing: pack.brain.timing, needsYouText: pack.brain.needsYou, clock,
       signal: this.root.signal, onError, onTold: batch => this.spoken(batch), ownerName: () => this.keys.value.name,
+      verbatimMaxWords: pack.brain.reportVerbatimMaxWords,
     })
     this.link = null
     if (brain) {
