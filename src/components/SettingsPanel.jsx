@@ -6,30 +6,14 @@ import {
   getAudioBaseOverride,
   setAudioBaseOverride,
 } from '../lib/endpoints.js'
-import {
-  VOICE_LANGUAGES,
-  WAKE_SENSITIVITIES,
-  FOLLOWUP_CHOICES,
-  getVoiceDuplex,
-  getVoiceLang,
-  setVoiceDuplex,
-  setVoiceLang,
-  getWakeEnabled,
-  setWakeEnabled,
-  getWakeSensitivity,
-  setWakeSensitivity,
-  getFollowupSeconds,
-  setFollowupSeconds,
-  getBeepsEnabled,
-  setBeepsEnabled,
-} from '../lib/voicePrefs.js'
+import { VOICE_LANGUAGES, getVoiceLang, setVoiceLang } from '../lib/voicePrefs.js'
 import { watchPermission, requestMediaAccess } from '../lib/mediaPermission.js'
-import { playBeep } from '../lib/beeps.js'
 import { THEMES, SCHEMES } from '../lib/themes.js'
 import { isSoundEnabled, setSoundEnabled, playChime } from '../lib/chime.js'
 import { AMBIENT_CHOICES } from '../lib/uiPrefs.js'
 import { isDesktop, desktop, canOpenDesktopSettings, openDesktopSettings, talkShortcut } from '../lib/desktop.js'
 import LiveSettings from './LiveSettings.jsx'
+import VoiceIdSettings from './VoiceIdSettings.jsx'
 
 const PERM_LABEL = { granted: 'allowed ✓', prompt: 'not yet', denied: 'blocked', unknown: '—', unavailable: 'unavailable' }
 // The desktop app's talk key (desktop app 0.3 and later), as it registered it.
@@ -72,36 +56,27 @@ export function Toggle({ value, onChange, label, disabled = false }) {
 /**
  * Settings.
  *
- * `ttsEnabled` and `showLogs` are owned by ChatView and passed in, they are not
- * local state here. Both used to be read from localStorage once, when this
- * panel mounted, and written back on change — which meant:
- *
- *   - "Auto-speak responses" and the speaker button in the input bar each kept
- *     their own copy. Turning TTS off here left the speaker button lit and
- *     still captioned "TTS enabled", because ChatView had read the value at ITS
- *     mount and never heard about the change.
- *   - "Show activity logs" wrote a key that nothing in the app ever read, so
- *     the toggle moved and nothing happened.
- *
- * One owner per setting removes both.
+ * `showLogs` is owned by ChatView and passed in, it is not local state here
+ * (it used to be read from localStorage once, when this panel mounted, and
+ * written to a key nothing read: the toggle moved and nothing happened).
  *
  * `theme` (accent) and `scheme` (light / dark) are owned by ChatView too: the menu, the command palette and the T key
- * change it as well. So is `ambientDelay`: ChatView's idle timer reads it. So are `speakFirst` ("Nandi may speak
- * first") and `voiceKeep` ("Keep voice mode on"): ChatView acts on both, and the brain can change them (ui_set).
- * `onWakeChange` tells ChatView when the wake word is switched, because keeping voice mode on depends on it.
+ * change it as well. So is `ambientDelay`: ChatView's idle timer reads it.
  *
  * `focus` = 'live': the Live button opened Settings because a key is missing (the Live section scrolls into view).
  *
  * `autoSend` stays local: ChatInput reads the key at the moment it needs it, so
  * there is no second copy to fall out of step. The voice settings (language,
- * barge-in, audio server) work the same way: they are read when a request or
- * a voice session starts, so a change applies to the next one.
+ * audio server) work the same way: they are read when a request starts, so a
+ * change applies to the next one.
+ *
+ * Voice on this page is Live (its own section) and the Talk button, whose
+ * answers are read out; typed messages are answered in text, and Nandi never
+ * speaks first here. So there is no "Auto-speak" or "Nandi may speak first" any more.
  */
 export default function SettingsPanel({
   onClose,
   onLogout,
-  ttsEnabled,
-  onTtsChange,
   showLogs,
   onShowLogsChange,
   theme,
@@ -111,11 +86,6 @@ export default function SettingsPanel({
   onOpenAudioStreams,
   ambientDelay,
   onAmbientDelayChange,
-  speakFirst,
-  onSpeakFirstChange,
-  voiceKeep,
-  onVoiceKeepChange,
-  onWakeChange,
   focus = '',
   live = null,
 }) {
@@ -123,14 +93,9 @@ export default function SettingsPanel({
     return localStorage.getItem('nandi_auto_send_stt') !== 'false'
   })
   const [voiceLang, setVoiceLangValue] = useState(getVoiceLang)
-  const [bargeIn, setBargeIn] = useState(() => getVoiceDuplex() === 'full')
   const [audioBase, setAudioBase] = useState(AUDIO_BASE)
   const [audioDraft, setAudioDraft] = useState(getAudioBaseOverride)
   const [audioError, setAudioError] = useState('')
-  const [wakeOn, setWakeOn] = useState(getWakeEnabled)
-  const [wakeSens, setWakeSens] = useState(getWakeSensitivity)
-  const [followup, setFollowup] = useState(getFollowupSeconds)
-  const [beeps, setBeeps] = useState(getBeepsEnabled)
   const [micPerm, setMicPerm] = useState('unknown')
   const [camPerm, setCamPerm] = useState('unknown')
   const [asking, setAsking] = useState(false)
@@ -159,11 +124,6 @@ export default function SettingsPanel({
   const changeVoiceLang = (e) => {
     setVoiceLang(e.target.value)
     setVoiceLangValue(getVoiceLang())
-  }
-
-  const changeBargeIn = (next) => {
-    setVoiceDuplex(next ? 'full' : 'half')
-    setBargeIn(next)
   }
 
   const applyAudioBase = (value) => {
@@ -240,24 +200,13 @@ export default function SettingsPanel({
           <div>
             <div className="settings-section__label">Voice</div>
             <div className="settings-row">
-              <span className="settings-row__label">Auto-speak responses</span>
-              <Toggle value={ttsEnabled} onChange={onTtsChange} />
-            </div>
-            {onSpeakFirstChange && (
-              <div className="settings-row">
-                <span className="settings-row__label">
-                  Nandi may speak first
-                  <span className="settings-row__hint">
-                    A reminder or an alert is read aloud on this device when you are at it,
-                    also with auto-speak off. Off: Nandi never chooses this device to speak first.
-                    With auto-speak on, notifications from a brain that does not choose a device are still read here.
-                  </span>
+              <span className="settings-row__label">
+                Auto-send after speech
+                <span className="settings-row__hint">
+                  The Talk button (or hold Space): once your voice passes the Voice ID check, your words go at once
+                  and Nandi reads the answer aloud. Off: they wait in the box and go as a typed message, answered in text.
                 </span>
-                <Toggle value={!!speakFirst} onChange={onSpeakFirstChange} label="Nandi may speak first" />
-              </div>
-            )}
-            <div className="settings-row">
-              <span className="settings-row__label">Auto-send after speech</span>
+              </span>
               <Toggle value={autoSend} onChange={setAutoSend} />
             </div>
             <div className="settings-row">
@@ -275,75 +224,6 @@ export default function SettingsPanel({
                 {VOICE_LANGUAGES.map(l => <option key={l.value} value={l.value}>{l.label}</option>)}
               </select>
             </div>
-            {/* Voice mode's own rows: the desktop app has no voice mode (Live and the globe instead). */}
-            {!isDesktop && (
-              <div className="settings-row">
-                <span className="settings-row__label">
-                  Wake word “Hey Nandi”
-                  <span className="settings-row__hint">
-                    In voice mode (Ctrl+H) Nandi sleeps until you say “Hey Nandi” or “Hi Nandi”,
-                    like the Raspberry Pi. Off: she always listens while voice mode is on.
-                  </span>
-                </span>
-                <Toggle value={wakeOn} onChange={(v) => { setWakeEnabled(v); setWakeOn(v); onWakeChange?.(v) }} label="Wake word" />
-              </div>
-            )}
-            {!isDesktop && onVoiceKeepChange && (
-              <div className="settings-row">
-                <span className="settings-row__label">
-                  Keep voice mode on
-                  <span className="settings-row__hint">
-                    {!wakeOn ? 'Needs the wake word “Hey Nandi” above: switch that on first.'
-                      : voiceKeep && micPerm !== 'granted'
-                        ? 'Starts by itself once the microphone is allowed for this site (below).'
-                        : 'Listens for “Hey Nandi” whenever this page is open and visible, without Ctrl+H. Asleep, the chat bar stays.'}
-                  </span>
-                </span>
-                <Toggle value={!!voiceKeep && wakeOn} onChange={onVoiceKeepChange} label="Keep voice mode on" disabled={!wakeOn} />
-              </div>
-            )}
-            {!isDesktop && wakeOn && (
-              <>
-                <div className="settings-row">
-                  <label className="settings-row__label" htmlFor="settings-wake-sens">
-                    Wake sensitivity
-                    <span className="settings-row__hint">Raise it if she misses you; lower it if she wakes by herself.</span>
-                  </label>
-                  <select id="settings-wake-sens" className="settings-select" value={wakeSens}
-                    onChange={(e) => { setWakeSensitivity(e.target.value); setWakeSens(getWakeSensitivity()) }}>
-                    {WAKE_SENSITIVITIES.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </div>
-                <div className="settings-row">
-                  <label className="settings-row__label" htmlFor="settings-followup">
-                    Follow-up time
-                    <span className="settings-row__hint">After she answers, keep talking without “Hey Nandi”.</span>
-                  </label>
-                  <select id="settings-followup" className="settings-select" value={followup}
-                    onChange={(e) => { setFollowupSeconds(e.target.value); setFollowup(getFollowupSeconds()) }}>
-                    {FOLLOWUP_CHOICES.map(n => <option key={n} value={n}>{n ? `${n} s` : 'None'}</option>)}
-                  </select>
-                </div>
-                <div className="settings-row">
-                  <span className="settings-row__label">Wake / sleep beeps</span>
-                  <Toggle value={beeps} onChange={(v) => { setBeepsEnabled(v); setBeeps(v); if (v) playBeep('wake') }}
-                    label="Wake and sleep beeps" />
-                </div>
-              </>
-            )}
-            {!isDesktop && !wakeOn && (
-              <div className="settings-row">
-                <span className="settings-row__label">
-                  Barge-in
-                  <span className="settings-row__hint">
-                    Talk over Nandi to interrupt her. Turn off if your speaker is
-                    loud enough for her to interrupt herself. (With the wake word on,
-                    only “Hey Nandi” interrupts her.)
-                  </span>
-                </span>
-                <Toggle value={bargeIn} onChange={changeBargeIn} label="Barge-in" />
-              </div>
-            )}
             <div className="settings-row settings-row--stack">
               <span className="settings-row__label">
                 Microphone &amp; camera access
@@ -374,7 +254,7 @@ export default function SettingsPanel({
               <label className="settings-row__label" htmlFor="settings-audio-base">
                 Audio server
                 <span className="settings-row__hint">
-                  Speech, voice mode and live audio. Applies to the next request or voice session.
+                  Speech, Live and live audio. Applies to the next request, or the next time Live starts.
                 </span>
               </label>
               <div className="settings-url">
@@ -407,6 +287,9 @@ export default function SettingsPanel({
 
           {/* Nandi Live: the owner's own keys (every platform) */}
           <LiveSettings focus={focus === 'live'} live={live} />
+
+          {/* Voice ID: the owner's voiceprint on the voice server (hidden where it has none) */}
+          <VoiceIdSettings />
 
           {/* Appearance */}
           <div>

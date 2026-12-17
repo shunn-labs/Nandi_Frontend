@@ -97,14 +97,18 @@ export function liveData(fields = {}) {
 
 // ── the shapes ──────────────────────────────────────────────────────────
 
-/** One committed sentence from the transcriber. Times are the Live clock's seconds. */
+/**
+ * One committed sentence from the transcriber. Times are the Live clock's seconds. audio: the
+ * stretch's 16 kHz PCM (Int16Array) when the ears keep it for voice ID (spec L-011), else null.
+ */
 export class HeardLine {
-  constructor(text, lang, started, ended, sttMs) {
+  constructor(text, lang, started, ended, sttMs, audio = null) {
     this.text = text
     this.lang = lang
     this.started = started
     this.ended = ended
     this.sttMs = sttMs
+    this.audio = audio
   }
 }
 

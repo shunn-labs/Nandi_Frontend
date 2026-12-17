@@ -6,10 +6,17 @@
 // recording mid-sentence (1.6 s of quiet, even before the first word). The
 // user decides when they are done — the mic button again, or letting go of
 // Space. A long safety cap still ends a recording someone forgot about.
+//
+// Every recording is checked against the owner's voiceprint on the speech
+// server before it is transcribed (`check_voice`). The microphone is opened
+// with the same settings the voiceprint was made with (Voice ID in Settings,
+// lib/voiceId.js), and its name goes along, so the server compares it with the
+// voiceprint of that microphone.
 
 import { AUDIO_BASE } from './endpoints.js'
 import { audioNetworkError, audioResponseError, authHeaders } from './audioApi.js'
 import { getVoiceLang } from './voicePrefs.js'
+import { VOICE_ID_MIC, micSlug } from './voiceId.js'
 
 export const MAX_RECORD_MS = 10 * 60 * 1000   // a forgotten mic stops after 10 minutes
 
@@ -78,8 +85,10 @@ export function startRecording(onVolume, { onStop, maxMs = MAX_RECORD_MS } = {})
     rejectRecording = reject
 
     try {
-      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      mediaStream = await navigator.mediaDevices.getUserMedia(VOICE_ID_MIC)
       opening = false
+      // Which microphone this is, for the voice check (read now: the tracks are stopped before it is sent).
+      const micLabel = mediaStream.getAudioTracks?.()[0]?.label || ''
       if (pendingStop) {
         // Released before the mic was even open: nothing was said.
         cleanup()
@@ -117,7 +126,7 @@ export function startRecording(onVolume, { onStop, maxMs = MAX_RECORD_MS } = {})
 
         onStop?.()
         try {
-          const text = await transcribe(blob)
+          const text = await transcribe(blob, { micLabel })
           resolveRecording?.(text)
         } catch (err) {
           // Was `resolve('')`, which is the same value used for "you didn't
@@ -183,15 +192,23 @@ function cleanup() {
 
 // ── Transcribe on the Nandi Audio Server ─────────────────
 // POST {AUDIO_BASE}/v1/stt, multipart field `file` (any format: the server
-// decodes webm/opus, ogg, mp4… itself) plus the voice language from Settings
-// → { text, language, engine, duration }. The brain's old /api/stt is gone.
+// decodes webm/opus, ogg, mp4… itself) plus the voice language from Settings,
+// `check_voice=1` (check the owner's voiceprint first) and `mic` (this
+// microphone's name, as Voice ID names it; left out when the browser gives no
+// name) → { text, language, engine, duration }. The brain's old /api/stt is gone.
+//
+// Not the owner's voice: 403 with {"detail": {"message": "Not authorized: …",
+// "voice": {…}}}. Its message is shown as is and nothing is sent to Nandi.
 //
 // Failures throw an Error whose `userMessage` is a sentence ChatInput can show
 // as is — "the session expired" and "the speech service is down" need
 // different things from the user, and a bare "STT failed: 401" said neither.
 
+export const NOT_YOUR_VOICE = "Not authorized: that didn't sound like your voice."
+
 const STT_MESSAGES = {
   401: 'Your session has expired — sign in again to use the microphone.',
+  403: (detail) => detail || NOT_YOUR_VOICE,      // the server's own sentence
   413: 'That recording is too long to transcribe.',
   400: 'The recording could not be decoded. Try again.',
   503: 'Speech recognition is unavailable right now. Try again in a moment.',
@@ -203,7 +220,12 @@ function recordingName(type) {
   return 'recording.webm'
 }
 
-export async function transcribe(blob) {
+/**
+ * The recording's words, '' when nothing was said. Throws (with `userMessage`)
+ * when it fails, or when the voice is not the owner's (status 403).
+ *   options.micLabel  the microphone's name (its track label), for the voice check
+ */
+export async function transcribe(blob, { micLabel = '' } = {}) {
   if (!localStorage.getItem('user_token')) {
     throw Object.assign(new Error('Not signed in'), { userMessage: 'Sign in to use the microphone.' })
   }
@@ -211,6 +233,8 @@ export async function transcribe(blob) {
   const form = new FormData()
   form.append('file', blob, recordingName(blob.type))
   form.append('language', getVoiceLang())
+  form.append('check_voice', '1')
+  if (micLabel) form.append('mic', micSlug(micLabel))
 
   let res
   try {

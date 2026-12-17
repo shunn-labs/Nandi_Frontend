@@ -27,9 +27,9 @@
 //  can_speak then means only "this device can play sound now" (a busy device
 //  is still a candidate: the brain sees `voice` and the talk waits):
 //
-//    speak_on    the Speak switch ("Nandi may speak first")
-//    listen_on   the Listen switch (voice mode / the wake word on, not muted;
-//                the desktop app: listening not paused)
+//    speak_on    the Speak switch: always off on this page (below)
+//    listen_on   the Listen switch (always off now: this page has no listening
+//                window of its own; Live is a client of its own)
 //    dnd         Do Not Disturb or a call (the desktop app); a browser says false
 //
 //  An older brain ignores all of it: unknown register fields, unknown frame type.
@@ -37,7 +37,12 @@
 // ═══════════════════════════════════════════════════════════
 
 import { isDesktop, windowState, onWindowState } from './desktop.js'
-import { getSpeakFirst } from './voicePrefs.js'
+
+// This page never speaks first (the owner's choice): Nandi's voices here are
+// Live and the answer to a Talk-button turn. So the brain always hears
+// can_speak:false (speak_on:false in talk mode) and picks another device to
+// say an alert or start a talk.
+const SPEAK_FIRST = false
 
 const FEATURES = ['presence', 'speak_flag', 'talk', 'wake_claim']
 // A change in one of these sends a frame. Never last_input_s on its own.
@@ -168,11 +173,11 @@ function current() {
     // conversation here is awake: an alert would only wait (and might never be
     // said), so the brain looks elsewhere.
     can_speak: talkOn ? playable
-      : getSpeakFirst() && playable && !app.hold && (isDesktop || userActive() === true),
+      : SPEAK_FIRST && playable && !app.hold && (isDesktop || userActive() === true),
     can_listen: app.can_listen,
   }
   if (talkOn) {
-    now.speak_on = getSpeakFirst()
+    now.speak_on = SPEAK_FIRST
     now.listen_on = app.listen_on
     now.dnd = app.dnd
   }
@@ -256,7 +261,7 @@ export function talkMode() {
   return talkOn
 }
 
-/** Something this frame depends on changed elsewhere (the "Nandi may speak first" switch). */
+/** Something this frame depends on changed elsewhere. */
 export function refreshPresence() {
   guard(check)
 }

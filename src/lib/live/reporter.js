@@ -9,12 +9,16 @@
 //    - the newest result is at least report_batch_s old, so results that finish together are
 //      told together (only while another task still waits or runs: with nothing else open, no
 //      other result can come, so it is told without that wait: spec L-004);
+//    - results that worked wait while another of his tasks is still open, up to report_hold_open_s
+//      after the first of them finished, so a second task given meanwhile is told with them
+//      (a failure or an Allow card never waits for that);
 //    - after a report has waited report_patience_s (a TV that never stops), a
 //      report_short_gap_s pause is enough.
 //
 //  What it says:
-//    one result with the brain's own spoken line → that line, exactly as the brain said it
-//    several results, or a failure             → one Haiku call writes a single short report
+//    one result with a short spoken line from the brain (at most report_verbatim_max_words)
+//                                               → that line, exactly as the brain said it
+//    a longer line, several results, or a failure → one Haiku call writes a single short report
 //    "status?"                                  → told at once: what finished, runs and waits
 //
 //  Talked over: the same results are told once more at your next pause. "ruko": dropped (they
@@ -32,7 +36,10 @@ import { RUNNING } from './tasks.js'
 import { liveData } from './types.js'
 
 export class Reporter {
-  constructor({ voice, judge, tasks, timing, needsYouText, clock, signal, onError, onTold = () => {}, ownerName = () => '' }) {
+  constructor({ voice, judge, tasks, timing, needsYouText, clock, signal, onError, onTold = () => {}, ownerName = () => '',
+    verbatimMaxWords = Number.MAX_SAFE_INTEGER }) {
+    /** One result whose brain line has at most this many words is said as the brain said it. */
+    this.verbatimMaxWords = verbatimMaxWords
     /** () → what Nandi calls the owner ('' = not set): the report may use it now and then. */
     this.ownerName = ownerName
     this.voice = voice
@@ -97,6 +104,7 @@ export class Reporter {
     if (v == null) return false
     if (this.busy || v.speaking || userTalking || hold) return false
     if (this.box.length && !this.notes.length && now - this.lastAdd < this.timing.reportBatchS && this.tasks.hasOpen()) return false
+    if (!this.notes.length && this.box.every(Reporter.calm) && this.tasks.hasOpen() && now - this.since < (this.timing.reportHoldOpenS ?? 0)) return false
     const waited = now - this.since
     const need = waited >= this.timing.reportPatienceS ? this.timing.reportShortGapS : this.timing.reportQuietS
     return now - lastUserEnd >= need
@@ -155,8 +163,9 @@ export class Reporter {
   }
 
   async compose(batch, lang, asked, signal) {
-    if (!asked && batch.length === 1 && (batch[0].status === 'done' || batch[0].status === 'partial') && batch[0].answer) {
-      return batch[0].answer                             // the brain's own words
+    if (!asked && batch.length === 1 && (batch[0].status === 'done' || batch[0].status === 'partial') && batch[0].answer &&
+        Reporter.words(batch[0].answer) <= this.verbatimMaxWords) {
+      return batch[0].answer                             // the brain's own words, short enough
     }
     if (this.asleep) return Reporter.plain(batch, lang)
     const running = this.tasks.tasks.filter(t => RUNNING.has(t.status)).map(t => t.text)
@@ -173,6 +182,15 @@ export class Reporter {
     const j = this.judge()
     const said = j ? await j.report(facts, signal) : null
     return said || Reporter.fallback(batch, lang, asked, running.length + waiting.length)    // Python's `said or …`
+  }
+
+  /** A result that can wait for the others: it worked (or he cancelled it); a failure never waits. */
+  static calm(t) {
+    return t.status === 'done' || t.status === 'partial' || t.status === 'cancelled'
+  }
+
+  static words(text) {
+    return String(text ?? '').trim().split(/\s+/).filter(Boolean).length
   }
 
   static langKey(lang) {

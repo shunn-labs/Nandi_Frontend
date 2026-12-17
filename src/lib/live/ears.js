@@ -22,6 +22,10 @@
 //  The session factory is injected (the browser's WebSocket adapter; tests use
 //  a fake): sessionFactory(multilang, onMessage) → { connectMs, isClosed,
 //  open(), send(bytes), commit(), close() } (see README.md).
+//
+//  keepAudio (spec L-011, voice ID): each stretch's frames, pre-roll included,
+//  are kept (at most MAX_LINE_AUDIO_S) and handed over with its line as
+//  line.audio, so the voice can be checked. Off unless a voice check is wired.
 // ═══════════════════════════════════════════════════════════
 
 import { pyStrip } from './pyfmt.js'
@@ -71,6 +75,17 @@ export function pcmFromBytes(bytes) {
   return out
 }
 
+/** Int16Array frames → one Int16Array of n samples. */
+function joinSamples(frames, n) {
+  const out = new Int16Array(n)
+  let at = 0
+  for (const f of frames) {
+    out.set(f, at)
+    at += f.length
+  }
+  return out
+}
+
 function joinFrames(frames) {
   let n = 0
   for (const f of frames) n += f.length
@@ -110,8 +125,12 @@ export const ScribeProtocol = {
   },
 }
 
+/** The longest stretch kept for voice ID (the voice server takes at most 15 s). */
+export const MAX_LINE_AUDIO_S = 15
+
 export class LiveEars {
-  constructor({ meter, timing, onPartial, onLine, onNotice, clock, sessionFactory, scheduler, signal, onError }) {
+  constructor({ meter, timing, onPartial, onLine, onNotice, clock, sessionFactory, scheduler, signal, onError,
+    keepAudio = false, micRate = 16000 }) {
     if (!scheduler) throw new Error('LiveEars needs the scheduler that the page pumps')
     this.meter = meter
     this.timing = timing
@@ -132,6 +151,25 @@ export class LiveEars {
     this.linger = null
     this.task = null
     this.failures = 0
+    this.keepAudio = keepAudio
+    this.maxAudioSamples = MAX_LINE_AUDIO_S * micRate
+    /** The open stretch's frames (keepAudio), and how many samples they hold. */
+    this.kept = []
+    this.keptSamples = 0
+  }
+
+  /** keepAudio: the open stretch's frames, up to MAX_LINE_AUDIO_S. */
+  keep(frames, fresh = false) {
+    if (!this.keepAudio) return
+    if (fresh) {
+      this.kept = []
+      this.keptSamples = 0
+    }
+    for (const f of frames) {
+      if (this.keptSamples + f.length > this.maxAudioSamples) break
+      this.kept.push(f)
+      this.keptSamples += f.length
+    }
   }
 
   /** Called for every gate result. */
@@ -159,6 +197,8 @@ export class LiveEars {
     this.linger = null
     this.queue.clear()                                          // dropped
     this.pending.length = 0
+    this.kept = []
+    this.keptSamples = 0
     await this.dropSession()
   }
 
@@ -167,9 +207,13 @@ export class LiveEars {
       const item = await this.queue.receiveOrNull(signal)
       if (item === null) return
       try {
-        if (item.kind === 'start') await this.onStart(item.t, item.frames, signal)
-        else if (item.kind === 'audio') await this.sendFrames(item.frames)
-        else await this.onEnd(item.t)
+        if (item.kind === 'start') {
+          this.keep(item.frames, true)
+          await this.onStart(item.t, item.frames, signal)
+        } else if (item.kind === 'audio') {
+          this.keep(item.frames)
+          await this.sendFrames(item.frames)
+        } else await this.onEnd(item.t)
       } catch (e) {
         if (isCancel(e)) throw e
         this.failures++
@@ -237,7 +281,10 @@ export class LiveEars {
       this.meter.sttSent(chunk.length)
     }
     await s.commit()
-    this.pending.push({ started: this.stretchStarted, ended: t, committed: this.clock() })
+    const audio = this.keepAudio && this.kept.length ? joinSamples(this.kept, this.keptSamples) : null
+    this.kept = []
+    this.keptSamples = 0
+    this.pending.push({ started: this.stretchStarted, ended: t, committed: this.clock(), audio })
     this.linger = launch(sig => this.closeLater(sig), { signal: this.signal, onError: this.onError })
   }
 
@@ -270,7 +317,8 @@ export class LiveEars {
       const now = this.clock()
       const p = this.pending.shift() ?? { started: now, ended: now, committed: now }
       if (text) {
-        const line = new HeardLine(text, str(msg, 'language_code'), p.started, p.ended, (this.clock() - p.committed) * 1000)
+        const line = new HeardLine(text, str(msg, 'language_code'), p.started, p.ended, (this.clock() - p.committed) * 1000,
+          p.audio ?? null)
         this.meter.sttFinal(line.sttMs)
         this.onLine(line)
       }

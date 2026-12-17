@@ -57,6 +57,9 @@ import { JudgeContext, liveData } from './types.js'
 
 export const LiveMode = Object.freeze({ IDLE: 'idle', TALKING: 'talking', DICTATION: 'dictation', BUSY: 'busy' })
 
+/** Voice ID's timings for a pack older than v8 (spec L-011). */
+export const VOICE_ID_DEFAULTS = Object.freeze({ followS: 20, refuseEveryS: 60, minSpeechS: 1.0 })
+
 /**
  * What the brain is told when a dictation ends (spec L-010). His own opening words come first, so a
  * long command that was taken for dictation ("add these to my pending task sheet: …") is still done
@@ -162,6 +165,14 @@ export class Conductor {
     this.wakeSkipUntil = 0
     /** Lines decided, by who they were for (the wake log asks "was anything for Nandi?"). */
     this.counts = {}
+    // voice ID (spec L-011): set by a build that checks each line's voice (Live on the voice server);
+    // null = every line counts as the owner's, as before
+    /** { check(line, signal) → Promise<{ verdict: owner | other | short | unknown, score }> } */
+    this.voiceGate = null
+    this.vid = pack.voiceId ?? VOICE_ID_DEFAULTS
+    /** When the owner's voice was last confirmed, and when Nandi last said she takes only his commands. */
+    this.ownerHeardAt = -1e9
+    this.refusedAt = -1e9
   }
 
   // ── inputs ──────────────────────────────────────────────────────────
@@ -370,6 +381,7 @@ export class Conductor {
       this.meter.add('echo_dropped')
       return this.done(rec, 'echo', "Nandi's own voice", 'rule')
     }
+    const voiceCheck = this.checkVoice(line, signal)              // spec L-011: starts now, awaited only before acting
 
     const sl = this.sleeper
     if (sl != null) {                                            // a device that can sleep
@@ -410,6 +422,16 @@ export class Conductor {
     if (stop && named && this.workOpen) {                        // brain mode: "Nandi, ruko" while tasks run
       await this.stopAll(true)
       return this.done(rec, 'nandi', 'cancel', 'rule')
+    }
+
+    // spec L-011: past the stop and sleep words (anyone may say those), only the owner's voice acts
+    if (voiceCheck != null) {
+      const who = await this.whoSpoke(voiceCheck, rec, now)
+      if (who !== 'owner') {
+        if (who === 'other' && named) return this.refuse(rec)
+        this.meter.add('voice_skipped')
+        return this.done(rec, 'skip', who === 'other' ? "not the owner's voice" : 'too short to know the voice', 'voice id')
+      }
     }
 
     if (this.pendingSave != null) {                              // answer to "Save kar doon?"
@@ -520,6 +542,52 @@ export class Conductor {
     }
     this.meter.add('acted')
     await this.act(v, judgedText, rec, line)
+  }
+
+  // ── voice ID (spec L-011) ───────────────────────────────────────────
+  /** The voice check of a line, started at once (null: no voice ID here, or no audio kept). */
+  checkVoice(line, signal) {
+    if (this.voiceGate == null || line.audio == null || !line.audio.length) return null
+    const check = Promise.resolve().then(() => this.voiceGate.check(line, signal))
+    check.catch(() => {})                                        // a failed check counts as unknown (whoSpoke)
+    return check
+  }
+
+  /**
+   * owner (go on as before), other (someone else) or short (too little speech to tell, and the owner was
+   * not confirmed in the last follow_s). Unknown (not enrolled, voice ID off, the check failed) counts as
+   * the owner: without a voiceprint Live behaves as before.
+   */
+  async whoSpoke(check, rec, now) {
+    let r = null
+    try {
+      r = await check
+    } catch (e) {
+      if (isCancel(e)) throw e
+      this.meter.add('voice_check_failed')
+    }
+    const verdict = r && typeof r.verdict === 'string' ? r.verdict : 'unknown'
+    rec.voice = r && typeof r.score === 'number' ? `${verdict} ${pyRound(r.score, 2)}` : verdict
+    if (verdict === 'owner') {
+      this.ownerHeardAt = now
+      return 'owner'
+    }
+    if (verdict === 'other') return 'other'
+    if (verdict === 'short') return now - this.ownerHeardAt <= this.vid.followS ? 'owner' : 'short'
+    return 'owner'
+  }
+
+  /** Someone else said the name: one short line that Nandi takes only the owner's commands, at most every refuse_every_s. */
+  refuse(rec) {
+    const now = this.clock()
+    if (now - this.refusedAt < this.vid.refuseEveryS) {
+      this.meter.add('voice_skipped')
+      return this.done(rec, 'skip', "not the owner's voice (told lately)", 'voice id')
+    }
+    this.refusedAt = now
+    this.meter.add('voice_refused')
+    this.clip('not_owner')
+    return this.done(rec, 'skip', "refused: not the owner's voice", 'voice id')
   }
 
   directed(v, named, now) {

@@ -202,11 +202,21 @@ export function parsePack(input) {
       reportSystem: str(b, 'report_system', 'brain.'),
       reportSchema: obj(b, 'report_schema', 'brain.'),
       reportMaxTokens: int(b, 'report_max_tokens', 'brain.'),
+      /**
+       * v9: one finished task whose brain answer has at most this many words is said as the brain said it;
+       * a longer one goes through the report call, which says it briefly. An older pack: always as said.
+       */
+      reportVerbatimMaxWords: intOr(b, 'report_verbatim_max_words', 'brain.', Number.MAX_SAFE_INTEGER),
       /** "Sir, I need your OK on the screen: {title}", by language key (en, hi). */
       needsYou,
       timing: {
         reportQuietS: dbl(bt, 'report_quiet_s', 'brain.timing.'),
         reportBatchS: dbl(bt, 'report_batch_s', 'brain.timing.'),
+        /**
+         * v9: results that worked wait while another of his tasks is still open, at most this long after the
+         * first of them finished, so they are told together (failures and Allow cards never wait). Older pack: 0.
+         */
+        reportHoldOpenS: dblOr(bt, 'report_hold_open_s', 'brain.timing.', 0),
         reportPatienceS: dbl(bt, 'report_patience_s', 'brain.timing.'),
         reportShortGapS: dbl(bt, 'report_short_gap_s', 'brain.timing.'),
         duplicateS: dbl(bt, 'duplicate_s', 'brain.timing.'),
@@ -231,6 +241,22 @@ export function parsePack(input) {
      * older pack: Live never sleeps.
      */
     sleep: sleepOf(root),
+    /**
+     * Pack v8 (spec L-011): voice ID's timings — a short line counts as the owner's when his voice was
+     * confirmed within followS; Nandi says she takes only his commands at most every refuseEveryS; under
+     * minSpeechS of speech is too short to tell. Null in an older pack (the conductor's defaults).
+     */
+    voiceId: voiceIdOf(root),
+  }
+}
+
+function voiceIdOf(root) {
+  const v = root.voice_id
+  if (v == null || typeof v !== 'object' || Array.isArray(v)) return null
+  return {
+    followS: dbl(v, 'follow_s', 'voice_id.'),
+    refuseEveryS: dbl(v, 'refuse_every_s', 'voice_id.'),
+    minSpeechS: dbl(v, 'min_speech_s', 'voice_id.'),
   }
 }
 

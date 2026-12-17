@@ -1,5 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo, lazy, memo, Suspense } from 'react'
-import { flushSync } from 'react-dom'
+import React, { useState, useEffect, useRef, useCallback, useMemo, memo } from 'react'
 import TopBar, { AmbientClock } from './TopBar.jsx'
 import Core from './Core.jsx'
 import Stage from './Stage.jsx'
@@ -33,16 +32,11 @@ import {
 } from '../lib/wsAdapter.js'
 import { speak } from '../lib/ttsPlayer.js'
 import { stopSpeech, isSpeechBusy, onClipTalking } from '../lib/speechBus.js'
-import {
-  VOICE_WAKE_EVENT, getSpeakFirst, setSpeakFirst, getVoiceKeep, setVoiceKeep, getWakeEnabled,
-} from '../lib/voicePrefs.js'
 import { playChime } from '../lib/chime.js'
 import { onUiFrame, sendDisplay, serverHas } from '../lib/clientControl.js'
 import { createTalkClient } from '../lib/talk.js'
 import { createLiveClient } from '../lib/live.js'
 import { liveKeysMissing } from '../lib/live/web/keys.js'
-import { setPresence, refreshPresence, needsTap, onNeedsTap } from '../lib/presence.js'
-import { watchPermission } from '../lib/mediaPermission.js'
 import { markNotificationsRead } from '../lib/filesApi.js'
 import { scheduleText, waitingText } from '../lib/taskText.js'
 import { THEMES, SCHEMES, applyTheme, applyScheme, loadTheme, loadScheme } from '../lib/themes.js'
@@ -58,36 +52,8 @@ import {
   isDesktop, desktop, desktopContract, appInFront, onDesktopCommand, reportDesktopState, canOpenDesktopSettings, openDesktopSettings,
   canPopup,
 } from '../lib/desktop.js'
-import { PHASE } from '../lib/voicePhase.js'
 import { filesOf, namePasted } from './Attachment.jsx'
 import SecretCards, { secretItem } from './SecretCard.jsx'
-
-// Voice mode pulls in the Pipecat client and its WebRTC transport — the
-// biggest dependency in the app — so it is only fetched the first time
-// someone opens it. If that fetch fails (offline, or a tab still running the
-// previous deploy asking for a chunk that no longer exists) it degrades to a
-// notice instead of taking the whole app down with it.
-function VoiceModeUnavailable({ onClose }) {
-  return (
-    <div className="voice-mode voice-mode--error" role="alert">
-      <div className="voice-mode__error">
-        <span>Voice mode could not be loaded — the app may have been updated.</span>
-        <button className="voice-mode__retry" onClick={() => window.location.reload()}>Reload</button>
-        <button className="voice-mode__retry" onClick={onClose}>Close</button>
-      </div>
-    </div>
-  )
-}
-
-const VoiceMode = lazy(() => import('./VoiceMode.jsx').catch((err) => {
-  console.error('[voice] could not load voice mode:', err)
-  return { default: VoiceModeUnavailable }
-}))
-
-// What the core shows for each voice-mode state. Not `listening`: while the
-// user talks the core keeps its own calm state (their voice is the dotted wave
-// in the voice-mode panel); it only moves for Nandi.
-const VOICE_CORE = { connecting: 'thinking', thinking: 'thinking', speaking: 'speaking' }
 
 // How long a "Thinking…" placeholder may go without hearing anything before it
 // is called a failure. Every progress frame (the server sends a heartbeat at
@@ -151,29 +117,6 @@ const AnswerCard = memo(function AnswerCard({ msg }) {
   )
 })
 
-// An alert the brain chose this screen to speak waits while Nandi is talking or
-// in a conversation: the newest few are kept, tried again every second, and one
-// that arrived more than two minutes ago is dropped rather than read out late.
-// Counted from its arrival, by this device's own clock: a device clock that is
-// off would make the brain's `created_at` drop fresh alerts (the brain pushes a
-// spoken alert the moment it is made; the connect backlog is never spoken).
-const ALERT_QUEUE_MAX = 3
-const ALERT_MAX_AGE_MS = 120000
-const ALERT_RETRY_MS = 1000
-
-const VOICE_LIVE = new Set(['listening', 'thinking', 'speaking'])
-
-/** What the brain is told about voice on this screen (lib/presence.js). */
-function voiceWordOf(open, state, phase) {
-  if (!open || !VOICE_LIVE.has(state)) return 'off'            // no voice mode, or still connecting
-  if (phase === PHASE.SLEEPING) return 'asleep'
-  if (phase === PHASE.REPLYING) return 'speaking'
-  if (phase === PHASE.LISTEN || phase === PHASE.HEARING || phase === PHASE.FOLLOWUP) return 'listening'
-  return state === 'listening' ? 'listening' : 'speaking'      // open mic (no wake word): the session's own state
-}
-
-// How long a kept voice session ("Keep voice mode on") that stopped with an error waits before trying again.
-const VOICE_RETRY_MS = 30000
 // Live was on in this tab: a reload follows it again (lib/live.js).
 const LIVE_KEY = 'nandi_live_on'
 
@@ -197,7 +140,6 @@ export default function ChatView({ onLogout }) {
 
   // ── Settings ───────────────────────────────────────────
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [ttsEnabled, setTtsEnabled] = useState(() => localStorage.getItem('nandi_tts_enabled') !== 'false')
   const [showLogs, setShowLogs] = useState(() => localStorage.getItem('nandi_show_logs') !== 'false')
   const [theme, setThemeState] = useState(loadTheme)
   const [scheme, setSchemeState] = useState(loadScheme)
@@ -245,35 +187,12 @@ export default function ChatView({ onLogout }) {
   // Nandi's voice level for the core (never the user's). A ref: it changes 60
   // times a second.
   const voiceLevelRef = useRef(0)
-  // Voice mode: a live conversation through the audio server. While it is
-  // open its state drives the core and its lines the captions.
-  const [voiceOpen, setVoiceOpen] = useState(false)
-  const [voiceState, setVoiceState] = useState('idle')
-  // The wake-word phase (wakeVoice.js PHASE).
-  const [voicePhase, setVoicePhase] = useState(null)
-  const voiceCtlRef = useRef(null)
-  // Muted in the voice panel (deaf to the wake word too), and Nandi's voice held
-  // back by the browser until a tap: both told by VoiceMode.
-  const [voiceMuted, setVoiceMuted] = useState(false)
-  const [voiceAudioBlocked, setVoiceAudioBlocked] = useState(false)
-  // "Nandi may speak first" and "Keep voice mode on" (Settings ▸ Voice; the
-  // brain can switch both with ui_set). Keeping voice mode on needs the wake
-  // word, so Settings says when that switch moves.
-  const [speakFirst, setSpeakFirstState] = useState(getSpeakFirst)
-  const [voiceKeep, setVoiceKeepState] = useState(getVoiceKeep)
-  const [wakeOn, setWakeOn] = useState(getWakeEnabled)
-  // Kept voice mode was ended by hand: it stays off until started again (or a reload).
-  const [keepPaused, setKeepPaused] = useState(false)
-  // The open voice session was started by the page itself ("Keep voice mode on"): no connect beeps.
-  const [voiceQuiet, setVoiceQuiet] = useState(false)
-  const [micGranted, setMicGranted] = useState(false)
-  const [pageVisible, setPageVisible] = useState(() => !document.hidden)
-  // The browser still wants one tap on this page before it plays sound.
-  const [soundNeedsTap, setSoundNeedsTap] = useState(needsTap)
-  // ── Desktop app (lib/desktop.js) ───────────────────────
-  // The desktop app has no voice mode, wake word or pop-up any more: Live is
-  // the always-listening ear, and the globe is one spoken turn. The requests
-  // sent by a spoken turn: their replies are read out whatever auto-speak says.
+  // ── Spoken turns ───────────────────────────────────────
+  // Nandi's voices on this page: Live (its own engine), and the answer to a
+  // spoken turn — the Talk button, hold Space, the core (the desktop app's
+  // globe). Typed messages are answered in text only, and this page never
+  // starts talking by itself. The requests sent by a spoken turn: their
+  // replies are read out.
   const spokenTurnsRef = useRef(new Set())
   // ── Live audio ─────────────────────────────────────────
   const [streamsOpen, setStreamsOpen] = useState(false)
@@ -305,41 +224,10 @@ export default function ChatView({ onLogout }) {
   const dragCountRef = useRef(0)
   const lastEscRef = useRef(0)
 
-  // onMessage is registered once, so it closes over the first render's
-  // `ttsEnabled`. A ref keeps the callback reading today's value.
-  const ttsEnabledRef = useRef(ttsEnabled)
-  useEffect(() => { ttsEnabledRef.current = ttsEnabled }, [ttsEnabled])
   const setMicPhase = useCallback((phase) => {
     micPhaseRef.current = phase
     setMicPhaseState(phase)
   }, [])
-  // While voice mode is open Nandi already speaks every reply she gives there,
-  // and a chat reply read out on top would talk over her.
-  const voiceOpenRef = useRef(false)
-  useEffect(() => { voiceOpenRef.current = voiceOpen }, [voiceOpen])
-  // "Keep voice mode on" in effect (browsers only; the desktop app has no voice
-  // mode): voice mode then stays open, asleep until "Hey Nandi" (alwaysVoice).
-  const keepOn = !isDesktop && voiceKeep && wakeOn
-  const alwaysVoice = keepOn
-  const alwaysVoiceRef = useRef(alwaysVoice)
-  alwaysVoiceRef.current = alwaysVoice
-  // In a conversation now. Normally that is the same as voice mode being
-  // open; in a browser that keeps voice mode on, voice mode is always open, and
-  // only counts once Nandi is awake (asleep, typed replies are read out and the
-  // bar is usable). It shows the panel while muted too: the only way to unmute.
-  const voiceEngaged = voiceOpen && (!alwaysVoice || (voicePhase !== null && voicePhase !== PHASE.SLEEPING)
-    || (keepOn && voiceMuted))
-  const voiceEngagedRef = useRef(false)
-  useEffect(() => { voiceEngagedRef.current = voiceEngaged }, [voiceEngaged])
-  // A voice conversation is awake, or she is answering in it (whatever the
-  // panel shows): an alert this screen must speak waits for that to end, so
-  // meanwhile the brain hears that this screen cannot speak first (presence `hold`).
-  const voiceAwake = voiceOpen
-    && ((voicePhase !== null && voicePhase !== PHASE.SLEEPING) || voiceState === 'thinking' || voiceState === 'speaking')
-  const voiceAwakeRef = useRef(false)
-  voiceAwakeRef.current = voiceAwake
-  const voicePhaseRef = useRef(null)
-  voicePhaseRef.current = voicePhase
 
   const toast = useCallback((title, body = '', tone, action) => {
     setToasts(prev => [...prev.slice(-3), { id: `${Date.now()}-${Math.random()}`, title, body, tone, action }])
@@ -393,8 +281,7 @@ export default function ChatView({ onLogout }) {
   // Live runs in this page: it listens through this page's mic with the
   // owner's own keys (Settings › Live conversation) and hands commands to the
   // brain as this page. While Live is on it is Nandi's only voice and ear here:
-  // voice mode stays closed, the mic in the bar waits, and replies are shown but
-  // not read out.
+  // the mic in the bar waits, and replies are shown but not read out.
   const liveRef = useRef(null)
   if (!liveRef.current) {
     liveRef.current = createLiveClient({
@@ -495,118 +382,32 @@ export default function ChatView({ onLogout }) {
     )
   }, [toast])
 
-  // ── Alerts this screen was chosen to speak ─────────────
-  // The brain picks ONE device to say an alert (notification.speak === true).
-  // The one chosen must not skip it, so while Nandi is talking, in a voice
-  // conversation or taking dictation it waits here and is said when she is free.
-  const alertsRef = useRef({ queue: [], speaking: false, timer: null })
-
-  const pumpAlerts = useCallback(() => {
-    const a = alertsRef.current
-    const now = Date.now()
-    a.queue = a.queue.filter(x => now - x.at <= ALERT_MAX_AGE_MS)
-    if (a.speaking && !isSpeechBusy()) a.speaking = false       // its end was never reported: do not wait for ever
-    if (!a.queue.length) {
-      if (!a.speaking) { clearInterval(a.timer); a.timer = null }
-      return
-    }
-    if (a.speaking || isSpeechBusy() || voiceAwakeRef.current || micPhaseRef.current !== 'idle') return
-    if (!getSpeakFirst()) { a.queue = []; return }              // switched off while it waited
-    const next = a.queue.shift()
-    a.speaking = true
-    say(next.text, (outcome) => {
-      a.speaking = false
-      // Cut off (Esc, Space, the core, typing, sending, or a newer line taking
-      // over): she is to be quiet, so what was still waiting goes too (its cards stay).
-      if (outcome === 'stopped') a.queue = []
-      // "listen": the line was said to the end and a wake-word session is asleep
-      // here → open its listening window, as the Wake button does. Else nothing.
-      if (outcome === 'ended' && next.listen && voiceOpenRef.current && voicePhaseRef.current === PHASE.SLEEPING) {
-        voiceCtlRef.current?.wake()
-      }
-    })
-  }, [say])
-
-  const queueAlert = useCallback((text, listen) => {
-    if (!text || !getSpeakFirst()) return                       // "Nandi may speak first" is off: the card is enough
-    const at = Date.now()                                       // its arrival (see ALERT_MAX_AGE_MS)
-    const a = alertsRef.current
-    a.queue = [...a.queue, { text, listen, at }].slice(-ALERT_QUEUE_MAX)
-    // The first try comes a second later, after the chime.
-    if (a.timer) return
-    a.timer = setInterval(() => {
-      try {
-        pumpAlerts()
-      } catch (err) {
-        // Said once, not every second: what was waiting is dropped (its card stays).
-        clearInterval(a.timer)
-        a.timer = null
-        a.queue = []
-        a.speaking = false
-        console.warn('[alerts] could not speak an alert:', err)
-      }
-    }, ALERT_RETRY_MS)
-  }, [pumpAlerts])
-
-  useEffect(() => () => {
-    const a = alertsRef.current
-    clearInterval(a.timer)
-    a.timer = null
-    a.queue = []
-  }, [])
-
   // ── Talk mode (lib/talk.js) ────────────────────────────
   // With talk mode on (the brain said "talk" when this screen registered) the
   // brain sends ONE device at a time a line to say (talk_say) and then listens
-  // there for the owner's answer; cards never speak by themselves then (they
-  // come with speak:false), so the alert queue above only serves older brains.
-  // The client reads everything through refs, so it is made once.
-  const voiceStateRef = useRef('idle')
-  voiceStateRef.current = voiceState
+  // there for the owner's answer. This page never speaks first (Live and the
+  // Talk button are its voices), so every talk_say is turned down at once as
+  // `speak_off` and the brain tries the next device; presence.js tells it the
+  // same, so it rarely asks. The client stays for the talk frames' bookkeeping
+  // ("Got it" on a card, talk_closed). It is made once.
   const sayRef = useRef(say)
   sayRef.current = say
-  const micDeniedRef = useRef(false)
   const talkRef = useRef(null)
   if (!talkRef.current) {
     talkRef.current = createTalkClient({
       speak: (text, { onStart, onEnd }) => {
-        // Her own line must not wake her: the wake word is deaf while it plays.
-        voiceCtlRef.current?.holdWake?.(true)
-        sayRef.current(text, (outcome) => {
-          voiceCtlRef.current?.holdWake?.(false)
-          onEnd(outcome)
-        }, { onStart })
+        sayRef.current(text, onEnd, { onStart })
         return { stop: () => stopSpeech() }
       },
-      listen: (seconds, cb) => {
-        const ctl = voiceCtlRef.current
-        if (!voiceOpenRef.current || !ctl?.listenFor || !ctl.listenFor(seconds, cb)) return null
-        return { stop: () => voiceCtlRef.current?.cancelListen?.() }
-      },
-      // In a voice turn (with an open mic, only once a turn is under way), Nandi
-      // already talking here, or dictation: the talk waits until that ends.
-      isBusy: () => {
-        if (liveOnRef.current) return true       // Live is the voice here: the talk waits (or goes elsewhere)
-        if (isSpeechBusy() || micPhaseRef.current !== 'idle') return true
-        if (!voiceOpenRef.current) return false
-        const state = voiceStateRef.current
-        if (state === 'thinking' || state === 'speaking') return true
-        const phase = voicePhaseRef.current
-        return phase !== null && phase !== PHASE.SLEEPING && phase !== PHASE.OPEN
-      },
-      blockedReason: () => {
-        if (!getSpeakFirst()) return 'speak_off'
-        if (micDeniedRef.current) return 'no_mic'
-        return ''
-      },
+      listen: () => null,                        // no listening window here (talk.js: failed no_session)
+      isBusy: () => liveOnRef.current || isSpeechBusy() || micPhaseRef.current !== 'idle',
+      blockedReason: () => 'speak_off',
       send: (frame) => sendDisplay(frame),
     })
   }
   useEffect(() => () => talkRef.current?.dispose(), [])
-  // The microphone refused for this site: a talk could not hear the answer here.
-  useEffect(() => watchPermission('microphone', (state) => { micDeniedRef.current = state === 'denied' }), [])
   // Whatever kept this screen busy just ended: a waiting talk starts now, not on its next look.
-  useEffect(() => { talkRef.current?.poke() }, [voiceState, voicePhase, ttsSpeaking, micPhase])
+  useEffect(() => { talkRef.current?.poke() }, [ttsSpeaking, micPhase])
 
   // Nandi's clips playing on this screen (speak tool) count as her talking.
   useEffect(() => onClipTalking(setClipSpeaking), [])
@@ -711,17 +512,18 @@ export default function ChatView({ onLogout }) {
         text: panel ? (speech || firstSentence(replyText)) : replyText, short: panel,
       }))
 
-      // Read out with auto-speak on, or when it answers a spoken turn (the desktop app's globe).
+      // Read out only when it answers a spoken turn (the Talk button, hold Space, the core):
+      // a typed message gets its answer in text.
       const spokenTurn = spokenTurnsRef.current.delete(requestId)
-      if (spoken.trim() && (ttsEnabledRef.current || spokenTurn) && !voiceEngagedRef.current) say(spoken)
+      if (spokenTurn && spoken.trim()) say(spoken)
     })
 
     ensureConnection()
   }, [onLogout, armReplyTimer, clearReplyTimer, say])
 
   // ── Windows that leave by themselves, or on request ─────
-  // A new turn (typed, dictated, or a voice-mode turn) retires the answer and
-  // notification cards still up from before: the new answer takes their
+  // A new turn (typed or spoken) retires the answer and notification cards
+  // still up from before: the new answer takes their
   // place. Snapshots and files stay for that turn — a follow-up ("what does
   // this bill say?") still needs them — and go when a newer turn brings
   // pictures or files of its own, when their own time runs out, or on request.
@@ -862,23 +664,8 @@ export default function ChatView({ onLogout }) {
         playChime(alert ? 'alert' : 'info')
         if (notes.length === 1) toast(notes[0].title, firstSentence(notes[0].body, 160), notes[0].level === 'error' ? 'alert' : undefined)
         else toast(`${notes.length} notifications`, 'arrived while this screen was away')
-        // Who reads a live one out (a backlog is never read out). A brain that
-        // knows where the owner is says so in the notification itself:
-        //   speak: true   this screen is the one voice for it — also with
-        //                 "read answers aloud" off; it waits if Nandi is busy
-        //                 (listen: true → then open the wake-word window);
-        //   speak: false  another device says it, or nobody may: card and chime only.
-        // An older brain sends neither, and then the old rule holds: with
-        // voice on, it is read out after the chime unless Nandi is already
-        // speaking — its `speech` line, or its first sentence.
-        const speakHere = f.action === 'notification' ? items[0].speak : false
-        if (speakHere === true) {
-          queueAlert(asText(items[0].speech).trim() || notes[0].title, items[0].listen === true)
-        } else if (f.action === 'notification' && speakHere !== false
-            && ttsEnabledRef.current && !isSpeechBusy() && !voiceEngagedRef.current) {
-          const spoken = asText(items[0].speech).trim() || firstSentence(notes[0].body || notes[0].title, 240)
-          if (spoken) setTimeout(() => { if (!isSpeechBusy() && !voiceEngagedRef.current) say(spoken) }, 900)
-        }
+        // Never read out here: this page does not speak first (presence.js tells the
+        // brain so, and it picks another device to say it). Card, chime and toast only.
         // The desktop app with its window away: a system notification too.
         if (isDesktop && f.action === 'notification' && !appInFront() && typeof Notification !== 'undefined') {
           try {
@@ -943,7 +730,7 @@ export default function ChatView({ onLogout }) {
       }
       default:
     }
-  }), [armReplyTimer, toast, say, closeCards, queueAlert])
+  }), [armReplyTimer, toast, closeCards])
 
   const handlePromptAnswer = useCallback((id, action, content) => {
     const sent = sendDisplay({ type: 'prompt_answer', id, action, content: content || {} })
@@ -956,7 +743,7 @@ export default function ChatView({ onLogout }) {
   }, [])
 
   // ── Sending ────────────────────────────────────────────
-  // `spoken`: one spoken turn (the desktop app's globe): its reply is read out.
+  // `spoken`: one spoken turn (the Talk button, hold Space, the core): its reply is read out.
   const handleSend = useCallback((text, attachments, { spoken = false } = {}) => {
     if (!text && attachments.length === 0) return
     stopSpeech()
@@ -1008,62 +795,10 @@ export default function ChatView({ onLogout }) {
     setTimeout(() => chatInputRef.current?.focus(), 50)
   }, [])
 
-  // ── Voice mode ─────────────────────────────────────────
-  // By hand (the chat bar, the menu, the palette, Ctrl+H, `navigate voice`) it
-  // cuts Nandi off and leaves the clock screen; already open (kept on, asleep),
-  // it wakes her instead. `auto` — exactly `true`, the chat bar passes its click
-  // event — is "Keep voice mode on" starting it by itself (the page shown
-  // again, a retry after an error): then what she is saying and the clock
-  // screen stay, and the session starts without a beep. The desktop app has no
-  // voice mode (Live and the globe instead): a request for it only says so.
-  const openVoice = useCallback((auto) => {
-    if (isDesktop) {
-      if (auto !== true) toast('Voice mode', 'The desktop app has no voice mode: click the core to talk, or turn on Live (Ctrl+Alt+L).')
-      return
-    }
-    if (micPhaseRef.current !== 'idle') return   // dictation has the microphone
-    if (liveOnRef.current) {                     // Live already listens here: one ear at a time
-      if (auto !== true) toast('Live is on', 'Nandi already hears you through Live. Turn Live off for voice mode.')
-      return
-    }
-    const byItself = auto === true
-    if (voiceOpenRef.current) {
-      if (!byItself) window.dispatchEvent(new Event(VOICE_WAKE_EVENT))
-      return
-    }
-    voiceOpenRef.current = true           // now, not after the next commit: no reply may start speaking in between
-    if (!alwaysVoiceRef.current) voiceEngagedRef.current = true
-    if (!byItself) {
-      stopSpeech()
-      setAmbient(false)
-    }
-    voiceLevelRef.current = 0
-    setKeepPaused(false)                  // wanted again (matters only with "Keep voice mode on")
-    setVoiceQuiet(byItself)
-    setVoiceState('connecting')
-    setVoiceOpen(true)
-  }, [toast])
-
-  const closeVoice = useCallback(() => {
-    voiceOpenRef.current = false
-    voiceEngagedRef.current = false
-    setVoiceOpen(false)
-    setVoiceState('idle')
-    voiceLevelRef.current = 0
-  }, [])
-
-  // End (the voice panel, Ctrl+H, the menu): it ends voice mode — and with
-  // "Keep voice mode on" it then stays ended until it is started again by
-  // hand, or the page reloads.
-  const endVoice = useCallback(() => {
-    setKeepPaused(true)
-    closeVoice()
-  }, [closeVoice])
-
-  // The Live button (top bar, the desktop tray, Ctrl+Alt+L). On: voice mode
-  // closes and Nandi stops talking here, so there is one voice; Live takes this
-  // page's mic and sign-in. A key missing: its settings open instead. Off: Live
-  // stops listening (tasks already given still finish).
+  // The Live button (top bar, the desktop tray, Ctrl+Alt+L). On: Nandi stops
+  // talking here, so there is one voice; Live takes this page's mic and
+  // sign-in. A key missing: its settings open instead. Off: Live stops
+  // listening (tasks already given still finish).
   const setLive = useCallback((on) => {
     const client = liveRef.current
     if (!on) { client.stop(); return }
@@ -1074,44 +809,12 @@ export default function ChatView({ onLogout }) {
       return
     }
     liveOnRef.current = true
-    if (voiceOpenRef.current) closeVoice()
     stopSpeech()
     try { sessionStorage.setItem(LIVE_KEY, '1') } catch { /* storage blocked */ }
     client.start()
-  }, [closeVoice])
+  }, [])
   const toggleLive = useCallback(() => setLive(!liveRef.current.getState().on), [setLive])
   const liveMicBlocked = useCallback(() => (liveOnRef.current ? 'Live is on: Nandi already hears you through Live.' : ''), [])
-
-  // Nandi's level only: VoiceMode keeps the user's for its own dotted wave.
-  const handleVoiceLevel = useCallback((amplitude) => { voiceLevelRef.current = Math.min(1, amplitude) }, [])
-
-  // What was heard and what Nandi is saying, as subtitles.
-  const handleVoiceCaption = useCallback(({ user, bot }) => {
-    if (!user && !bot) return
-    setCaption({ key: Date.now(), echo: user, text: bot, short: true })
-  }, [])
-
-  const handleVoicePhase = useCallback((phase) => {
-    setVoicePhase(phase)
-  }, [])
-
-  // A finished voice exchange. It went through the audio server's own brain
-  // socket, so the chat socket never saw it — it is added to the transcript here.
-  // `reply` is what the brain showed (it may be long, like a story); only its
-  // short spoken line was said, so a long one opens in its own window.
-  const handleVoiceTurn = useCallback(({ user, reply, status }) => {
-    // Another device of his answered the same "Hey Nandi" (the brain's wake referee): it shows the
-    // turn, this one shows nothing.
-    if (status === 'duplicate') return
-    const ts = Date.now()
-    const added = []
-    if (user) added.push({ role: 'user', text: user, ts, voice: true })
-    if (reply) {
-      added.push({ role: 'ai', id: `voice-${ts}`, text: reply, ts, voice: true, fromServer: true,
-                   isError: status === 'error', errors: [], panel: needsPanel(reply, []) })
-    }
-    if (added.length) setMessages(prev => [...prev, ...added])
-  }, [])
 
   // ── Live audio streams ─────────────────────────────────
   const listenToStream = useCallback((stream) => {
@@ -1172,46 +875,12 @@ export default function ChatView({ onLogout }) {
   useEffect(() => stopMicShare, [stopMicShare])
 
   // ── Settings ───────────────────────────────────────────
-  const setTts = useCallback((next) => {
-    localStorage.setItem('nandi_tts_enabled', next)
-    if (!next) stopSpeech()
-    setTtsEnabled(next)
-  }, [])
-
   const handleShowLogsChange = useCallback((next) => {
     localStorage.setItem('nandi_show_logs', next)
     setShowLogs(next)
   }, [])
 
   const changeAmbientDelay = useCallback((seconds) => setAmbientDelayState(setAmbientDelay(seconds)), [])
-
-  // "Nandi may speak first": off, nothing still waiting is read out, and the
-  // brain hears at once (can_speak) so it speaks somewhere else.
-  const changeSpeakFirst = useCallback((next) => {
-    setSpeakFirst(!!next)
-    setSpeakFirstState(!!next)
-    if (!next) alertsRef.current.queue = []
-    refreshPresence()
-  }, [])
-
-  // "Keep voice mode on" (browsers only; the desktop app has no voice mode). It
-  // cannot be switched on without the wake word, like its switch in Settings.
-  // Switched off, the sleeping session it was keeping goes too.
-  const changeVoiceKeep = useCallback((next) => {
-    if (isDesktop || (next && !getWakeEnabled())) return
-    setVoiceKeep(!!next)
-    setVoiceKeepState(!!next)
-    if (next) setKeepPaused(false)
-    else if (voiceOpenRef.current && !voiceEngagedRef.current) closeVoice()
-  }, [closeVoice])
-
-  // The wake word was switched in Settings. Off, voice mode is no longer kept
-  // on, so a session sleeping out of sight ends (it could not be woken by voice).
-  const handleWakeChange = useCallback((on) => {
-    setWakeOn(!!on)
-    if (on) setKeepPaused(false)
-    else if (!isDesktop && voiceOpenRef.current && !voiceEngagedRef.current) closeVoice()
-  }, [closeVoice])
 
   const setTheme = useCallback((key) => setThemeState(applyTheme(key)), [])
   const setScheme = useCallback((key) => setSchemeState(applyScheme(key)), [])
@@ -1291,12 +960,10 @@ export default function ChatView({ onLogout }) {
     if (older.length) stageRef.current?.expire(older)
   }, [vision.boxes])
 
-  // A voice-mode turn is a new turn too.
-  useEffect(() => { if (voiceOpen && voiceState === 'thinking') newTurn() }, [voiceOpen, voiceState, newTurn])
-
   // ── The desktop app ────────────────────────────────────
   // One spoken turn (the globe; an older app's `wake`): the mic listens until a
-  // tap (or Space) stops it, the words go at once and the reply is read out.
+  // tap (or Space) stops it, the words go at once (whatever "Auto-send after
+  // speech" says) and the reply is read out.
   // While Live listens the mic refuses and says why: Live is the ear then.
   const spokenTurn = useCallback(() => {
     if (isSpeechBusy()) stopSpeech()
@@ -1331,11 +998,12 @@ export default function ChatView({ onLogout }) {
   }, [setLive])
 
   // Its commands: Live on/off (the tray, Ctrl+Alt+L, `nandi --live`); `wake`
-  // (the app's talk key; an older app's too), `sleep` and an older app's Speak
-  // switch. Anything else is ignored. `wake` from a contract-3 app is talkKey();
-  // from an older app, with Live on it wakes Live (awake already, it stays
-  // awake) and with Live off it is one spoken turn, as before. `sleep` puts Live
-  // to sleep (the talk key never does; 0.3 has no sender for it yet).
+  // (the app's talk key; an older app's too) and `sleep`. Anything else is
+  // ignored, an older app's Speak switch too (this page never speaks first).
+  // `wake` from a contract-3 app is talkKey(); from an older app, with Live on
+  // it wakes Live (awake already, it stays awake) and with Live off it is one
+  // spoken turn, as before. `sleep` puts Live to sleep (the talk key never
+  // does; 0.3 has no sender for it yet).
   useEffect(() => {
     if (!isDesktop) return undefined
     return onDesktopCommand((c) => {
@@ -1347,95 +1015,21 @@ export default function ChatView({ onLogout }) {
           else spokenTurn()
           break
         case 'sleep': if (liveRef.current.getState().on) liveRef.current.sleep('shortcut'); break
-        case 'speak': changeSpeakFirst(!!c.on); break
         default:
       }
     })
-  }, [setLive, spokenTurn, changeSpeakFirst, talkKey])
-
-  // "Keep voice mode on" (a browser) needs two things the desktop app does not:
-  // the microphone already allowed — it is never asked for from here — and the
-  // page on screen. A hidden phone page is suspended, and its session would
-  // hold a slot on the audio server for nothing: it is closed as the page
-  // hides and comes back when the page shows again.
-  useEffect(() => {
-    if (!keepOn) return undefined
-    return watchPermission('microphone', (state) => setMicGranted(state === 'granted'))
-  }, [keepOn])
-  useEffect(() => {
-    if (!keepOn) return undefined
-    const onVisibility = () => {
-      if (document.hidden && voiceOpenRef.current) {
-        // Closed and reported now, inside the event: the page may not run again
-        // until it is shown. "Hidden" goes in the same step as the close, or the
-        // effect below would see a closed session on a visible page and reopen it.
-        try {
-          flushSync(() => { setPageVisible(false); closeVoice() })
-        } catch (err) {
-          console.warn('[voice] closing as the page hides:', err)
-        }
-        setPresence({ voice: 'off', can_listen: false, hold: false })
-      }
-      setPageVisible(!document.hidden)
-    }
-    setPageVisible(!document.hidden)
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => document.removeEventListener('visibilitychange', onVisibility)
-  }, [keepOn, closeVoice])
-
-  // A browser that keeps voice mode on: open while the page shows, the
-  // microphone is allowed and it was not ended by hand. The session is never
-  // closed from here (that is End, or the page hiding, above), except for Live.
-  const voiceShouldRun = !liveUi.on && keepOn && micGranted && pageVisible && !keepPaused
-  useEffect(() => {
-    if (!alwaysVoice) return
-    if (voiceShouldRun && !voiceOpen && micPhase === 'idle') openVoice(true)
-    else if (liveUi.on && voiceOpen) closeVoice()
-  }, [alwaysVoice, voiceShouldRun, voiceOpen, micPhase, openVoice, closeVoice, liveUi.on])
-
-  // Voice stopped with an error nobody sees (the panel is hidden): try again later.
-  useEffect(() => {
-    if (!alwaysVoice || !voiceOpen || voiceState !== 'error') return undefined
-    const t = setTimeout(() => { if (voiceOpenRef.current) closeVoice() }, VOICE_RETRY_MS)
-    return () => clearTimeout(t)
-  }, [alwaysVoice, voiceOpen, voiceState, closeVoice])
-
-  // ── What the brain is told about this screen (lib/presence.js) ──
-  // Voice here is off, asleep, listening or speaking; "can listen" = a voice
-  // session is connected with its wake word (or its open mic) armed, not muted;
-  // "hold" = a conversation is awake, so this screen may not speak first now.
-  const voiceWord = voiceWordOf(voiceOpen, voiceState, voicePhase)
-  const canListen = (voiceWord === 'asleep' || voiceWord === 'listening') && !voiceMuted
-  useEffect(() => {
-    setPresence({ voice: voiceWord, can_listen: canListen, hold: voiceAwake })
-  }, [voiceWord, canListen, voiceAwake])
-  // Talk mode also hears this device's Listen switch (voice mode on and not muted).
-  const listenOn = voiceOpen && !voiceMuted
-  useEffect(() => {
-    setPresence({ listen_on: listenOn })
-  }, [listenOn])
-  useEffect(() => () => setPresence({ voice: 'off', can_listen: false, hold: false }), [])
-  useEffect(() => {
-    setSoundNeedsTap(needsTap())          // a tap between the first render and this is not missed
-    return onNeedsTap(setSoundNeedsTap)
-  }, [])
-
-  // "Tap once so Nandi can speak": the tap itself is what the browser wanted;
-  // a voice session whose sound was held back is let through as well.
-  const unlockSound = useCallback(() => {
-    voiceCtlRef.current?.resumeAudio?.()
-    refreshPresence()
-  }, [])
+  }, [setLive, spokenTurn, talkKey])
 
   // The tray follows this: its Live switch, and why Live stopped. A contract-3
   // app also hears whether Live is asleep, and that this page answers the talk
   // key itself (talk). An older app (contract 1) also shows its Speak switch,
-  // and "paused": this page no longer listens for "Hey Nandi" there.
+  // always off now (this page never speaks first), and "paused": this page no
+  // longer listens for "Hey Nandi" there.
   useEffect(() => {
     if (!isDesktop) return
     reportDesktopState({
       connected,
-      speakOn: speakFirst,
+      speakOn: false,
       live: liveUi.on,
       liveListening: liveUi.listening,
       liveError: liveUi.error,
@@ -1443,7 +1037,7 @@ export default function ChatView({ onLogout }) {
       ...(desktopContract >= 3 ? { liveAsleep: liveUi.asleep, talk: true } : {}),
       ...(desktopContract < 2 ? { paused: true, voice: 'off', phase: null } : {}),
     })
-  }, [connected, speakFirst, liveUi.on, liveUi.listening, liveUi.error, liveUi.asleep])
+  }, [connected, liveUi.on, liveUi.listening, liveUi.error, liveUi.asleep])
 
   const hasItems = items.length > 0
   const narrow = useNarrow()
@@ -1466,12 +1060,11 @@ export default function ChatView({ onLogout }) {
   }, [focusRequest])
 
   // The dock's height, for the stage's bottom edge. Written straight to a CSS
-  // variable: it changes with the bar (voice mode, attachments), and a React
+  // variable: it changes with the bar (attachments, a notice), and a React
   // state per change would re-render the whole screen.
   // The same measure tells the core how much of the bottom is taken: the dock, and the captions
-  // floating above it (the voice panel is more than twice as tall as the chat bar). Once there is
-  // a caption its box is kept even while it is faded, and counted as at least three lines, so the
-  // core does not move with every exchange.
+  // floating above it. Once there is a caption its box is kept even while it is faded, and
+  // counted as at least three lines, so the core does not move with every exchange.
   useEffect(() => {
     const dock = dockRef.current, main = mainRef.current
     if (!dock || !main) return undefined
@@ -1495,12 +1088,9 @@ export default function ChatView({ onLogout }) {
   const activities = useMemo(() => messages.filter(m => m.role === 'activity'), [messages])
   const runningJob = useMemo(() => [...activities].reverse().find(a => a.state !== 'done'), [activities])
   const promptOpen = messages.some(isOpenPrompt)
-  // The core moves for Nandi only. In voice mode its connecting / thinking /
-  // speaking states drive it; while the user talks (dictation, or voice mode
-  // listening) it keeps whatever calm state it would otherwise show.
-  const voiceCore = voiceEngaged ? VOICE_CORE[voiceState] : null
-  const coreState = voiceCore ? voiceCore
-    : !connected && !voiceEngaged ? 'offline'
+  // The core moves for Nandi only: while the user talks (the Talk button) it
+  // keeps whatever calm state it would otherwise show.
+  const coreState = !connected ? 'offline'
     : speaking ? 'speaking'
     : promptOpen ? 'needs'
     : runningJob ? 'working'
@@ -1529,7 +1119,7 @@ export default function ChatView({ onLogout }) {
   const ambientGate = useRef({})
   ambientGate.current = {
     ambient, delay: ambientDelay,
-    blocked: micPhase !== 'idle' || speaking || !!pending || promptOpen || !!runningJob || voiceEngaged
+    blocked: micPhase !== 'idle' || speaking || !!pending || promptOpen || !!runningJob
       || paletteOpen || settingsOpen || consoleOpen || streamsOpen || isDragging || hasItems,
   }
   useEffect(() => {
@@ -1558,7 +1148,6 @@ export default function ChatView({ onLogout }) {
       setAmbient(false)
       if (view === 'chat') { setConsoleOpen(false); setSettingsOpen(false); setStreamsOpen(false); return }
       if (view === 'settings') { setSettingsOpen(true); return }
-      if (view === 'voice') { openVoice(); return }
       if (view === 'streams') { setStreamsOpen(true); return }
       openConsole(view)
       return
@@ -1566,27 +1155,21 @@ export default function ChatView({ onLogout }) {
     switch (target) {
       case 'theme': if (THEMES[value]) setTheme(value); break
       case 'scheme': if (SCHEMES[value]) setScheme(value); break
-      case 'tts': setTts(value); break
       case 'ambient': setAmbient(value); break
       case 'camera': if (value) vision.startCamera(); else vision.stopCamera(); break
       case 'logs': handleShowLogsChange(value); break
-      case 'speak_first': changeSpeakFirst(value); break
-      case 'voice_keep': changeVoiceKeep(value); break
       default:
     }
   }
-  // Dictation; not during voice mode, which already has the microphone.
+  // The Talk button's mic (a spoken turn: its answer is read out).
   const toggleMic = useCallback(() => {
-    if (!voiceEngagedRef.current) chatInputRef.current?.toggleMic()
+    chatInputRef.current?.toggleMic()
   }, [])
   // The globe. While Nandi talks (or is about to) a tap only stops her — the
-  // next tap listens; also in voice mode, which keeps a session open while she
-  // reads an alert or a reply (kept on). Otherwise it toggles dictation, as the
-  // mic does; in the desktop app that is one spoken turn (sent at once, the
-  // reply read out). In voice mode it wakes Nandi, like saying "hey Nandi".
+  // next tap listens. Otherwise it toggles the mic, as the Talk button does; in
+  // the desktop app it is always sent at once (one spoken turn, the reply read out).
   const globeTap = useCallback(() => {
     if (isSpeechBusy()) { stopSpeech(); return }
-    if (voiceOpenRef.current) { window.dispatchEvent(new Event(VOICE_WAKE_EVENT)); return }
     chatInputRef.current?.toggleMic(isDesktop ? { spoken: true } : undefined)
   }, [])
   // The docked globe is a button. After a mouse click it gives the focus up,
@@ -1598,14 +1181,6 @@ export default function ChatView({ onLogout }) {
   const openStreams = useCallback(() => setStreamsOpen(true), [])
   const autoArrange = useCallback(() => stageRef.current?.autoArrange(), [])
 
-  // Always-on listening and its switch (the top bar, the menu, the palette): a browser that keeps voice mode on.
-  const listeningPaused = !voiceOpen
-  const toggleListening = voiceOpen ? endVoice : openVoice
-  // Voice mode in the menu and the palette: not in the desktop app (Live and the globe there).
-  const voiceItem = (label) => (alwaysVoice
-    ? { label: listeningPaused ? 'Listen for “Hey Nandi”' : 'Pause listening', hint: 'Ctrl H', onSelect: toggleListening }
-    : { label: voiceOpen ? 'End voice mode' : label, hint: 'Ctrl H', onSelect: voiceOpen ? endVoice : openVoice })
-
   const menuItems = [
     { label: 'Settings', onSelect: () => setSettingsOpen(true) },
     { label: consoleOpen ? 'Close console' : 'Open console', hint: 'Ctrl `', onSelect: () => setConsoleOpen(o => !o) },
@@ -1614,10 +1189,8 @@ export default function ChatView({ onLogout }) {
     { label: 'Scheduled tasks', onSelect: () => openConsole('tasks') },
     { label: 'Routines', onSelect: () => openConsole('routines') },
     { label: 'Camera events', onSelect: () => openConsole('events') },
-    ...(isDesktop ? [] : [voiceItem('Voice mode')]),
     { label: 'Live audio', onSelect: openStreams },
     { label: vision.cameraOn ? 'Stop sharing camera' : 'Share camera', onSelect: vision.toggleCamera },
-    { label: ttsEnabled ? 'Captions only' : 'Turn voice on', onSelect: () => setTts(!ttsEnabled) },
     null,
     { label: 'Auto-arrange windows', hint: 'O', onSelect: autoArrange },
     { label: 'Clear the screen', hint: 'Esc Esc', onSelect: clearStage },
@@ -1629,7 +1202,6 @@ export default function ChatView({ onLogout }) {
     { label: 'Ask Nandi', hint: '/', onSelect: () => chatInputRef.current?.focus() },
     { label: 'Talk', hint: isDesktop ? 'click the core' : 'hold Space', onSelect: isDesktop ? spokenTurn : toggleMic },
     { label: 'Stop Nandi talking', hint: 'Space', onSelect: stopSpeech },
-    ...(isDesktop ? [] : [voiceItem('Voice mode: say “Hey Nandi”')]),
     { label: 'Open live audio streams', onSelect: openStreams },
     { label: micShare.on ? 'Stop sharing this microphone' : 'Share this microphone', onSelect: () => toggleMicShare(!micShare.on) },
     { label: 'Open settings', onSelect: () => setSettingsOpen(true) },
@@ -1642,7 +1214,6 @@ export default function ChatView({ onLogout }) {
     { label: 'Open scheduled tasks', hint: 'console', onSelect: () => openConsole('tasks') },
     { label: consoleOpen ? 'Close console' : 'Open console', hint: 'Ctrl `', onSelect: () => setConsoleOpen(o => !o) },
     { label: vision.cameraOn ? 'Stop sharing camera' : 'Share camera', onSelect: vision.toggleCamera },
-    { label: ttsEnabled ? 'Captions only' : 'Turn voice on', onSelect: () => setTts(!ttsEnabled) },
     { label: 'Auto-arrange windows', hint: 'O', onSelect: autoArrange },
     { label: 'Clear the screen', hint: 'Esc Esc', onSelect: clearStage },
     { label: 'Clear the conversation', hint: 'Ctrl L', onSelect: clearConversation },
@@ -1661,7 +1232,7 @@ export default function ChatView({ onLogout }) {
   // Read through a ref so the listener is attached once.
   const keysRef = useRef(null)
   keysRef.current = { ambient, paletteOpen, settingsOpen, speaking, clearStage, stopAllJobs, cycleTheme, clearConversation,
-                      consoleOpen, consoleTab, openVoice, endVoice }
+                      consoleOpen, consoleTab }
 
   useEffect(() => {
     // Hold Space to talk: key-down starts, key-up (or leaving the window with
@@ -1675,16 +1246,6 @@ export default function ChatView({ onLogout }) {
     const onKeyDown = (e) => {
       const k = keysRef.current
       const mod = e.ctrlKey || e.metaKey
-      // Ctrl+H: voice mode on/off, from anywhere (also while typing, in ambient
-      // mode, over the palette). Ctrl on every OS: Cmd+H hides the app on a Mac.
-      // Not in the desktop app: it has no voice mode (Live is Ctrl+Alt+L there).
-      if (!isDesktop && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'h') {
-        e.preventDefault()
-        if (k.ambient) setAmbient(false)
-        if (voiceOpenRef.current) k.endVoice()
-        else { setPaletteOpen(false); k.openVoice() }
-        return
-      }
       if (k.ambient) { if (!['Shift', 'Control', 'Meta', 'Alt'].includes(e.key)) setAmbient(false); return }
       if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); setPaletteOpen(o => !o); return }
       if (mod && e.key.toLowerCase() === 'l') { e.preventDefault(); k.clearConversation(); return }
@@ -1717,7 +1278,7 @@ export default function ChatView({ onLogout }) {
       // focused button or link keeps Enter for itself.
       if (e.key === 'Enter' && !e.shiftKey) {
         const tag = document.activeElement?.tagName
-        if (voiceEngagedRef.current || micPhaseRef.current !== 'idle' || tag === 'BUTTON' || tag === 'A') return
+        if (micPhaseRef.current !== 'idle' || tag === 'BUTTON' || tag === 'A') return
         if (chatInputRef.current?.send()) e.preventDefault()
         return
       }
@@ -1726,7 +1287,7 @@ export default function ChatView({ onLogout }) {
       // A focused button takes Space itself (the browser clicks it).
       if (e.code === 'Space' && document.activeElement?.tagName !== 'BUTTON') {
         e.preventDefault()
-        if (e.repeat || voiceEngagedRef.current) return
+        if (e.repeat) return
         if (isSpeechBusy()) {
           stopSpeech()
           spaceStoppedRef.current = true
@@ -1795,19 +1356,20 @@ export default function ChatView({ onLogout }) {
     }
   }, [])
 
-  const showHint = messages.length === 0 && !hasItems && coreState === 'idle' && !voiceEngaged
-  const voiceBusy = voiceOpen && (voiceState === 'thinking' || voiceState === 'speaking')
+  const showHint = messages.length === 0 && !hasItems && coreState === 'idle'
+  // The camera button in the chat bar: the same switch as the menu's "Share camera".
+  const cameraOn = vision.cameraOn
+  const toggleCamera = vision.toggleCamera
+  const camera = useMemo(() => ({ on: cameraOn, onToggle: toggleCamera }), [cameraOn, toggleCamera])
   const micNotice = micShare.on && !micShare.busy
     ? { label: 'Mic shared', title: `This device's microphone is being shared as ${micStreamId()}`, onClick: openStreams }
     : null
   const jobStrip = <JobStrip job={runningJob} pending={pending ? pending.progress : null} onStop={handleStopTask} />
 
   return (
-    <div className={`screen${stageMode ? ' screen--stage' : ''}${ambient ? ' screen--ambient' : ''}`}
+    <div className={`screen${stageMode ? ' screen--stage' : ''}${ambient ? ' screen--ambient' : ''}${liveUi.on ? ' screen--live' : ''}`}
       onPointerDownCapture={ambient ? () => setAmbient(false) : undefined}>
       <TopBar coreState={coreState} menuItems={menuItems} scheme={scheme} onScheme={setScheme} notice={micNotice}
-        assistant={keepOn ? { listening: voiceOpen, auto: false, onToggle: toggleListening } : undefined}
-        speak={{ on: speakFirst, onToggle: () => changeSpeakFirst(!speakFirst) }}
         live={{ on: liveUi.on, listening: liveUi.listening, asleep: liveUi.asleep, onToggle: toggleLive }} />
 
       <main className="screen__main" ref={mainRef}>
@@ -1817,14 +1379,12 @@ export default function ChatView({ onLogout }) {
 
         <Stage ref={stageRef} items={items} renderContent={renderContent} onClose={closeCard}
           onClear={clearStage} narrow={narrow} onArrangedChange={setArranged}
-          speaking={speaking || voiceBusy} />
+          speaking={speaking} />
 
         <section className="voice" aria-label="Nandi">
           {showHint && (
             <p className="voice__hint" ref={hintRef}>
-              {alwaysVoice && voiceOpen
-                ? <>Say “Hey Nandi”, click the core, or hold <kbd>Space</kbd> to talk</>
-                : <>Click the core or hold <kbd>Space</kbd> to talk · tap either to stop Nandi</>}
+              Click the core or hold <kbd>Space</kbd> to talk · tap either to stop Nandi
             </p>
           )}
           {/* Under the core while it is in the middle; in the dock otherwise. */}
@@ -1832,32 +1392,15 @@ export default function ChatView({ onLogout }) {
 
           <div className="dock" ref={dockRef}>
             <div className="voice__bar">
-              {voiceOpen && (
-                <Suspense fallback={<div className="voice-mode voice-mode--loading">Starting voice mode…</div>}>
-                  <VoiceMode onTurn={handleVoiceTurn} onLevel={handleVoiceLevel} onState={setVoiceState}
-                    onCaption={handleVoiceCaption} onClose={endVoice} onPhase={handleVoicePhase}
-                    controlRef={voiceCtlRef}
-                    onMuted={setVoiceMuted} onAudioBlocked={setVoiceAudioBlocked}
-                    quietStart={voiceQuiet} hidden={alwaysVoice && !voiceEngaged} />
-                </Suspense>
-              )}
-              {/* A browser that keeps voice mode on, reloaded and not touched yet: sound waits for one tap. */}
-              {keepOn && !voiceEngaged && (soundNeedsTap || voiceAudioBlocked) && (
-                <button type="button" className="voice-mode__unblock" onClick={unlockSound}>
-                  Tap once so Nandi can speak
-                </button>
-              )}
               {/* Reloaded while Live was on, and the page may not play sound yet: any tap starts it. */}
               {liveUi.tap && (
                 <button type="button" className="voice-mode__unblock" onClick={() => liveRef.current.start()}>
                   Tap anywhere to resume Live
                 </button>
               )}
-              {/* Hidden rather than unmounted during voice mode, so a half-typed
-                  message and its attachments are still there afterwards. */}
-              <div className="voice__input" hidden={voiceOpen && voiceEngaged}>
+              <div className="voice__input">
                 <ChatInput ref={chatInputRef} onSend={handleSend} onMicPhase={setMicPhase}
-                  onVoiceMode={isDesktop ? undefined : openVoice} micBlocked={liveMicBlocked} />
+                  camera={camera} micBlocked={liveMicBlocked} />
               </div>
             </div>
 
@@ -1868,7 +1411,7 @@ export default function ChatView({ onLogout }) {
               title={speaking ? 'Stop talking (Space)' : 'Talk (or hold Space)'} />
 
             <div className="dock__rest" ref={restRef}>
-              <Captions caption={caption} hold={!!pending || speaking || voiceBusy} docked={stageMode && !narrow} />
+              <Captions caption={caption} hold={!!pending || speaking} docked={stageMode && !narrow} />
               {stageMode && (
                 <div className="dock__end">
                   {jobStrip}
@@ -1903,8 +1446,6 @@ export default function ChatView({ onLogout }) {
           onClose={() => { setSettingsOpen(false); setSettingsFocus('') }}
           focus={settingsFocus}
           onLogout={onLogout}
-          ttsEnabled={ttsEnabled}
-          onTtsChange={setTts}
           showLogs={showLogs}
           onShowLogsChange={handleShowLogsChange}
           theme={theme}
@@ -1914,11 +1455,6 @@ export default function ChatView({ onLogout }) {
           onOpenAudioStreams={() => { setSettingsOpen(false); setStreamsOpen(true) }}
           ambientDelay={ambientDelay}
           onAmbientDelayChange={changeAmbientDelay}
-          speakFirst={speakFirst}
-          onSpeakFirstChange={changeSpeakFirst}
-          voiceKeep={voiceKeep}
-          onVoiceKeepChange={changeVoiceKeep}
-          onWakeChange={handleWakeChange}
           live={liveRef.current}
         />
       )}

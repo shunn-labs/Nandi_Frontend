@@ -114,7 +114,9 @@ export class LiveEngine {
   /**
    * pack        the parsed conversation pack
    * deps        the page: { locks, openMic, loadVad, loadWake?, createSpeaker, clips, WebSocket, fetch, loadSdk?,
-   *             judgeClient?, setTimer, clearTimer, setRepeat, clearRepeat, online }
+   *             judgeClient?, setTimer, clearTimer, setRepeat, clearRepeat, online, voiceGate? }
+   *             voiceGate: { check(line, signal) → { verdict, score } } checks each line's voice (spec L-011;
+   *             only where a voiceprint exists: Live on the voice server)
    * storage     localStorage (keys, meter, day logs, task records), or a fake
    * brain       { getToken, url, clientId, deviceName, recentChat? } – commands go to Nandi's brain; null =
    *             the test build's pretend commands (the lab). recentChat(n) → [{ who: owner|nandi, text }]:
@@ -172,6 +174,7 @@ export class LiveEngine {
       voice: () => (this.session ? this.session.voice : null), judge: () => (this.session ? this.session.judge : null),
       tasks: this.taskList, timing: pack.brain.timing, needsYouText: pack.brain.needsYou, clock,
       signal: this.root.signal, onError, onTold: batch => this.spoken(batch), ownerName: () => this.keys.value.name,
+      verbatimMaxWords: pack.brain.reportVerbatimMaxWords,
     })
     this.link = null
     if (brain) {
@@ -284,6 +287,7 @@ export class LiveEngine {
       meter: this.meter, pack, scheduler: sched, setHang: ms => s.gate.setHang(ms), clock, signal: sig, onError: this.onError,
       wallMs: this.wallMs })
     s.ears = new LiveEars({ meter: this.meter, timing: pack.timing, scheduler: sched, clock, signal: sig, onError: this.onError,
+      keepAudio: deps.voiceGate != null, micRate: pack.micRate,                     // voice ID keeps each line's audio (L-011)
       sessionFactory: scribeFactory({ pack, tokens: s.tokens, WebSocket: deps.WebSocket, setTimer: deps.setTimer,
         clearTimer: deps.clearTimer, now: clock }),
       onPartial: t => s.conductor.onPartial(t), onLine: l => s.conductor.onLine(l), onNotice: t => this.notice(t) })
@@ -296,6 +300,7 @@ export class LiveEngine {
     }
     s.voice.onSaid = (text, how) => s.conductor.onSaid(text, how)
     s.conductor.ownerName = () => this.keys.value.name           // what Nandi calls the owner (Live settings)
+    s.conductor.voiceGate = deps.voiceGate || null               // voice ID (spec L-011): the voice server's Live only
     if (this.link) {
       // small talk Haiku answered itself goes into Nandi's conversation too (spec L-008), in the background
       s.conductor.onExchange = (heard, said, lang) => {

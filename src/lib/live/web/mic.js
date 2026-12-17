@@ -17,7 +17,7 @@ export const MIC_CONSTRAINTS = { audio: { echoCancellation: true, noiseSuppressi
 
 /**
  * Opens the mic. onFrames(frames) gets each batch as 10 ms Int16Array frames; onEnded() when the
- * track ends by itself (unplugged, permission taken back). Resolves with { stop(), sampleRate }.
+ * track ends by itself (unplugged, permission taken back). Resolves with { stop(), sampleRate, label } (label: the device's name, voice ID's mic profile).
  */
 export async function openMic({ onFrames, onEnded = () => {} }) {
   const md = globalThis.navigator && navigator.mediaDevices
@@ -81,7 +81,7 @@ export async function openMic({ onFrames, onEnded = () => {} }) {
       if (ctx.state !== 'running') throw new Error('this page may not use sound yet: tap the page, then press Live again')
     }
     if (track) track.addEventListener('ended', ended)
-    return { stop, sampleRate: ctx.sampleRate }
+    return { stop, sampleRate: ctx.sampleRate, label: (track && track.label) || '' }   // label: voice ID's mic profile
   } catch (e) {
     stop()
     throw e
