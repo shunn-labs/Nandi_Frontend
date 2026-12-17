@@ -1,6 +1,6 @@
 {
- "hash": "365a3c4072f4",
- "pack_version": 9,
+ "hash": "a1cef1264cf3",
+ "pack_version": 10,
  "models": {
   "stt": "scribe_v3_live",
   "stt_keyterms": [
@@ -780,6 +780,121 @@
    "en": "I need your OK on the screen: {title}",
    "hi": "Screen पर तुम्हारी permission चाहिए: {title}"
   },
+  "voice_door": {
+   "answer_max_words": 8,
+   "no_target_words": [
+    "the",
+    "a",
+    "an",
+    "this",
+    "that",
+    "these",
+    "those",
+    "it",
+    "its",
+    "one",
+    "ones",
+    "task",
+    "tasks",
+    "job",
+    "thing",
+    "please",
+    "now",
+    "just",
+    "current",
+    "running",
+    "all",
+    "everything",
+    "for",
+    "to",
+    "of",
+    "on",
+    "in",
+    "with",
+    "and",
+    "i",
+    "me",
+    "my",
+    "you",
+    "your",
+    "ye",
+    "yeh",
+    "wo",
+    "woh",
+    "isko",
+    "usko",
+    "ise",
+    "use",
+    "abhi",
+    "bhi",
+    "sab",
+    "sabhi",
+    "kaam",
+    "ko",
+    "do",
+    "de",
+    "karo",
+    "kar",
+    "jao",
+    "ja",
+    "wala",
+    "wali",
+    "wale",
+    "ये",
+    "यह",
+    "वो",
+    "वह",
+    "इसे",
+    "उसे",
+    "इसको",
+    "उसको",
+    "अभी",
+    "भी",
+    "सब",
+    "काम",
+    "को",
+    "करो",
+    "कर",
+    "दो",
+    "वाला",
+    "वाली",
+    "वाले"
+   ],
+   "lines": {
+    "stopped": {
+     "en": "Stopped: {what}.",
+     "hi": "{what} रोक दिया।"
+    },
+    "allowed": {
+     "en": "Okay, going ahead: {what}.",
+     "hi": "ठीक है, कर रहा हूँ: {what}।"
+    },
+    "denied": {
+     "en": "Okay, I won't: {what}.",
+     "hi": "ठीक है, नहीं करूँगा: {what}।"
+    },
+    "chose": {
+     "en": "Okay: {option}.",
+     "hi": "ठीक है: {option}।"
+    },
+    "which": {
+     "en": "Which one: {options}?",
+     "hi": "कौन सा: {options}?"
+    },
+    "tap_voice": {
+     "en": "I couldn't be sure it was your voice, so please tap it on the screen.",
+     "hi": "आवाज़ पक्की नहीं हुई, screen पर tap कर दो।"
+    },
+    "tap_card": {
+     "en": "That one needs a tap on the screen.",
+     "hi": "उसके लिए screen पर tap करना होगा।"
+    },
+    "or": {
+     "en": " or ",
+     "hi": " या "
+    }
+   }
+  },
   "timing": {
    "report_quiet_s": 2.5,
    "report_batch_s": 1.0,
@@ -794,7 +909,9 @@
    "link_ping_s": 20.0,
    "link_pong_s": 10.0,
    "link_fresh_s": 5.0,
-   "link_check_s": 1.5
+   "link_check_s": 1.5,
+   "door_s": 3.0,
+   "door_follow_s": 20.0
   }
  },
  "sleep": {

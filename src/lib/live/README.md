@@ -21,7 +21,7 @@ Android app's Kotlin core (`core/live/`, itself a port of the agent's Python,
 | `sleeper.js` | asleep / awake: the order of things at a wake and at a sleep, the wake log (Sleeper / sleep.py) |
 | `asleepEars.js` | asleep: the mic feeds only the wake word, keeps 6 s, hands Live the 2 s before "hey Nandi" (AsleepEars / asleep.py) |
 | `chimes.js` | the wake and sleep chimes, made in code (LiveChimes / chime.py) |
-| `brainLink.js` | `/ws/chat` per task, ChatProtocol (BrainLink, ChatProtocol) |
+| `brainLink.js` | `/ws/chat`, one kept connection while awake; tasks, notes and the voice door's `control` frames (BrainLink, ChatProtocol) |
 | `echoCheck.js`, `testRun.js`, `meter.js`, `store.js`, `bus.js` | echo check, test lines, cost meter, records, events |
 | `scheduler.js`, `queue.js` | time and jobs without page timers; Kotlin's Channel |
 | `web/` | the browser half: mic, Silero VAD, Scribe tokens, the voice, the speaker, the Claude judge, the keys, and `engine.js` that wires it all (LiveEngine.kt). The browser-only files are loaded with `import()`, never by the tests |
@@ -100,6 +100,7 @@ sends, so each one can go straight into `liveReduce` in `../live.js`:
 | `line` | `{ id, text, lang, mode, stt_ms, to, what, source, conf?, llm_ms?, tokens?, say?, command? }`; `to: "echo"` clears the partial |
 | `task` | `{ id, text, words, status, step, answer, shown, error, told }` |
 | `link` | `{ state, why }`, state = none / ok / down / refused |
+| `door` | `{ on }`: he can answer cards by voice here — the brain has the voice door and this Live has voice ID (spec L-013; sent by `web/engine.js`, also in `hello_ok.door`) |
 | `notice` | `{ text }` |
 | `label`, `draft`, `plan`, `command` | extra detail (`liveReduce` ignores them) |
 

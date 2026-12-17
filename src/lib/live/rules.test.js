@@ -11,7 +11,7 @@ import { cases, pack, packText } from './test/testRig.js'
 const rules = new LiveRules(pack.words, pack.thresholds)
 
 test('pack_reads_the_agents_numbers', () => {
-  assert.equal(pack.version, 9)                                   // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17)
+  assert.equal(pack.version, 10)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18)
   assert.equal(pack.hash.length, 12)
   assert.equal(pack.models.stt, 'scribe_v3_live')
   assert.equal(pack.models.judge, 'claude-haiku-5-5')
@@ -32,6 +32,16 @@ test('pack_reads_the_agents_numbers', () => {
   const s = pack.sleep
   assert.ok(s.system.length > pack.judge.system.length && s.brainSystem.length > pack.brain.system.length)
   assert.equal(s.verdictSchema.type, 'object')
+})
+
+test('the_voice_door_takes_only_a_stop_that_names_something', () => {
+  // spec L-013: "stop the WhatsApp one" goes to the brain's voice door; "ruko", "stop it" stay Live's own stop
+  const noTarget = pack.brain.voiceDoor.noTargetWords
+  assert.ok(cases.stop_target.length >= 15)
+  for (const c of cases.stop_target) {
+    assert.equal(rules.isStop(c.text), c.is_stop, `is_stop: ${c.text}`)
+    assert.deepEqual(rules.stopTarget(c.text, noTarget), c.target, `stop_target: ${c.text}`)
+  }
 })
 
 test('an_older_pack_without_the_sleep_section_still_loads', () => {

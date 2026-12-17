@@ -50,6 +50,11 @@ import { arr, asText, bool, jsonObj, str } from './types.js'
 //                                             ← {"type":"noted"} | {"type":"note_error","error"}
 //     (spec L-008: lines Live answered itself, saved in Nandi's conversation; only when the sign-in
 //     answer's features list "notes"; at most 4 lines of 500 characters, no model turn runs)
+//   → {"type":"control","request_id","words","lang","speaker"?,"live_tasks":[{id,text,status}],client_id,device_name}
+//                                             ← {"type":"control_result","request_id","status","say_key","say_args",
+//                                                "lang","card","stopped","cancel_live","options"}
+//     (spec L-013, the voice door: his words about the work in hand ("stop the WhatsApp one", "yes,
+//     allow"), answered at once, also while a task runs; only when the features list "control")
 
 const isObject = v => v != null && typeof v === 'object' && !Array.isArray(v)
 
@@ -86,7 +91,23 @@ export const ChatProtocol = {
   },
 
   /**
-   * One frame from the brain: { type: authenticated | auth_failed | progress | delta | response | pong | other, … }.
+   * His words for the brain's voice door (spec L-013), cut to the brain's limits. speaker: the voice ID's
+   * { verdict, score, via } for this line, or null where Live has no voice ID (the brain then refuses an
+   * approval: only his voice approves). tasks: Live's own open tasks, [{ id, text, status }].
+   */
+  control(requestId, words, lang, speaker, tasks, clientId, deviceName) {
+    const o = {
+      type: 'control', request_id: requestId, words: String(words ?? '').slice(0, 500), lang: lang || '',
+      live_tasks: (tasks || []).slice(0, 20).map(t => ({ id: String(t.id), text: String(t.text ?? '').slice(0, 300),
+        status: String(t.status ?? '') })),
+      client_id: clientId, device_name: deviceName,
+    }
+    if (speaker) o.speaker = speaker
+    return JSON.stringify(o)
+  },
+
+  /**
+   * One frame from the brain: { type: authenticated | auth_failed | progress | delta | response | pong | control_result | other, … }.
    * A response is { requestId, response, status, speech, streamed, speechStreamed, errors, duplicate }.
    */
   parse(text) {
@@ -115,6 +136,20 @@ export const ChatProtocol = {
         })
       case 'pong':
         return { type: 'pong' }
+      case 'control_result':
+        return {
+          type: 'control_result',
+          requestId: str(o, 'request_id'),
+          status: str(o, 'status', 'none') || 'none',
+          sayKey: str(o, 'say_key'),
+          sayArgs: isObject(o.say_args) ? o.say_args : {},
+          lang: str(o, 'lang'),
+          card: isObject(o.card) ? { id: str(o.card, 'id'), outcome: str(o.card, 'outcome') } : null,
+          stopped: arr(o, 'stopped').filter(isObject)
+            .map(x => ({ requestId: str(x, 'request_id'), stepId: str(x, 'step_id'), title: str(x, 'title') })),
+          cancelLive: arr(o, 'cancel_live').map(asText).filter(x => x !== ''),
+          options: arr(o, 'options').map(asText).filter(x => x !== ''),
+        }
       default:
         if (Object.prototype.hasOwnProperty.call(o, 'response')) {
           return responseFrame({ requestId: str(o, 'request_id'), response: str(o, 'response'), status: str(o, 'status', 'ok'),
@@ -212,8 +247,12 @@ export class BrainLink {
    * getToken   () → the brain's JWT, or null / "" when signed out (read for every task, never stored)
    * connectS   the pack's brain_connect_s: for the connection and for the sign-in answer
    */
+  /**
+   * controlS   the pack's door_s: how long a voice-door frame may take, connection included (spec L-013)
+   * onFeatures (features) after each sign-in: what the brain said it can do
+   */
   constructor({ url, getToken, clientId, deviceName, connectS, WebSocket = globalThis.WebSocket, scheduler,
-    clock = monotonicNow, pingS = 20, pongS = 10, freshS = 5, checkS = 1.5 }) {
+    clock = monotonicNow, pingS = 20, pongS = 10, freshS = 5, checkS = 1.5, controlS = 3, onFeatures = () => {} }) {
     this.url = url
     this.getToken = getToken
     this.clientId = clientId
@@ -239,6 +278,16 @@ export class BrainLink {
     this.features = []
     /** Bumped by reset(): a connection opened with the old token is not kept. */
     this.gen = 0
+    this.controlS = controlS
+    this.onFeatures = onFeatures
+    /** Voice-door frames sent and not answered yet: request id → deferred answer (spec L-013). */
+    this.controlWaits = new Map()
+    this.controls = 0
+  }
+
+  /** The brain answers voice-door frames (spec L-013): it said "control" at the last sign-in. */
+  get canControl() {
+    return this.features.includes('control')
   }
 
   address() {
@@ -258,6 +307,13 @@ export class BrainLink {
       sock.pingAt = 0                                                // any frame answers a ping
       sock.wakeHeard()
       if (ev.data.length < 40 && ChatProtocol.parse(ev.data).type === 'pong') return
+      if (ev.data.includes('"control_result"')) {                    // a voice-door answer: to its waiter, never
+        const f = ChatProtocol.parse(ev.data)                        // into the running task's frames
+        if (f.type === 'control_result') {
+          this.controlAnswered(f)
+          return
+        }
+      }
       events.send({ type: 'text', text: ev.data })
     }
     ws.onclose = (ev) => {
@@ -296,6 +352,9 @@ export class BrainLink {
         const f = ChatProtocol.parse(ans.text)
         if (f.type !== 'authenticated') throw new LinkRefused(REFUSED)
         this.features = f.features
+        try {
+          this.onFeatures(this.features)
+        } catch { /* the screen's business */ }
       } else if (ans.type === 'closed') {
         throw REFUSED_CODES.has(ans.code) ? new LinkRefused(REFUSED)
           : new LinkDown(`brain closed the link while signing in (${ans.code} ${ans.reason})`)
@@ -475,6 +534,44 @@ export class BrainLink {
     } finally {
       this.done()
     }
+  }
+
+  /**
+   * The voice door (spec L-013): his words about the work in hand go to the brain at once, on the
+   * connection Live keeps (also while a task runs on it), and the brain says what it did with them:
+   * the parsed control_result. Null when the brain has no door (an older brain), can't be reached, or
+   * gives no answer within door_s (connection included): Live then goes on as before. Nothing is resent.
+   */
+  async control({ words, lang = '', speaker = null, tasks = [] }, signal) {
+    if (!this.canControl) return null
+    const id = `live-door-${Math.round(this.clock() * 1000)}-${++this.controls}`
+    const answer = deferred()
+    this.controlWaits.set(id, answer)
+    try {
+      return await this.scheduler.timeout(async (sig) => {
+        let s
+        try {
+          s = await this.acquire(sig)
+        } catch (e) {
+          if (isCancel(e)) throw e
+          return null                                            // LinkDown / LinkRefused: nothing was sent
+        }
+        try {
+          if (!s.send(ChatProtocol.control(id, words, lang, speaker, tasks, this.clientId, this.deviceName), this.clock())) return null
+          return await guard(answer.promise, sig)
+        } finally {
+          this.done()
+        }
+      }, this.controlS, signal)
+    } finally {
+      this.controlWaits.delete(id)
+    }
+  }
+
+  /** A control_result came: to the voice-door frame waiting for it (a late one finds nobody). */
+  controlAnswered(f) {
+    const w = this.controlWaits.get(f.requestId)
+    if (w) w.complete(f)
   }
 
   /** Asks the brain to stop the running task (it answers that task with status "cancelled"). */

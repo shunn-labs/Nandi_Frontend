@@ -13,7 +13,7 @@
 //  The engine sends the panel the same messages the PC service used to:
 //  {type: hello_ok | control | error} and its events as
 //  {kind: line | said | partial | state | task | link | listening | notice |
-//  sleep}, each folded into the panel's state by liveReduce(); the mic level
+//  sleep | door}, each folded into the panel's state by liveReduce(); the mic level
 //  ({kind: level}, while awake) goes only to onLevel() listeners, and what the
 //  brain wrote to be shown ({kind: answer, id, text, asked}, once per task) only
 //  to onAnswer() listeners: the page makes it an Answer card.
@@ -55,6 +55,7 @@ export function initialLive() {
     lastHeard: '',        // the last line meant for Nandi
     link: 'none',         // Live ↔ Nandi's brain: none | ok | down | refused
     linkWhy: '',
+    door: false,          // he can answer cards by voice: the brain's voice door, with voice ID (spec L-013)
     mode: 'idle',         // Live's own mode: idle | talking | dictation | busy
     speaking: false,      // Nandi is talking through Live
     partial: '',          // what is being heard right now
@@ -92,7 +93,7 @@ export function liveReduce(s, msg) {
     case 'hello_ok':
       return {
         ...s, control: !!msg.control, listening: !!msg.listening, asleep: !!msg.listening && !!msg.asleep,
-        link: asText(msg.link) || 'none', error: '',
+        link: asText(msg.link) || 'none', door: !!msg.door, error: '',
         tasks: (Array.isArray(msg.tasks) ? msg.tasks : []).filter(t => t && t.id).map(taskOf).reverse().slice(0, KEEP_TASKS),
       }
     case 'control':
@@ -112,6 +113,8 @@ export function liveReduce(s, msg) {
     }
     case 'link':
       return { ...s, link: asText(msg.state) || 'none', linkWhy: asText(msg.why) }
+    case 'door':
+      return { ...s, door: !!msg.on }
     case 'state':
       return { ...s, mode: asText(msg.mode) || s.mode, speaking: !!msg.speaking }
     case 'partial':

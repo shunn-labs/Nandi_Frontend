@@ -80,6 +80,21 @@ export class LiveRules {
     return ws.some(x => this.w.stopWords.has(x)) || this.hasPhrase(ws.join(' '), this.w.stopPhrases)
   }
 
+  /**
+   * Spec L-013, the voice door: what a stop line names ("stop the WhatsApp one" → ["whatsapp"]): its
+   * words without the name, the stop phrases and words, the fillers and the words that never name
+   * anything (pack v10 brain.voice_door.no_target_words). Empty for "ruko", "stop it", "Nandi, stop this".
+   */
+  stopTarget(text, noTarget = new Set()) {
+    let rest = ` ${this.withoutName(text).join(' ')} `
+    for (const p of this.w.stopPhrases) {
+      const n = ` ${LiveRules.norm(p)} `
+      if (n.trim() === '') continue
+      while (rest.includes(n)) rest = rest.replaceAll(n, ' ')
+    }
+    return rest.split(' ').filter(x => x !== '' && !this.w.stopWords.has(x) && !this.w.fillers.has(x) && !noTarget.has(x))
+  }
+
   /** "Nandi?", "Nandi, are you there?", "नंदी सुन रहे हो?" */
   isPresence(text) {
     if (!this.hasName(text)) return false

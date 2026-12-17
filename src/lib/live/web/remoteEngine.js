@@ -395,6 +395,7 @@ export class RemoteEngine {
       this.isAsleep = !!m.asleep
     }
     if (m.kind === 'sleep') this.isAsleep = !!m.asleep
+    if (m.kind === 'door' && this.hello) this.hello = { ...this.hello, door: !!m.on }   // for a page that follows
     if (m.kind === 'line' || m.kind === 'said' || m.kind === 'notice') {
       this.recentMsgs.push(m)
       if (this.recentMsgs.length > KEEP_RECENT) this.recentMsgs.shift()
