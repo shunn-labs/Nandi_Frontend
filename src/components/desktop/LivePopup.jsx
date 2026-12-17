@@ -2,7 +2,7 @@ import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayo
 import { createPortal } from 'react-dom'
 import { appInFront, desktop, desktopPopup, onWindowState } from '../../lib/desktop.js'
 import {
-  ENTER_MS, LEAVE_MS, badgeOf, initialPopup, levelOf, liveAwake, needsApp, popupLines, popupStatus, popupStep,
+  ENTER_MS, LEAVE_MS, badgeOf, initialPopup, levelOf, lightOf, liveAwake, needsApp, popupLines, popupStatus, popupStep,
 } from '../../lib/livePopup.js'
 import { popupRoot } from './popupWindow.js'
 import './LivePopup.css'
@@ -21,9 +21,10 @@ const TICK_MS = 300
  *   client   the Live client (lib/live.js)
  *   items    everything on the stage (useStageItems): a new one the card can't show (an Allow or a
  *            question, a plan, a picture, a file) opens the app instead
+ *   workLine the task the brain is at and its step, one line (lib/work.js workLine), or ''
  * Ref: { summon() } — the talk key: the card comes up (or stays up) unless the app is in front.
  */
-const LivePopup = forwardRef(function LivePopup({ client, items }, ref) {
+const LivePopup = forwardRef(function LivePopup({ client, items, workLine = '' }, ref) {
   const popup = useRef(null)
   if (!popup.current) popup.current = desktopPopup()
   const machine = useRef(initialPopup())
@@ -96,7 +97,7 @@ const LivePopup = forwardRef(function LivePopup({ client, items }, ref) {
     return client.subscribe(onLive)
   }, [client, dispatch])
 
-  // The app's own window in front: it takes over (its Live panel shows the same).
+  // The app's own window in front: it takes over (its globe, captions and task cards show the same).
   useEffect(() => onWindowState((w) => {
     if (w && w.visible && w.focused) dispatch({ type: 'away' })
   }), [dispatch])
@@ -161,6 +162,7 @@ const LivePopup = forwardRef(function LivePopup({ client, items }, ref) {
       popup={popup.current}
       heightRef={heightRef}
       hover={hover}
+      work={workLine}
       onSleep={sleep}
       onOpenApp={openApp}
     />,
@@ -170,7 +172,7 @@ const LivePopup = forwardRef(function LivePopup({ client, items }, ref) {
 
 export default LivePopup
 
-function Card({ s, level, gateOpen, leaving, popup, heightRef, hover, onSleep, onOpenApp }) {
+function Card({ s, level, gateOpen, leaving, popup, heightRef, hover, work, onSleep, onOpenApp }) {
   const wrapRef = useRef(null)
   const [entered, setEntered] = useState(false)
 
@@ -216,7 +218,9 @@ function Card({ s, level, gateOpen, leaving, popup, heightRef, hover, onSleep, o
           <button type="button" className="lp__icon" onClick={onSleep} title="Sleep (Esc)" aria-label="Sleep">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
-          <span className={`lp__badge lp__badge--${badge}`}>{badge}</span>
+          <span className={`lp__badge lp__badge--${badge}`}>
+            <i className={`lp__light lp__light--${lightOf(s)}`} aria-hidden="true" />{badge}
+          </span>
           <span className="lp__status" role="status" aria-live="polite">{popupStatus(s)}</span>
           <button type="button" className="lp__icon" onClick={onOpenApp} title="Open Nandi" aria-label="Open Nandi">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 4h6v6M20 4l-8 8M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5" /></svg>
@@ -227,6 +231,7 @@ function Card({ s, level, gateOpen, leaving, popup, heightRef, hover, onSleep, o
           <i style={{ width: `${Math.round(level * 100)}%` }} />
         </div>
         <div className="lp__lines">
+          {work && <p className="lp__work" title={work}><i className="lp__spin" aria-hidden="true" />{work}</p>}
           <p className={`lp__heard lp__heard--${lines.heard.kind}`}>{lines.heard.text}</p>
           {lines.said && <p className="lp__said">{lines.said}</p>}
           {lines.error && <p className="lp__error">{lines.error}</p>}

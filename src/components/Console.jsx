@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import LogPanel from './LogPanel.jsx'
 import Transcript from './Transcript.jsx'
 import ActivityCard from './ActivityCard.jsx'
+import { WorkCard } from './WorkStack.jsx'
 import FilesPanel from './FilesPanel.jsx'
 import TasksPanel from './TasksPanel.jsx'
 import RoutinesPanel from './RoutinesPanel.jsx'
@@ -10,6 +11,7 @@ import TalkPanel from './TalkPanel.jsx'
 import useCameras from '../hooks/useCameras.js'
 import usePresence from '../hooks/usePresence.js'
 import { getMediaConfig } from '../lib/mediaHub.js'
+import { mergeTranscript } from '../lib/liveLog.js'
 
 const TABS = [
   { key: 'transcript', label: 'Transcript' },
@@ -34,10 +36,13 @@ const PLACE_CLASS = { here: 'devices__on', idle: 'devices__off', away: 'devices_
  * with talk mode's device order and what Nandi said by herself (TalkPanel).
  *
  * Every pane stays mounted while folded, so the log socket keeps collecting.
+ *
+ * With Nandi Live on, the screen shows two lines at most: the Transcript holds the whole of it
+ * (liveLines, lib/liveLog.js), and Activity the task cards that folded away (workHistory, lib/work.js).
  */
 export default function Console({
   open, onToggle, tab, onTab,
-  messages, activities, onStopActivity, onOpenAnswer,
+  messages, activities, onStopActivity, onOpenAnswer, workHistory = [], liveLines = [],
   showLogs, connected,
   capDevices, vision, tasksVersion = 0, routinesVersion = 0,
 }) {
@@ -97,13 +102,18 @@ export default function Console({
       </div>
 
       <div className="console__body" style={{ height }}>
-        <div hidden={tab !== 'transcript'}><Transcript messages={messages} onOpen={onOpenAnswer} /></div>
+        <div hidden={tab !== 'transcript'}><Transcript messages={mergeTranscript(messages, liveLines)} onOpen={onOpenAnswer} /></div>
         <div hidden={tab !== 'logs'}>
           {showLogs ? <LogPanel onLatest={setLatestLog} active={open && tab === 'logs'} />
             : <div className="console__pane console__empty">Logs are switched off in Settings.</div>}
         </div>
         <div hidden={tab !== 'activity'} className="console__pane console__cards">
-          {activities.length === 0 && <div className="console__empty">No jobs yet.</div>}
+          {activities.length === 0 && workHistory.length === 0 && <div className="console__empty">No tasks yet.</div>}
+          {workHistory.length > 0 && (
+            <div className="console__work" aria-label="Finished tasks">
+              {workHistory.map(c => <WorkCard key={c.id} card={c} still />)}
+            </div>
+          )}
           {[...activities].reverse().map(a => <ActivityCard key={a.id} item={a} onStop={onStopActivity} />)}
         </div>
         <div hidden={tab !== 'files'}><FilesPanel active={open && tab === 'files'} /></div>

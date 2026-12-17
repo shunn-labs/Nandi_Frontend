@@ -14,7 +14,24 @@ const PROMPT_STATUS = {
   allowed: 'allowed', denied: 'denied', answered: 'answered', expired: 'expired',
 }
 
+// How Live took a line of his that was not for Nandi (lib/liveLog.js).
+const LIVE_TAKEN = { ignored: 'not for Nandi', skip: 'skipped', error: 'not understood' }
+
 function Line({ m, onOpen }) {
+  if (m.role === 'live') {
+    // A line Live heard or said (Nandi Live): the screen showed it for a moment, kept here.
+    const taken = m.who === 'you' && m.to !== 'nandi' ? LIVE_TAKEN[m.to] || m.to : ''
+    return (
+      <>
+        <b className={`tr__who${m.who === 'you' ? ' tr__who--user' : ''}`}>{m.who === 'you' ? 'You' : 'Nandi'}</b>
+        <span className={`tr__text${m.who === 'you' ? ' tr__text--user' : ''}${taken ? ' tr__text--aside' : ''}`}>
+          {m.text}
+          <span className="tr__via" title="Heard or said through Nandi Live">live</span>
+          {taken && <span className="tr__via">{taken}</span>}
+        </span>
+      </>
+    )
+  }
   if (m.role === 'user') {
     return (
       <>

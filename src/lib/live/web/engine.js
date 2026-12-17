@@ -390,7 +390,7 @@ export class LiveEngine {
     }
     const where = this.link ? "commands go to Nandi's brain" : 'commands are pretend (no brain)'
     if (s.sleeper) {
-      if (!s.wake) this.notice(`The wake word model couldn't load (${s.wakeWhy || 'unknown'}): wake Nandi with the Wake button.`)
+      if (!s.wake) this.notice(`The wake word model couldn't load (${s.wakeWhy || 'unknown'}): tap the globe to wake Nandi.`)
       const how = s.wake ? 'say “hey Nandi” to wake it' : 'the wake word model is missing, so press Wake'
       this.notice(`Live is on, asleep: ${how}; nothing is sent until then. Awake: ${pack.models.stt} · ${s.tts.model} · ` +
         `${pack.models.judge}; ${where}.`)
