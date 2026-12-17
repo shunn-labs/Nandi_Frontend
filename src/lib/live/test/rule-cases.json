@@ -2926,5 +2926,111 @@
    "line": "Nandi, lights off kar do",
    "rendered": "mode: talking (you said the name)\nnandi_last_spoke: 4s ago (\"Yes sir, बोलिए।\")\ncommand_running: yes\nrecent:\n[6s ago] heard → nandi: \"Nandi, are you there?\"\n[4s ago] nandi said: \"Yes sir, बोलिए।\"\nNEW LINE: \"Nandi, lights off kar do\""
   }
+ ],
+ "stop_target": [
+  {
+   "text": "ruko",
+   "is_stop": true,
+   "target": []
+  },
+  {
+   "text": "stop it",
+   "is_stop": true,
+   "target": []
+  },
+  {
+   "text": "Nandi, stop this",
+   "is_stop": true,
+   "target": []
+  },
+  {
+   "text": "stop the WhatsApp one",
+   "is_stop": true,
+   "target": [
+    "whatsapp"
+   ]
+  },
+  {
+   "text": "Nandi stop the call",
+   "is_stop": true,
+   "target": [
+    "call"
+   ]
+  },
+  {
+   "text": "cancel the lights task",
+   "is_stop": true,
+   "target": [
+    "lights"
+   ]
+  },
+  {
+   "text": "ruk jao",
+   "is_stop": true,
+   "target": []
+  },
+  {
+   "text": "WhatsApp wala ruko",
+   "is_stop": true,
+   "target": [
+    "whatsapp"
+   ]
+  },
+  {
+   "text": "व्हाट्सएप वाला रुको",
+   "is_stop": true,
+   "target": [
+    "व्हाट्सएप"
+   ]
+  },
+  {
+   "text": "ये रुको",
+   "is_stop": true,
+   "target": []
+  },
+  {
+   "text": "stop everything",
+   "is_stop": true,
+   "target": []
+  },
+  {
+   "text": "sab ruko",
+   "is_stop": true,
+   "target": []
+  },
+  {
+   "text": "mat karo",
+   "is_stop": true,
+   "target": []
+  },
+  {
+   "text": "rehne do",
+   "is_stop": true,
+   "target": []
+  },
+  {
+   "text": "Nandi, stop the music",
+   "is_stop": true,
+   "target": [
+    "music"
+   ]
+  },
+  {
+   "text": "cancel it now please",
+   "is_stop": true,
+   "target": []
+  },
+  {
+   "text": "Nandi ruko abhi",
+   "is_stop": true,
+   "target": []
+  },
+  {
+   "text": "hold on, email one",
+   "is_stop": true,
+   "target": [
+    "email"
+   ]
+  }
  ]
 }

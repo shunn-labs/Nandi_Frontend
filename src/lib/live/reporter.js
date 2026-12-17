@@ -92,6 +92,18 @@ export class Reporter {
     this.tasks.markTold(dropped, 'live off')
   }
 
+  /** Tasks the brain stopped at his word (the voice door said so): not told again. */
+  drop(tasks) {
+    for (const t of tasks) if (this.box.includes(t)) this.box.splice(this.box.indexOf(t), 1)
+    const untold = tasks.filter(t => !t.told)
+    if (untold.length) this.tasks.markTold(untold, 'voice door')
+  }
+
+  /** He answered a card by voice: "I need your OK on the screen" is not said after that. */
+  dropNeedsYou() {
+    this.notes.length = 0
+  }
+
   /** "ruko" while a report plays: what it was telling counts as told (screen only). */
   hush() {
     this.hushed = true

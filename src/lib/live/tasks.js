@@ -22,6 +22,11 @@
 //  The tasks share one signed-in connection while Live is awake (brainLink.js). Every status change
 //  goes on the bus ("task", for the screen) and into the store's task records.
 //
+//  The voice door (spec L-013): his words about the work in hand ("stop the WhatsApp one", "yes,
+//  allow") go to the brain at once over the same connection (control()), with Live's own open tasks:
+//  the brain stops a running one itself, and names the waiting ones Live drops (dropById()). A task
+//  the brain stopped at his word is not reported (stoppedByVoice()): Nandi already said so.
+//
 //  The one deliberate difference from Kotlin: norm() (the duplicate check) follows the Python
 //  `re.sub(r"[\W_]+", " ", …)`, which keeps every letter and digit of any script (and, like
 //  Python, drops combining vowel signs); the JVM's `[\W_]+` is ASCII-only and turns any Hindi
@@ -179,6 +184,24 @@ export class TaskList {
     return ok
   }
 
+  /** The brain's voice door can be used (spec L-013): a link to a brain that has it, and not signed out. */
+  get canControl() {
+    const l = this.link
+    return l != null && this.linkState !== 'refused' && l.canControl === true
+  }
+
+  /** His words to the brain's voice door: its parsed answer, or null (no door, no answer in time). */
+  async control(words, lang, speaker, signal) {
+    const l = this.link
+    if (l == null || typeof l.control !== 'function') return null
+    return l.control({ words, lang, speaker, tasks: this.doorTasks() }, signal)
+  }
+
+  /** Live's own open tasks, as the voice door gets them (the waiting ones are not at the brain yet). */
+  doorTasks() {
+    return this.openTasks().map(t => ({ id: t.id, text: t.text, status: t.status }))
+  }
+
   setLinkState(state, why = '') {
     if (state !== this.linkState) {
       this.linkState = state
@@ -271,6 +294,35 @@ export class TaskList {
       n++
     }
     return n
+  }
+
+  /** Waiting tasks the voice door matched to "stop the … one": dropped (nothing of them ran). Returns how many. */
+  dropById(ids) {
+    const want = new Set(ids)
+    let n = 0
+    for (const t of this.tasks) {
+      if (t.status === 'waiting' && want.has(t.id)) {
+        this.finish(t, 'cancelled', { error: 'stopped by you', notify: false })
+        n++
+      }
+    }
+    return n
+  }
+
+  /**
+   * The brain stopped these tasks at his word (the voice door): nothing to report about them. A task
+   * still running finishes quietly when its "cancelled" answer comes; one whose answer came first is
+   * returned, for the reporter to drop (it is not told yet).
+   */
+  stoppedByVoice(ids) {
+    const out = []
+    for (const id of ids) {
+      const t = this.tasks.find(x => x.id === id)
+      if (t == null) continue
+      if (RUNNING.has(t.status)) this.stoppedByYou.add(id)
+      else if (t.status === 'cancelled' && !t.told) out.push(t)
+    }
+    return out
   }
 
   /**

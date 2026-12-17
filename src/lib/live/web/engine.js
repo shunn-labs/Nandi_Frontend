@@ -153,6 +153,7 @@ export class LiveEngine {
     this.lastAudio = -1e9
     this.idleTimer = null
     this.lastToken = undefined
+    this.doorWas = false              // the voice door, as the screen was last told (spec L-013)
     this.offBus = this.bus.subscribe((ev) => {
       if (ev.kind === 'sleep' && this.link) {                     // the kept brain connection: awake only
         if (ev.asleep) this.link.keep(false)
@@ -183,6 +184,7 @@ export class LiveEngine {
         connectS: pack.brain.timing.brainConnectS, WebSocket: deps.WebSocket, scheduler: this.sched, clock,
         pingS: pack.brain.timing.linkPingS, pongS: pack.brain.timing.linkPongS,
         freshS: pack.brain.timing.linkFreshS, checkS: pack.brain.timing.linkCheckS,
+        controlS: pack.brain.timing.doorS, onFeatures: () => this.doorChanged(),
       })
       launch(sig => this.taskList.run(sig), { signal: this.root.signal, onError })   // the one worker
     }
@@ -639,6 +641,22 @@ export class LiveEngine {
     this.taskList.setLink(token ? this.link : null)
   }
 
+  /**
+   * Spec L-013: whether he can answer cards by voice here — the brain has the voice door, the pack has
+   * its lines, and this Live knows his voice (voice ID: only his voice approves). The screen shows its
+   * voice hints on cards by this ("door" on the bus, and in the opening message).
+   */
+  doorOn() {
+    return !!(this.link && this.link.canControl && this.pack.brain.voiceDoor && this.deps.voiceGate)
+  }
+
+  doorChanged() {
+    const on = this.doorOn()
+    if (on === this.doorWas) return
+    this.doorWas = on
+    this.bus.emit('door', { on })
+  }
+
   linkProblem() {
     switch (this.taskList.linkState) {
       case 'refused': return 'The brain refused the sign-in: sign in again. Commands wait until then.'
@@ -749,7 +767,7 @@ export class LiveEngine {
   /** The panel's opening message (control = this page drives Live). */
   hello(control) {
     return { type: 'hello_ok', control, listening: this.session != null, asleep: this.asleep,
-      link: this.link ? this.taskList.linkState : 'none', tasks: this.tasks() }
+      link: this.link ? this.taskList.linkState : 'none', door: this.doorOn(), tasks: this.tasks() }
   }
 
   /** For a page that follows: the opening message and the last lines, said and notices. */

@@ -233,7 +233,20 @@ export function parsePack(input) {
         linkPongS: dblOr(bt, 'link_pong_s', 'brain.timing.', 10),
         linkFreshS: dblOr(bt, 'link_fresh_s', 'brain.timing.', 5),
         linkCheckS: dblOr(bt, 'link_check_s', 'brain.timing.', 1.5),
+        /**
+         * v10, the voice door (spec L-013): how long Live waits for the brain's answer to his words
+         * (connection included) before it goes on as before, and how long after "which one?" his next
+         * line may just name it.
+         */
+        doorS: dblOr(bt, 'door_s', 'brain.timing.', 3),
+        doorFollowS: dblOr(bt, 'door_follow_s', 'brain.timing.', 20),
       },
+      /**
+       * Pack v10 (spec L-013), the voice door: what Nandi says after the brain acted on his words (by the
+       * brain's say_key, then language), the longest line that can answer a card, and the words that never
+       * name what to stop. Null in an older pack: no voice door, Live behaves as before.
+       */
+      voiceDoor: voiceDoorOf(b),
     },
     /**
      * Pack v3: the judge's instructions for a device that can sleep (agent: mind/prompt.py SYSTEM_SLEEP,
@@ -247,6 +260,26 @@ export function parsePack(input) {
      * minSpeechS of speech is too short to tell. Null in an older pack (the conductor's defaults).
      */
     voiceId: voiceIdOf(root),
+  }
+}
+
+function voiceDoorOf(b) {
+  const d = b.voice_door
+  if (d == null || typeof d !== 'object' || Array.isArray(d)) return null
+  const lines = {}
+  for (const [k, v] of Object.entries(obj(d, 'lines', 'brain.voice_door.'))) {
+    if (v == null || typeof v !== 'object' || Array.isArray(v) || !('en' in v)) {
+      throw new Error(`conversation pack: brain.voice_door.lines.${k} has no en line`)
+    }
+    lines[k] = Object.fromEntries(Object.entries(v).map(([lang, text]) => [lang, String(text)]))
+  }
+  for (const k of ['stopped', 'allowed', 'denied', 'chose', 'which', 'tap_voice', 'tap_card', 'or']) {
+    if (!(k in lines)) throw new Error(`conversation pack: missing brain.voice_door.lines.${k}`)
+  }
+  return {
+    answerMaxWords: int(d, 'answer_max_words', 'brain.voice_door.'),
+    noTargetWords: new Set(list(d, 'no_target_words', 'brain.voice_door.')),
+    lines,
   }
 }
 

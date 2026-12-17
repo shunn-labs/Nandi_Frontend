@@ -38,6 +38,16 @@ Version history:
   and where ("add … to my pending task sheet", "send this to Rahul") is a quick_command, however long. The
   dictation hand-off to the brain starts with his own opening words (`dictationHandoff` in `conductor.js`)
   instead of a fixed "Save this plan in my notes" (spec L-010).
+- **8** (2026-12-16): `voice_id` (`follow_s`, `refuse_every_s`, `min_speech_s`) and the `not_owner` lines: with
+  voice ID only the owner's voice acts (spec L-011).
+- **9** (2026-12-17): short reports: `brain.report_verbatim_max_words` and `brain.timing.report_hold_open_s`, and
+  the report prompt's word limit; results that worked are told together, nothing about what is still open.
+- **10** (2026-12-18): the voice door (spec L-013). `brain.voice_door`: what Nandi says after the brain acted on
+  his words (`lines`: stopped, allowed, denied, chose, which, tap_voice, tap_card and the "or" of a list, in en
+  and hi), `answer_max_words` (a longer line is a new command, not an answer to a card) and `no_target_words`
+  (words that never name what to stop: "stop it" stays Live's own stop). `brain.timing.door_s` (how long Live
+  waits for the brain's answer before it goes on as before) and `door_follow_s` (after "which one?", how long
+  his next line may just name it). A pack without them loads with no voice door.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.
