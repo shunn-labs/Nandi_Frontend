@@ -11,7 +11,6 @@ import TalkPanel from './TalkPanel.jsx'
 import useCameras from '../hooks/useCameras.js'
 import usePresence from '../hooks/usePresence.js'
 import { getMediaConfig } from '../lib/mediaHub.js'
-import { mergeTranscript } from '../lib/liveLog.js'
 
 const TABS = [
   { key: 'transcript', label: 'Transcript' },
@@ -37,16 +36,33 @@ const PLACE_CLASS = { here: 'devices__on', idle: 'devices__off', away: 'devices_
  *
  * Every pane stays mounted while folded, so the log socket keeps collecting.
  *
- * With Nandi Live on, the screen shows two lines at most: the Transcript holds the whole of it
- * (liveLines, lib/liveLog.js), and Activity the task cards that folded away (workHistory, lib/work.js).
+ * The Transcript is the conversation turn by turn, newest first (turns, lib/turns.js). Activity
+ * shows what runs now — the brain's task cards (workNow, lib/work.js) and device jobs — and, behind
+ * "Past activity", what finished (workHistory, done jobs); it is back on the live view whenever the
+ * console is closed or another tab was shown.
  */
 export default function Console({
   open, onToggle, tab, onTab,
-  messages, activities, onStopActivity, onOpenAnswer, workHistory = [], liveLines = [],
+  turns = [], activities, onStopActivity, onWorkStop, onOpenAnswer, workNow = [], workHistory = [],
   showLogs, connected,
   capDevices, vision, tasksVersion = 0, routinesVersion = 0,
 }) {
   const [latestLog, setLatestLog] = useState('')
+  // Activity: 'now' (what runs) or 'past' (what finished); live again on leaving the console or the tab.
+  const [actView, setActView] = useState('now')
+  useEffect(() => { setActView('now') }, [tab, open])
+  const runningActs = activities.filter(a => a.state !== 'done')
+  const doneActs = [...activities].reverse().filter(a => a.state === 'done')
+  const pastCount = workHistory.length + doneActs.length
+  // The running cards' clocks tick while they are in view.
+  const [now, setNow] = useState(Date.now())
+  const ticking = open && tab === 'activity' && actView === 'now' && workNow.length > 0
+  useEffect(() => {
+    if (!ticking) return undefined
+    setNow(Date.now())
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [ticking])
   const cams = useCameras(open && tab === 'devices')
   // Where the brain thinks the owner is; null from a brain that does not track it.
   const places = usePresence(open && tab === 'devices')
@@ -102,19 +118,41 @@ export default function Console({
       </div>
 
       <div className="console__body" style={{ height }}>
-        <div hidden={tab !== 'transcript'}><Transcript messages={mergeTranscript(messages, liveLines)} onOpen={onOpenAnswer} /></div>
+        <div hidden={tab !== 'transcript'}><Transcript turns={turns} onOpen={onOpenAnswer} /></div>
         <div hidden={tab !== 'logs'}>
           {showLogs ? <LogPanel onLatest={setLatestLog} active={open && tab === 'logs'} />
             : <div className="console__pane console__empty">Logs are switched off in Settings.</div>}
         </div>
         <div hidden={tab !== 'activity'} className="console__pane console__cards">
-          {activities.length === 0 && workHistory.length === 0 && <div className="console__empty">No tasks yet.</div>}
-          {workHistory.length > 0 && (
-            <div className="console__work" aria-label="Finished tasks">
-              {workHistory.map(c => <WorkCard key={c.id} card={c} still />)}
-            </div>
+          <div className="activity__bar">
+            <span>{actView === 'now' ? 'Running now' : 'Past activity'}</span>
+            <button type="button" className="logs__clear" disabled={actView === 'now' && pastCount === 0}
+              onClick={() => setActView(v => (v === 'now' ? 'past' : 'now'))}
+              title={actView === 'now' ? 'What finished (the live view is back when you leave the console)' : 'Back to what runs now'}>
+              {actView === 'now' ? `Past activity${pastCount ? ` (${pastCount})` : ''}` : 'Back to live'}
+            </button>
+          </div>
+          {actView === 'now' ? (
+            <>
+              {workNow.length === 0 && runningActs.length === 0 && <div className="console__empty">Nothing running now.</div>}
+              {workNow.length > 0 && (
+                <div className="console__work" aria-label="Tasks running now">
+                  {workNow.map(c => <WorkCard key={c.id} card={c} now={now} onStop={onWorkStop} hold />)}
+                </div>
+              )}
+              {runningActs.map(a => <ActivityCard key={a.id} item={a} onStop={onStopActivity} />)}
+            </>
+          ) : (
+            <>
+              {pastCount === 0 && <div className="console__empty">Nothing finished yet.</div>}
+              {workHistory.length > 0 && (
+                <div className="console__work" aria-label="Finished tasks">
+                  {workHistory.map(c => <WorkCard key={c.id} card={c} still />)}
+                </div>
+              )}
+              {doneActs.map(a => <ActivityCard key={a.id} item={a} />)}
+            </>
           )}
-          {[...activities].reverse().map(a => <ActivityCard key={a.id} item={a} onStop={onStopActivity} />)}
         </div>
         <div hidden={tab !== 'files'}><FilesPanel active={open && tab === 'files'} /></div>
         <div hidden={tab !== 'tasks'}><TasksPanel active={open && tab === 'tasks'} version={tasksVersion} /></div>

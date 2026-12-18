@@ -12,7 +12,10 @@ const TICK_MS = 250
  * What Nandi's brain is doing, as task cards (lib/work.js has the rules):
  * one card per task — a command said to Live, typed, or a scheduled run —
  * with its steps as they start and end: a running ring, then a ✓ that draws
- * itself, a ✗ with the reason, ■ when stopped. Stop on the card stops the whole
+ * itself, a ✗ with the reason, ■ when stopped. Under each step's title, the
+ * call the brain made — `tool(arguments)`, secrets masked — so he sees how
+ * Nandi thinks; what came back is in the console's Transcript, not here.
+ * Stop on the card stops the whole
  * task; the small ■ on a running step stops only that step. A card folds away a
  * few seconds after it ends (longer after a failure) and is kept in the
  * console's Activity tab.
@@ -93,10 +96,12 @@ export default memo(WorkStack)
 
 /**
  * One task card. `still`: a finished card in the console (no animation, no Stop, no timer tick).
+ * `hold`: inside the Nandi box (TalkWindow), where the box folds as a whole: the card never
+ * folds by itself.
  */
-export const WorkCard = memo(function WorkCard({ card, now = Date.now(), onStop, waitingOn = null, line = '', answer = '', voice = false, still = false }) {
+export const WorkCard = memo(function WorkCard({ card, now = Date.now(), onStop, waitingOn = null, line = '', answer = '', voice = false, still = false, hold = false }) {
   const tone = cardTone(card)
-  const phase = still ? 'still' : cardPhase(card, now)
+  const phase = still ? 'still' : hold ? (card.state === 'done' ? 'up' : 'running') : cardPhase(card, now)
   const running = card.state === 'running'
   const took = running ? duration(Math.max(0, now - card.startedAt)) : card.endedAt ? duration(card.endedAt - card.startedAt) : ''
   const stopping = tone === 'stopping'
@@ -125,6 +130,7 @@ export const WorkCard = memo(function WorkCard({ card, now = Date.now(), onStop,
                 <Mark state={s.state} />
                 <span className="wstep__body">
                   <span className="wstep__title">{s.title}</span>
+                  {s.call && <code className="wstep__call" title={s.call}>{s.call}</code>}
                   {s.state === 'running' && line && <span className="wstep__line">{line}</span>}
                   {s.state === 'running' && halting && <span className="wstep__line">Stopping…</span>}
                   {s.error && (s.state === 'failed' || s.state === 'unknown') && <span className="wstep__why">{s.error}</span>}
@@ -186,8 +192,8 @@ function DockLine({ card, now, onStop, needs = false }) {
   )
 }
 
-/** A step's mark: a turning ring, a ✓ that draws itself, a ✗, a ■, or a ?. */
-function Mark({ state }) {
+/** A step's mark: a turning ring, a ✓ that draws itself, a ✗, a ■, or a ?. (The Transcript uses it too.) */
+export function Mark({ state }) {
   if (state === 'running') return <span className="wmark wmark--running" aria-label="running" />
   return (
     <span className={`wmark wmark--${state}`} aria-label={state}>

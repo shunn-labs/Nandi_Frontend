@@ -1,10 +1,13 @@
 // ═══════════════════════════════════════════════════════════
-//  globe.js  –  the globe's Live light, and its place beside the task cards
+//  globe.js  –  the globe's colour for Live, and its place beside the task cards
 //
 //  Plain logic for components/Core.jsx (tests: globe.test.js):
-//    liveLight   Live's state as the light around the globe: green while
-//                awake, red while asleep, amber while it starts; none with
-//                Live off. Tapping the globe wakes or sleeps it (ChatView).
+//    liveLight   Live's state, which tints the globe's dots: green while
+//                awake, deep blue while asleep, amber while it starts; the
+//                theme's own accent with Live off. (No ring or dot any more:
+//                the colour is the whole signal.) Tapping the globe wakes or
+//                sleeps Live (ChatView). A card waiting for him still turns
+//                the globe amber, whatever Live is doing.
 //    asidePlace  while task cards take the middle (components/WorkStack.jsx),
 //                the globe glides aside: to the left on a wide screen, to the
 //                top on a narrow one. WorkStack.css keeps its cards clear of
@@ -18,11 +21,11 @@ export function liveLight(live) {
   return live.asleep ? 'asleep' : 'awake'
 }
 
-/** The light's colour (r, g, b) for each state; none for off. */
-export const LIGHT_RGB = {
-  connecting: [245, 158, 11],
-  asleep: [239, 68, 68],
-  awake: [16, 185, 129],
+/** The globe's tint (r, g, b) for each Live state; none for off (the theme's accent then). */
+export const TINT_RGB = {
+  connecting: [245, 158, 11],     // amber: starting
+  asleep: [29, 78, 216],          // deep blue: resting, says "Hey Nandi" wakes it
+  awake: [16, 185, 129],          // green: listening to him
 }
 
 /** What the globe's tap does: with Live on and listening it wakes or sleeps Live, else the old tap. */

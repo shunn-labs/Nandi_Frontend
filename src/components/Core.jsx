@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react'
-import { LIGHT_RGB, asidePlace } from '../lib/globe.js'
+import { TINT_RGB, asidePlace } from '../lib/globe.js'
 
 /**
  * The living core: a sphere of dots drawn on a canvas that covers the main
@@ -20,9 +20,11 @@ import { LIGHT_RGB, asidePlace } from '../lib/globe.js'
  * Colours come from the theme's CSS variables (--acc-rgb, --needs-rgb, --glow),
  * so light and dark and every accent just work.
  *
- * With Nandi Live on, a thin ring and a small dot around it are Live's light
- * (lib/globe.js): green while Live is awake, red while it is asleep, amber while
- * it starts. Tapping the globe then wakes or sleeps Live (ChatView decides).
+ * With Nandi Live on, the dots themselves take Live's colour (lib/globe.js):
+ * green while Live is awake, deep blue while it is asleep, amber while it
+ * starts; with Live off they keep the theme's accent. A card waiting for him
+ * (needs) is amber whatever Live does, and offline is grey. Tapping the globe
+ * with Live on wakes or sleeps Live (ChatView decides).
  *
  * Props:
  *   state         a key of CORE_STATES
@@ -34,6 +36,10 @@ import { LIGHT_RGB, asidePlace } from '../lib/globe.js'
  *                   ambient      bigger, in the middle
  *                   aside        task cards take the middle (WorkStack): smaller,
  *                                on the left (above them on a narrow screen)
+ *                   slot         inside the Nandi box (TalkWindow): the canvas is
+ *                                the box's globe slot, the core fills it
+ *                   hidden       the Nandi box has its own globe: this one fades out
+ *                                where it is, and comes back when the box folds
  *   dockRef       the element whose box the core sits in when docked. Its
  *                 rect is measured on resize, never per frame.
  *   amplitudeRef  ref holding Nandi's current voice level (0..1). A ref, so
@@ -47,7 +53,7 @@ import { LIGHT_RGB, asidePlace } from '../lib/globe.js'
  *                 chat bar, and the captions float above whichever is there.
  *   onActivate    called when the core itself is clicked (centre / ambient / aside;
  *                 when docked the slot is a button of its own)
- *   light         Live's light: off | connecting | asleep | awake (lib/globe.js liveLight)
+ *   light         Live's state, the dots' tint: off | connecting | asleep | awake (lib/globe.js liveLight)
  *   liveSpeaking  Nandi is talking through Live: the ripples move by themselves (Live's
  *                 voice level does not reach this page)
  */
@@ -70,6 +76,10 @@ const POINTS = fibonacciSphere(560)
 const POINTS_SMALL = fibonacciSphere(170)
 const POINTS_MID = fibonacciSphere(300)
 const DOCKED = new Set(['dock', 'narrow-dock'])
+// Modes with nothing kept under the core (no hint, no pill).
+const NO_ANCHORS = new Set(['dock', 'narrow-dock', 'aside', 'slot', 'hidden'])
+// In the box's slot: the core's radius as a share of the slot's shorter side (its glow fits too).
+const SLOT_R = 0.3
 
 function fibonacciSphere(n) {
   const pts = []
@@ -137,7 +147,7 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
     const ctx = canvas.getContext('2d')
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     const sim = { t: 0, rot: 0, spin: 0.12, level: 0, swirl: 0, col: null, init: false, x: 0, y: 0, r: 0,
-      light: null, lightA: 0, lightKind: 'off' }
+      hide: 0 }
     let colours = readColours()
     let w = 0, h = 0, dpr = 1, raf = 0, last = performance.now()
     // Resizing the backing store clears the canvas. Done from the observer it
@@ -193,6 +203,7 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
       // Where the core should be.
       let tx = w / 2, ty, tr
       if (p.mode === 'ambient') { ty = h * 0.4; tr = clamp(Math.min(w, h) * 0.17, 60, 140) }
+      else if (p.mode === 'slot') { ty = h / 2; tr = Math.max(10, Math.min(w, h) * SLOT_R) }
       else if (p.mode === 'aside') { const a = asidePlace(w, h, p.bottomTakenRef?.current || 0); tx = a.x; ty = a.y; tr = a.r }
       else if (DOCKED.has(p.mode) && slot) { tx = slot.x; ty = slot.y; tr = Math.max(10, Math.min(slot.w, slot.h) * 0.34) }
       else { const c = centerPlace(w, h, p.bottomTakenRef?.current || 0); ty = c.y; tr = c.r }
@@ -200,9 +211,12 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
       sim.x += (tx - sim.x) * k; sim.y += (ty - sim.y) * k; sim.r += (tr - sim.r) * k
       geomRef.current = { x: sim.x, y: sim.y, r: sim.r }
 
-      const target = st === 'needs' ? colours.needs : st === 'offline' ? OFFLINE_RGB : colours.acc
+      // The dots' colour: a card waiting for him, offline, Live's state, else the theme's accent.
+      const target = st === 'needs' ? colours.needs : st === 'offline' ? OFFLINE_RGB : TINT_RGB[p.light] || colours.acc
       if (!sim.col) sim.col = target.slice()
       for (let i = 0; i < 3; i++) sim.col[i] += (target[i] - sim.col[i]) * k
+      // Hidden (the Nandi box has its own globe): fade out where it is, and back in when the box folds.
+      sim.hide += ((p.mode === 'hidden' ? 1 : 0) - sim.hide) * (1 - Math.exp(-dt * 7))
 
       sim.t += dt * speed
       sim.spin += (CORE_STATES[st].spin - sim.spin) * k
@@ -216,22 +230,12 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
       }
       sim.level += (level - sim.level) * (1 - Math.exp(-dt * 16))
 
-      // Live's light: its colour glides to the new state's; it fades out with Live off.
-      const lightRgb = LIGHT_RGB[p.light]
-      if (lightRgb) {
-        if (!sim.light) sim.light = lightRgb.slice()
-        for (let i = 0; i < 3; i++) sim.light[i] += (lightRgb[i] - sim.light[i]) * k
-        sim.lightKind = p.light
-      }
-      sim.lightA += ((lightRgb ? 1 : 0) - sim.lightA) * k
-
       const R = draw(ctx, dpr, w, h, sim, st, colours.glow)
-      if (sim.lightA > 0.01 && sim.light) drawLight(ctx, sim, R, reduceMotion)
 
       // Keep the hint and job pill just under the core while it is in the
       // middle. Compared with the element's own value, so one that was just
       // mounted (the hint comes and goes) gets its place on the next frame.
-      if (!DOCKED.has(p.mode) && p.mode !== 'aside') {
+      if (!NO_ANCHORS.has(p.mode)) {
         const top = `${Math.round(sim.y + R * 1.5 + 18)}px`
         for (const ref of p.anchorRefs || []) {
           if (ref.current && ref.current.style.top !== top) ref.current.style.top = top
@@ -248,7 +252,7 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
   }, [])
 
   const handlePointerDown = (e) => {
-    if (DOCKED.has(mode)) return
+    if (DOCKED.has(mode) || mode === 'hidden') return
     const { x, y, r } = geomRef.current
     const rect = e.currentTarget.getBoundingClientRect()
     if (Math.hypot(e.clientX - rect.left - x, e.clientY - rect.top - y) < r * 1.4) onActivate?.()
@@ -267,53 +271,16 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
   )
 }
 
-/**
- * Live's light: a thin ring just outside the dots and a small dot on it (lower right). Awake: green,
- * steady; asleep: red, breathing slowly; starting: amber, an arc that runs round.
- */
-function drawLight(ctx, sim, R, reduceMotion) {
-  const { x, y } = sim
-  const [r, g, b] = sim.light.map(Math.round)
-  const a = sim.lightA
-  const rgba = (al) => `rgba(${r},${g},${b},${al})`
-  const ring = R * 1.3
-  const width = Math.max(1, Math.min(2, R / 45))
-  const t = reduceMotion ? 0 : sim.t
-  const breathe = sim.lightKind === 'asleep' ? 0.75 + 0.25 * Math.sin(t * 1.6) : 1
-  ctx.lineWidth = width
-  if (sim.lightKind === 'connecting') {
-    const start = t * 2.4
-    ctx.strokeStyle = rgba(0.14 * a)
-    ctx.beginPath(); ctx.arc(x, y, ring, 0, TAU); ctx.stroke()
-    ctx.strokeStyle = rgba(0.75 * a)
-    ctx.beginPath(); ctx.arc(x, y, ring, start, start + Math.PI * 0.6); ctx.stroke()
-  } else {
-    ctx.strokeStyle = rgba(0.38 * a * breathe)
-    ctx.beginPath(); ctx.arc(x, y, ring, 0, TAU); ctx.stroke()
-  }
-  // The dot, with a soft halo.
-  const ang = Math.PI * 0.25
-  const dx = x + Math.cos(ang) * ring
-  const dy = y + Math.sin(ang) * ring
-  const dot = Math.max(2.6, Math.min(5, R / 16))
-  const halo = ctx.createRadialGradient(dx, dy, 0, dx, dy, dot * 4)
-  halo.addColorStop(0, rgba(0.45 * a * breathe))
-  halo.addColorStop(1, rgba(0))
-  ctx.fillStyle = halo
-  ctx.beginPath(); ctx.arc(dx, dy, dot * 4, 0, TAU); ctx.fill()
-  ctx.fillStyle = rgba(Math.min(1, 0.95 * a))
-  ctx.beginPath(); ctx.arc(dx, dy, dot, 0, TAU); ctx.fill()
-}
-
 /** Draws one frame; returns the radius actually drawn (it breathes and pulses). */
 function draw(ctx, dpr, w, h, sim, st, glow) {
   const { x, y, level } = sim
   let R = sim.r
   const [r, g, b] = sim.col.map(Math.round)
-  const alpha = st === 'offline' ? 0.5 : 1
+  const alpha = (st === 'offline' ? 0.5 : 1) * (1 - sim.hide)
   const rgba = (a) => `rgba(${r},${g},${b},${a})`
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, w, h)
+  if (alpha < 0.01) return R                              // hidden: nothing to draw
 
   if (st === 'needs') R *= 1 + 0.035 * Math.sin(sim.t * 3.2)
   else if (st === 'idle' || st === 'listening') R *= 1 + 0.018 * Math.sin(sim.t * 1.1)
