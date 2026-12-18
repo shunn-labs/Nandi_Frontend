@@ -118,6 +118,8 @@ export function parsePack(input) {
       dictationPauseS: dbl(t, 'dictation_pause_s', 'timing.'),
       backchannelGapS: dbl(t, 'backchannel_gap_s', 'timing.'),
       dictationTimeoutS: dbl(t, 'dictation_timeout_s', 'timing.'),
+      /** v11 (spec L-014): after "Is that all?", how long his next line may just answer it. */
+      dictationEndAnswerS: dblOr(t, 'dictation_end_answer_s', 'timing.', 10.0),
       saveConfirmS: dbl(t, 'save_confirm_s', 'timing.'),
       busyTimeoutS: dbl(t, 'busy_timeout_s', 'timing.'),
       callSuspectS: dbl(t, 'call_suspect_s', 'timing.'),
@@ -145,6 +147,8 @@ export function parsePack(input) {
       stopMaxWords: int(th, 'stop_max_words', 'thresholds.'),
       presenceMaxWords: int(th, 'presence_max_words', 'thresholds.'),
       dictationEndMaxWords: int(th, 'dictation_end_max_words', 'thresholds.'),
+      /** v11 (spec L-014): a longer dictation line that opens with an end phrase gets "Is that all?" up to this length. */
+      dictationAskMaxWords: intOr(th, 'dictation_ask_max_words', 'thresholds.', 20),
       saveAnswerMaxWords: int(th, 'save_answer_max_words', 'thresholds.'),
       callSuspectConf: dbl(th, 'call_suspect_conf', 'thresholds.'),
       sleepConf: dblOr(th, 'sleep_conf', 'thresholds.', 0.85),
@@ -159,6 +163,10 @@ export function parsePack(input) {
       stopWords: new Set(list(w, 'stop_words', 'words.')),
       stopPhrases: list(w, 'stop_phrases', 'words.'),
       dictationEnd: list(w, 'dictation_end', 'words.'),
+      /** v11 (spec L-014): closers allowed around an end phrase ("please", "complete it", "बोलना था"), and the
+       *  words that answer "Is that all?" with "more". An older pack: none (the v10 rule, a short line only). */
+      dictationEndTail: listOr(w, 'dictation_end_tail', 'words.'),
+      more: listOr(w, 'more', 'words.'),
       removeLast: list(w, 'remove_last', 'words.'),
       cancelPlan: list(w, 'cancel_plan', 'words.'),
       presence: list(w, 'presence', 'words.'),

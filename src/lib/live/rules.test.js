@@ -11,7 +11,7 @@ import { cases, pack, packText } from './test/testRig.js'
 const rules = new LiveRules(pack.words, pack.thresholds)
 
 test('pack_reads_the_agents_numbers', () => {
-  assert.equal(pack.version, 10)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18)
+  assert.equal(pack.version, 11)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18); 11: dictation ends when he says so (2026-12-18)
   assert.equal(pack.hash.length, 12)
   assert.equal(pack.models.stt, 'scribe_v3_live')
   assert.equal(pack.models.judge, 'claude-haiku-5-5')
@@ -86,6 +86,28 @@ test('every_rule_answers_like_the_python', async (t) => {
     })
   }
   assert.ok(lines.filter(c => c.is_sleep).length >= 15)
+})
+
+test('dictation_ends_when_he_says_so', async (t) => {               // spec L-014 (pack v11)
+  assert.ok(cases.dictation_end.length >= 15)
+  assert.equal(pack.thresholds.dictationEndMaxWords, 12)
+  for (const c of cases.dictation_end) {
+    await t.test(c.text, () => {
+      assert.equal(rules.isDictationEnd(c.text), c.end, `end: ${c.text}`)
+      assert.equal(rules.dictationEndAsk(c.text), c.ask, `ask: ${c.text}`)
+      assert.equal(rules.isMore(c.text), c.more, `more: ${c.text}`)
+    })
+  }
+  // the four closings of his 2026-12-18 test that the 5-word rule missed or took
+  assert.equal(rules.isDictationEnd('No, that\'s it. इतना ही बोलना था।'), true)
+  assert.equal(rules.isDictationEnd('Yeah, that\'s it complete. Please note that.'), true)
+  assert.equal(rules.isDictationEnd('Nandi? Are you note that point?'), false)
+  assert.equal(rules.isDictationEnd('யா, தட்ஸ் இட். நாட் மோர் தான் தட்.'), false)   // English in Tamil letters: no list can match it
+  // an older pack without the closers keeps the short-line rule
+  const old = parsePack({ ...JSON.parse(packText), words: Object.fromEntries(Object.entries(JSON.parse(packText).words).filter(([k]) => k !== 'dictation_end_tail' && k !== 'more')) })
+  const oldRules = new LiveRules(old.words, old.thresholds)
+  assert.equal(oldRules.isDictationEnd('bas'), true)
+  assert.equal(oldRules.isMore('more'), false)
 })
 
 test('echo_scores_match_rapidfuzz', async (t) => {

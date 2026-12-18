@@ -2829,7 +2829,7 @@
    "spoken": [
     "Yes sir, बोलिए।"
    ],
-   "score": 1.0,
+   "score": 1,
    "is_echo": true
   },
   {
@@ -2837,7 +2837,7 @@
    "spoken": [
     "Yes sir, बोलिए।"
    ],
-   "score": 1.0,
+   "score": 1,
    "is_echo": true
   },
   {
@@ -2845,7 +2845,7 @@
    "spoken": [
     "Okay sir, PC बंद कर रहा हूँ और सारी lights off. 2 second में।"
    ],
-   "score": 1.0,
+   "score": 1,
    "is_echo": true
   },
   {
@@ -2853,7 +2853,7 @@
    "spoken": [
     "Okay sir, PC बंद कर रहा हूँ और सारी lights off."
    ],
-   "score": 1.0,
+   "score": 1,
    "is_echo": true
   },
   {
@@ -2869,7 +2869,7 @@
    "spoken": [
     "Yes sir, tell me."
    ],
-   "score": 1.0,
+   "score": 1,
    "is_echo": true
   },
   {
@@ -2877,7 +2877,7 @@
    "spoken": [
     "Done, sir."
    ],
-   "score": 1.0,
+   "score": 1,
    "is_echo": true
   },
   {
@@ -2886,13 +2886,13 @@
     "Go on sir, I'm noting it.",
     "हम्म, और कुछ?"
    ],
-   "score": 1.0,
+   "score": 1,
    "is_echo": true
   },
   {
    "heard": "Nandi, lights off kar do",
    "spoken": [],
-   "score": 0.0,
+   "score": 0,
    "is_echo": false
   },
   {
@@ -2900,7 +2900,7 @@
    "spoken": [
     "Welcome back, sir."
    ],
-   "score": 1.0,
+   "score": 1,
    "is_echo": true
   }
  ],
@@ -3031,6 +3031,182 @@
    "target": [
     "email"
    ]
+  }
+ ],
+ "dictation_end": [
+  {
+   "text": "bas",
+   "end": true,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "That's it, Nandi.",
+   "end": true,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "That's it.",
+   "end": true,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "No, that's it. इतना ही बोलना था।",
+   "end": true,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "Yeah, that's it complete. Please note that.",
+   "end": true,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "Okay that's all for now, please complete it.",
+   "end": true,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "bas itna hi, kar do",
+   "end": true,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "Haan bas, ho gaya.",
+   "end": true,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "I think that's all from my side, thanks.",
+   "end": true,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "That's all. Save it.",
+   "end": true,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "okay I think that's all",
+   "end": true,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "Nandi? Are you note that point?",
+   "end": false,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "யா, தட்ஸ் இட். நாட் மோர் தான் தட்.",
+   "end": false,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "the PCB layout is done, next the enclosure",
+   "end": false,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "and now the PCB is done",
+   "end": false,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "that's it about the motor, now the battery",
+   "end": false,
+   "ask": true,
+   "more": false
+  },
+  {
+   "text": "That's all for the hardware; next is the software part",
+   "end": false,
+   "ask": true,
+   "more": false
+  },
+  {
+   "text": "and that is it for the circuit design, moving on to the firmware now",
+   "end": false,
+   "ask": true,
+   "more": false
+  },
+  {
+   "text": "subah chhe baje gym",
+   "end": false,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "more",
+   "end": false,
+   "ask": false,
+   "more": true
+  },
+  {
+   "text": "ek aur point",
+   "end": false,
+   "ask": false,
+   "more": true
+  },
+  {
+   "text": "nahi, aur hai",
+   "end": false,
+   "ask": false,
+   "more": true
+  },
+  {
+   "text": "not yet",
+   "end": false,
+   "ask": false,
+   "more": true
+  },
+  {
+   "text": "haan",
+   "end": false,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "thoda aur bolna hai",
+   "end": false,
+   "ask": false,
+   "more": true
+  },
+  {
+   "text": "end of the month payment",
+   "end": false,
+   "ask": false,
+   "more": false
+  },
+  {
+   "text": "Done. Now send it to my task sheet.",
+   "end": false,
+   "ask": true,
+   "more": false
+  },
+  {
+   "text": "Nandi, bas. Ab isko Rahul ko bhej do.",
+   "end": false,
+   "ask": true,
+   "more": false
+  },
+  {
+   "text": "we meet at ten tomorrow and that's it",
+   "end": false,
+   "ask": true,
+   "more": false
   }
  ]
 }

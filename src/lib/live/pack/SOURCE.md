@@ -48,6 +48,13 @@ Version history:
   (words that never name what to stop: "stop it" stays Live's own stop). `brain.timing.door_s` (how long Live
   waits for the brain's answer before it goes on as before) and `door_follow_s` (after "which one?", how long
   his next line may just name it). A pack without them loads with no voice door.
+- **11** (2026-12-18): dictation ends when he says so (spec L-014). `thresholds.dictation_end_max_words` 5 → 12, with
+  `words.dictation_end_tail`: the closers allowed around an end phrase ("please", "complete it", "note that", "for
+  now", "बोलना था"), so "No, that's it. इतना ही बोलना था" and "Yeah, that's it complete. Please note that." end the
+  dictation; new end phrases ("this much", "that's it for now", "aur kuch nahi"). A longer line that opens with an
+  end phrase (`thresholds.dictation_ask_max_words` 20) is kept and gets the clip `end_ask` ("Is that all?"); within
+  `timing.dictation_end_answer_s` (10 s) "yes" or an end word finishes, `words.more` ("more", "aur", "not yet") goes
+  on. An older pack without the two lists keeps the short-line rule.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.
