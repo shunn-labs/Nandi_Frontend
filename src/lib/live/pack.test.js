@@ -35,7 +35,7 @@ test('every_section_the_core_needs_is_there', () => {
   assert.ok(pack.brain.timing.linkTries >= 1 && pack.brain.timing.taskTimeoutS > 0)
   assert.ok(pack.brain.needsYou.en.includes('{title}') && pack.brain.needsYou.hi.includes('{title}'))
   for (const key of ['presence', 'ok', 'go_on', 'dictation_start', 'cancelled', 'done', 'sorry', 'busy_on', 'busy_off',
-    'removed', 'saved', 'discarded', 'my_mistake']) assert.ok(pack.clips[key].length >= 1, `clip ${key}`)
+    'removed', 'saved', 'discarded', 'my_mistake', 'end_ask']) assert.ok(pack.clips[key].length >= 1, `clip ${key}`)
   assert.ok(pack.judge.system && pack.judge.tidySystem && pack.brain.reportSystem)
   assert.equal(pack.judge.tidySchema.type, 'object')
   assert.equal(pack.brain.reportSchema.type, 'object')

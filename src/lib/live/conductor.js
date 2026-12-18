@@ -141,6 +141,8 @@ export class Conductor {
     this.dictLast = 0
     this.lastBackchannel = -1e9
     this.newSinceBc = false
+    /** When Nandi asked "Is that all?" (spec L-014); his next line within dictation_end_answer_s answers it. */
+    this.endAskedAt = -1e9
     this.pendingSave = null
     // commands
     this.cmdJob = null
@@ -852,6 +854,7 @@ export class Conductor {
     this.dictLast = now
     this.lastBackchannel = now
     this.newSinceBc = false
+    this.endAskedAt = -1e9
     this.finishing = false
     this.switchMode(LiveMode.DICTATION)
     this.setHang(this.t.hangDictationMs)
@@ -866,12 +869,28 @@ export class Conductor {
     return d
   }
 
+  /**
+   * A line heard while dictating (spec L-010; L-014 for the ending). An end line ("bas", "No, that's it.
+   * इतना ही बोलना था") finishes; a line that opens with an end phrase but goes on ("that's it about the
+   * motor, now the battery") is kept and Nandi asks "Is that all?": "yes" or an end word within
+   * dictation_end_answer_s finishes (the answer is not kept), "more"/"no" goes on with "go on".
+   */
   async dictationLine(line, rec, signal) {
     const text = line.text
-    if (this.rules.isDictationEnd(text)) {
+    const now = this.clock()
+    const asked = now - this.endAskedAt <= this.t.dictationEndAnswerS
+    if (this.rules.isDictationEnd(text) || (asked && this.rules.yesNo(text) === true)) {
+      this.endAskedAt = -1e9
       this.done(rec, 'nandi', 'dictation end', 'rule')
       await this.finishDictation(signal)
       return
+    }
+    if (asked && (this.rules.isMore(text) || this.rules.yesNo(text) === false)) {
+      this.endAskedAt = -1e9
+      this.lastBackchannel = now
+      this.newSinceBc = false
+      this.clip('go_on')
+      return this.done(rec, 'nandi', 'dictation goes on', 'rule')
     }
     if (this.rules.isRemoveLast(text)) {
       if (this.draft.length > 1) this.draft.pop()
@@ -884,9 +903,16 @@ export class Conductor {
       return this.done(rec, 'nandi', 'plan discarded', 'rule')
     }
     this.draft.push(text)
-    this.dictLast = this.clock()
-    this.newSinceBc = true
+    this.dictLast = now
     this.bus.emit('draft', { lines: [...this.draft] })
+    if (this.rules.dictationEndAsk(text)) {                      // spec L-014: it sounded like the end
+      this.endAskedAt = now
+      this.lastBackchannel = now
+      this.newSinceBc = false
+      this.clip('end_ask')
+      return this.done(rec, 'nandi', 'dictation: is that all?', 'rule')
+    }
+    this.newSinceBc = true
     this.done(rec, 'nandi', 'dictation', 'rule')
   }
 
