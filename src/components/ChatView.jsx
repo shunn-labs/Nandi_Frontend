@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo, memo } from 'react'
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, memo } from 'react'
 import TopBar, { AmbientClock } from './TopBar.jsx'
-import Core from './Core.jsx'
+import Core, { CORE_STATES } from './Core.jsx'
 import Stage from './Stage.jsx'
 import JobStrip from './JobStrip.jsx'
 import Captions, { LiveCaptions } from './Captions.jsx'
@@ -18,6 +18,7 @@ import PlanCard from './PlanCard.jsx'
 import NotificationCard from './NotificationCard.jsx'
 import ActivityCard, { applyActivity } from './ActivityCard.jsx'
 import WorkStack from './WorkStack.jsx'
+import TalkWindow, { createTalkStore } from './TalkWindow.jsx'
 import LivePopup from './desktop/LivePopup.jsx'
 import useVisionBoxes from '../hooks/useVisionBoxes.js'
 import useStageItems, { isImageBox, isLiveBox } from '../hooks/useStageItems.js'
@@ -36,9 +37,11 @@ import { playChime } from '../lib/chime.js'
 import { onUiFrame, sendDisplay, serverHas } from '../lib/clientControl.js'
 import { createTalkClient } from '../lib/talk.js'
 import { createLiveClient } from '../lib/live.js'
-import { anyRunning, historyCards, initialWork, markAsked, workLine, workReduce } from '../lib/work.js'
+import { anyRunning, historyCards, initialWork, markAsked, runningCards, workLine, workReduce } from '../lib/work.js'
 import { globeTapAction, liveLight } from '../lib/globe.js'
 import { initialLiveLog, liveLogStep, noticeToShow } from '../lib/liveLog.js'
+import { boxTurns, buildTurns } from '../lib/turns.js'
+import { talkActivity, talkFoldsAt, talkIsUp } from '../lib/talkBox.js'
 import { liveKeysMissing } from '../lib/live/web/keys.js'
 import { markNotificationsRead } from '../lib/filesApi.js'
 import { scheduleText, waitingText } from '../lib/taskText.js'
@@ -70,6 +73,9 @@ const REPLY_TIMEOUT_MS = 90000
 
 // Two presses of Esc within this window clear the whole screen.
 const DOUBLE_ESC_MS = 600
+
+// The Nandi box is kept this long after it folds, for its fade (Stage's LEAVE_MS and a little).
+const TALK_LEAVE_MS = 220
 
 // After the last window closes the dock layout stays this long, so windows
 // that leave one after another (an answered prompt, then a finished job) do
@@ -154,6 +160,13 @@ export default function ChatView({ onLogout }) {
   // Prompt and answer cards the user dismissed (or that finished). They stay in
   // the transcript; only their card goes.
   const [hidden, setHidden] = useState(() => new Set())
+  // The Nandi box closed by hand (its ✕, or Clear): it stays down until the conversation moves again.
+  const [talkDismissedAt, setTalkDismissedAt] = useState(0)
+  // What the box shows, for TalkWindow to read (lib/talkBox.js; filled in further down).
+  const talkStoreRef = useRef(null)
+  if (!talkStoreRef.current) {
+    talkStoreRef.current = createTalkStore({ turns: [], prompts: [], activities: [], coreState: 'idle', light: 'off', live: null })
+  }
   const [consoleOpen, setConsoleOpen] = useState(false)
   const [consoleTab, setConsoleTab] = useState('transcript')
   const [tasksVersion, setTasksVersion] = useState(0)   // bumped by tasks_changed: the Tasks tab reloads
@@ -301,6 +314,8 @@ export default function ChatView({ onLogout }) {
   const [liveUi, setLiveUi] = useState({ on: false, listening: false, asleep: false, tap: false, speaking: false, door: false, error: '' })
   // Everything Live heard and said, for the console's Transcript (the screen shows two lines).
   const [liveLog, setLiveLog] = useState(initialLiveLog)
+  // Live's tasks (his words and her answer, by the brain's request id): the transcript's turns (lib/turns.js).
+  const [liveTasks, setLiveTasks] = useState([])
   const liveOnRef = useRef(false)
   // Live listening and awake: cards say what to say to answer them by voice.
   const liveAwake = liveUi.on && liveUi.listening && !liveUi.asleep
@@ -345,6 +360,7 @@ export default function ChatView({ onLogout }) {
         && prev.tap === next.tap && prev.speaking === next.speaking && prev.door === next.door
         && prev.error === next.error ? prev : next))
       if (st.on) setLiveLog(log => liveLogStep(log, st))
+      if (Array.isArray(st.tasks)) setLiveTasks(prev => (prev === st.tasks ? prev : st.tasks))
     })
     // Reloaded while Live was on here: start it again (after one tap if the page may not play sound yet).
     let wasOn = false
@@ -513,6 +529,7 @@ export default function ChatView({ onLogout }) {
         fromServer: true,
         errors,
         panel,
+        spoken: speech,       // the short line Nandi says for a long answer (the Nandi box shows it)
       }
 
       setMessages(prev => {
@@ -961,6 +978,7 @@ export default function ChatView({ onLogout }) {
       case 'job': return <ActivityCard item={m} onStop={handleStopTask} />
       case 'notification': return <NotificationCard msg={m} onTalkAck={handleTalkAck} />
       case 'answer': return <AnswerCard msg={m} />
+      case 'talk': return <TalkWindow store={talkStoreRef.current} />
       default: return null
     }
   }, [handleVisionCapture, handlePromptAnswer, handlePlanChange, handleStopTask, setAspect, handleTalkAck, liveAwake, liveUi.door])
@@ -977,6 +995,7 @@ export default function ChatView({ onLogout }) {
   const visionClose = vision.close
   const visionCloseAll = vision.closeAll
   const closeCard = useCallback((id) => {
+    if (id === 'talk') { setTalkDismissedAt(Date.now()); return }    // the Nandi box: down until the conversation moves
     if (boxesRef.current.some(b => b.id === id)) visionClose(id)
     else setHidden(prev => new Set(prev).add(id))
   }, [visionClose])
@@ -984,6 +1003,7 @@ export default function ChatView({ onLogout }) {
   const clearStage = useCallback(() => {
     visionCloseAll()
     setHidden(prev => new Set([...prev, ...itemsRef.current.map(c => c.id)]))
+    setTalkDismissedAt(Date.now())
   }, [visionCloseAll])
 
   // A newer turn's pictures, files or clips replace the ones from before it.
@@ -1136,6 +1156,46 @@ export default function ChatView({ onLogout }) {
   // Task cards in the middle: the core stands aside for them (lib/globe.js).
   const coreMode = ambient ? 'ambient' : stageMode ? (narrow ? 'narrow-dock' : 'dock') : workUp ? 'aside' : 'center'
 
+  // ── The conversation as turns, and the Nandi box ──────────
+  // lib/turns.js joins the chat, Live and the brain's cards by request id: the console's Transcript
+  // shows every turn, newest first; the Nandi box (lib/talkBox.js, TalkWindow) the recent ones. The
+  // box comes up when the conversation moves and folds TALK_LINGER_MS after its last move — a task
+  // running, a reply pending, an open card or someone talking keeps it — and stays down after its ✕
+  // until something newer happens. While it is up the main core hides (the box has its own globe)
+  // and the cards and captions live in it.
+  const cardList = useMemo(() => Object.values(work.cards), [work])
+  const turns = useMemo(() => buildTurns({ messages, liveLines: liveLog.entries, cards: cardList, liveTasks }),
+    [messages, liveLog.entries, cardList, liveTasks])
+  const busy = speaking || liveUi.speaking || micPhase !== 'idle'
+  const [busyAt, setBusyAt] = useState(0)
+  useEffect(() => { if (busy) setBusyAt(Date.now()) }, [busy])
+  const talkAct = useMemo(() => talkActivity({ cards: cardList, messages, liveLines: liveLog.entries, busy, busyAt }),
+    [cardList, messages, liveLog.entries, busy, busyAt])
+  const [talkUp, setTalkUp] = useState(false)
+  const [talkSince, setTalkSince] = useState(0)       // the box shows the conversation from here on
+  useEffect(() => {
+    const now = Date.now()
+    const up = talkIsUp(talkAct, now, talkDismissedAt)
+    setTalkUp(up)
+    if (up) setTalkSince(s => s || Math.min(talkAct.at || now, now) - 2000)
+    if (!up) return undefined
+    const foldsAt = talkFoldsAt(talkAct)
+    if (!foldsAt) return undefined
+    const t = setTimeout(() => setTalkUp(false), Math.max(0, foldsAt - now) + 30)
+    return () => clearTimeout(t)
+  }, [talkAct, talkDismissedAt])
+  const talkHeld = useHeld(talkUp, TALK_LEAVE_MS)
+  useEffect(() => { if (!talkHeld) setTalkSince(0) }, [talkHeld])
+  // Folding: while it is a window on the stage, the stage's own fade first; and the captions it
+  // replaced do not come back with the last exchange (the box showed it).
+  useEffect(() => {
+    if (talkUp || !talkHeld) return
+    stageRef.current?.close(['talk'])
+    setCaption(null)
+  }, [talkUp, talkHeld])
+  const talkTurns = useMemo(() => (talkHeld ? boxTurns(turns, talkSince) : []), [turns, talkHeld, talkSince])
+  const dismissTalk = useCallback(() => setTalkDismissedAt(Date.now()), [])
+
   const stopAllJobs = useCallback(() => {
     activities.filter(a => a.state !== 'done' && a.can_stop).forEach(handleStopTask)
   }, [activities, handleStopTask])
@@ -1158,7 +1218,7 @@ export default function ChatView({ onLogout }) {
   ambientGate.current = {
     ambient, delay: ambientDelay,
     blocked: micPhase !== 'idle' || speaking || !!pending || promptOpen || !!runningJob || workUp || workRunning
-      || paletteOpen || settingsOpen || consoleOpen || streamsOpen || isDragging || hasItems,
+      || paletteOpen || settingsOpen || consoleOpen || streamsOpen || isDragging || hasItems || talkHeld,
   }
   useEffect(() => {
     const id = setInterval(() => {
@@ -1175,7 +1235,7 @@ export default function ChatView({ onLogout }) {
     if (itemCount > prevItemCount.current) setAmbient(false)
     prevItemCount.current = itemCount
   }, [itemCount])
-  useEffect(() => { if (speaking || promptOpen || workUp) setAmbient(false) }, [speaking, promptOpen, workUp])
+  useEffect(() => { if (speaking || promptOpen || workUp || talkUp) setAmbient(false) }, [speaking, promptOpen, workUp, talkUp])
 
   // ── Commands (menu and palette) ────────────────────────
   const openConsole = useCallback((tab) => { setConsoleTab(tab); setConsoleOpen(true) }, [])
@@ -1207,7 +1267,7 @@ export default function ChatView({ onLogout }) {
   // next tap listens. Otherwise it toggles the mic, as the Talk button does; in
   // the desktop app it is always sent at once (one spoken turn, the reply read out).
   // With Nandi Live on, the globe is Live's switch instead: a tap wakes it or puts it to sleep
-  // (its light: green awake, red asleep), as Wake and Sleep on the old Live panel did.
+  // (its colour: green awake, deep blue asleep), as Wake and Sleep on the old Live panel did.
   const globeTap = useCallback(() => {
     const st = liveRef.current.getState()
     const action = globeTapAction({ on: st.on, listening: st.conn === 'open' && st.listening, asleep: st.asleep })
@@ -1401,7 +1461,7 @@ export default function ChatView({ onLogout }) {
     }
   }, [])
 
-  const showHint = messages.length === 0 && !hasItems && coreState === 'idle' && coreMode === 'center'
+  const showHint = messages.length === 0 && !hasItems && coreState === 'idle' && coreMode === 'center' && !talkHeld
   // The camera button in the chat bar: the same switch as the menu's "Share camera".
   const cameraOn = vision.cameraOn
   const toggleCamera = vision.toggleCamera
@@ -1411,11 +1471,26 @@ export default function ChatView({ onLogout }) {
     : null
   // A brain that sends task cards (work.known) shows them instead of the old job pill.
   const jobStrip = work.known ? null : <JobStrip job={runningJob} pending={pending ? pending.progress : null} onStop={handleStopTask} />
-  const openPrompts = messages.filter(isOpenPrompt)
+  const openPrompts = useMemo(() => messages.filter(isOpenPrompt), [messages])
   const workStack = (placement) => (
     <WorkStack work={work} prompts={openPrompts} activities={activities} live={liveUi.on ? liveRef.current : null}
       placement={placement} onStop={handleWorkStop} onShown={setWorkUp} />
   )
+
+  // The Nandi box's data, written to its store before paint (TalkWindow reads it, so the stage's
+  // memoised window body need not re-render for every step or tick of the other windows).
+  const talkData = useMemo(() => ({
+    turns: talkTurns, prompts: openPrompts, activities, voice: liveAwake && liveUi.door,
+    live: liveUi.on ? liveRef.current : null, coreState, light: liveLight(liveUi), liveSpeaking: liveUi.speaking,
+    amplitudeRef: voiceLevelRef, onActivate: globeTap, onStop: handleWorkStop, onDismiss: dismissTalk,
+  }), [talkTurns, openPrompts, activities, liveAwake, liveUi, coreState, globeTap, handleWorkStop, dismissTalk])
+  useLayoutEffect(() => { talkStoreRef.current.set(talkData) }, [talkData])
+  // With other windows up the box is one of them (first, so it tiles top left); alone it sits in the middle.
+  const talkItem = useMemo(() => (talkHeld ? {
+    id: 'talk', at: 0, type: 'talk', kind: 'doc', title: 'Nandi', source: (CORE_STATES[coreState] || CORE_STATES.idle).label,
+    alert: false, aspect: undefined, data: null, closeMs: undefined, closeFrom: undefined, closeAfterSpeech: false,
+  } : null), [talkHeld, coreState])
+  const stageItems = useMemo(() => (talkItem && items.length ? [talkItem, ...items] : items), [talkItem, items])
 
   return (
     <div className={`screen${stageMode ? ' screen--stage' : ''}${ambient ? ' screen--ambient' : ''}${liveUi.on ? ' screen--live' : ''}`}
@@ -1424,20 +1499,27 @@ export default function ChatView({ onLogout }) {
         live={{ on: liveUi.on, listening: liveUi.listening, asleep: liveUi.asleep, onToggle: toggleLive }} />
 
       <main className="screen__main" ref={mainRef}>
-        <Core state={coreState} mode={coreMode} dockRef={globeRef}
+        <Core state={coreState} mode={talkHeld ? 'hidden' : coreMode} dockRef={globeRef}
           amplitudeRef={voiceLevelRef} anchorRefs={coreAnchors} bottomTakenRef={bottomTakenRef}
           onActivate={globeTap} light={liveLight(liveUi)} liveSpeaking={liveUi.speaking} />
 
-        {!stageMode && work.known && workStack('middle')}
+        {!stageMode && work.known && !talkHeld && workStack('middle')}
 
-        <Stage ref={stageRef} items={items} renderContent={renderContent} onClose={closeCard}
+        <Stage ref={stageRef} items={stageItems} renderContent={renderContent} onClose={closeCard}
           onClear={clearStage} narrow={narrow} onArrangedChange={setArranged}
           speaking={speaking} />
+
+        {/* The Nandi box alone: in the middle, above the dock (with windows up it is one of them). */}
+        {talkHeld && !hasItems && (
+          <div className={`talk-solo${talkUp ? '' : ' talk-solo--leaving'}`}>
+            <TalkWindow store={talkStoreRef.current} solo />
+          </div>
+        )}
 
         <section className="voice" aria-label="Nandi">
           {showHint && (
             <p className="voice__hint" ref={hintRef}>
-              {/* With Live on the globe is Live's switch (its light: green awake, red asleep). */}
+              {/* With Live on the globe is Live's switch (its colour: green awake, deep blue asleep). */}
               {liveUi.on && liveUi.listening
                 ? (liveUi.asleep ? <>Say “Hey Nandi”, or tap the globe, to wake Live</>
                   : <>Live is listening · tap the globe to put it to sleep</>)
@@ -1470,13 +1552,14 @@ export default function ChatView({ onLogout }) {
                 : speaking ? 'Stop talking (Space)' : 'Talk (or hold Space)'} />
 
             <div className="dock__rest" ref={restRef}>
-              {liveUi.on
+              {/* The captions and the dock's task lines live in the Nandi box while it is up. */}
+              {!talkHeld && (liveUi.on
                 ? <LiveCaptions client={liveRef.current} caption={caption} docked={stageMode && !narrow} />
-                : <Captions caption={caption} hold={!!pending || speaking} docked={stageMode && !narrow} />}
+                : <Captions caption={caption} hold={!!pending || speaking} docked={stageMode && !narrow} />)}
               {stageMode && (
                 <div className="dock__end">
-                  {work.known ? workStack('dock') : jobStrip}
-                  <span className="dock__count">{items.length === 1 ? '1 window' : `${items.length} windows`}</span>
+                  {work.known ? (talkHeld ? null : workStack('dock')) : jobStrip}
+                  <span className="dock__count">{stageItems.length === 1 ? '1 window' : `${stageItems.length} windows`}</span>
                   {arranged && (
                     <button className="dock__btn" onClick={autoArrange} title="Put every window back in place (O)">Auto-arrange</button>
                   )}
@@ -1496,8 +1579,8 @@ export default function ChatView({ onLogout }) {
       <Console
         open={consoleOpen} onToggle={() => setConsoleOpen(o => !o)}
         tab={consoleTab} onTab={setConsoleTab}
-        messages={messages} activities={activities} onStopActivity={handleStopTask} onOpenAnswer={reopenAnswer}
-        workHistory={historyCards(work)} liveLines={liveLog.entries}
+        turns={turns} activities={activities} onStopActivity={handleStopTask} onWorkStop={handleWorkStop} onOpenAnswer={reopenAnswer}
+        workNow={runningCards(work)} workHistory={historyCards(work)}
         showLogs={showLogs} connected={connected} capDevices={capDevices}
         vision={consoleVision} tasksVersion={tasksVersion} routinesVersion={routinesVersion}
       />

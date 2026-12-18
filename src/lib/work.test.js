@@ -3,8 +3,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   FOLD_FAILED_MS, FOLD_OK_MS, KEEP_DONE, LEAVE_MS, MAX_SHOWN, anyRunning, cardEnd, cardPhase, cardTone,
-  duration, historyCards, initialWork, markAsked, nextChangeAt, progressLine, shownCards, stepStopping,
-  waitingPrompt, workLine, workReduce,
+  duration, historyCards, initialWork, markAsked, nextChangeAt, progressLine, runningCards, shownCards,
+  stepStopping, waitingPrompt, workLine, workReduce,
 } from './work.js'
 
 const T = 1_700_000_000_000
@@ -54,7 +54,9 @@ test('a done card never goes back to running; bad values are cleaned', () => {
   assert.deepEqual(s.cards.b.steps.map(x => [x.id, x.state]), [['k', 'unknown']])
 })
 
-test('a finished card stays up, then folds: 4 s when it went well, 10 s after a failure', () => {
+test('a finished card stays up, then folds: 10 s when it went well, 15 s after a failure', () => {
+  assert.equal(FOLD_OK_MS, 10000)
+  assert.equal(FOLD_FAILED_MS, 15000)
   let s = run([frame('ok', 1), frame('bad', 1, { started_at: T + 1 })])
   s = workReduce(s, frame('ok', 2, { state: 'done', status: 'ok', ended_at: T }), T)
   s = workReduce(s, frame('bad', 2, { state: 'done', status: 'error', ended_at: T }), T)
@@ -63,11 +65,36 @@ test('a finished card stays up, then folds: 4 s when it went well, 10 s after a 
   assert.equal(cardPhase(s.cards.ok, T + FOLD_OK_MS + LEAVE_MS + 1), 'gone')
   assert.equal(cardPhase(s.cards.bad, T + FOLD_OK_MS + LEAVE_MS + 1), 'up')
   assert.equal(cardPhase(s.cards.bad, T + FOLD_FAILED_MS + LEAVE_MS + 1), 'gone')
-  assert.deepEqual(shownCards(s, T + 5000).cards.map(c => c.id), ['bad'])
+  assert.deepEqual(shownCards(s, T + 5000).cards.map(c => c.id), ['ok', 'bad'])   // both up; same start, so by id
+  assert.deepEqual(shownCards(s, T + FOLD_OK_MS + LEAVE_MS + 1).cards.map(c => c.id), ['bad'])
   assert.equal(nextChangeAt(s, T), T + FOLD_OK_MS)
   assert.equal(nextChangeAt(s, T + FOLD_OK_MS), T + FOLD_OK_MS + LEAVE_MS)
   assert.equal(nextChangeAt(s, T + FOLD_FAILED_MS + LEAVE_MS), 0)
   assert.deepEqual(historyCards(s).map(c => c.id).sort(), ['bad', 'ok'])
+})
+
+test('a step keeps its call (the tool and its arguments) and one line of its result', () => {
+  const s = run([frame('a', 1, { steps: [
+    step('s1', 'ok', { ms: 80, call: 'home.intent__HassTurnOff({"name": "lights"})', result: 'Lights are off.' }),
+    step('s2', 'failed', { ms: 1200, call: 'whatsapp.MessageSendText()', error: 'session closed', result: '[whatsapp failed: session closed]' }),
+    step('s3'),
+  ] })])
+  const [s1, s2, s3] = s.cards.a.steps
+  assert.equal(s1.call, 'home.intent__HassTurnOff({"name": "lights"})')
+  assert.equal(s1.result, 'Lights are off.')
+  assert.equal(s2.call, 'whatsapp.MessageSendText()')
+  assert.equal(s2.result, '[whatsapp failed: session closed]')
+  assert.equal(s3.call, '')                                   // an older brain sends neither
+  assert.equal(s3.result, '')
+  const long = run([frame('b', 1, { steps: [step('x', 'ok', { call: 'q('.padEnd(500, 'a') + ')', result: 'r'.repeat(500) })] })])
+  assert.ok(long.cards.b.steps[0].call.length <= 200 && long.cards.b.steps[0].result.length <= 200)
+})
+
+test('the cards still running, newest first', () => {
+  let s = run([frame('a', 1), frame('b', 1, { started_at: T + 5 }), frame('c', 1, { started_at: T + 9 })])
+  s = workReduce(s, frame('b', 2, { state: 'done', status: 'ok', ended_at: T + 100 }), T + 100)
+  assert.deepEqual(runningCards(s).map(c => c.id), ['c', 'a'])
+  assert.equal(anyRunning(s), true)
 })
 
 test('a card that ended before this screen heard of it does not pop up again', () => {

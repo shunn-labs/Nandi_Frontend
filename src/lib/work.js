@@ -9,8 +9,13 @@
 //     status: ''|'ok'|'partial'|'error'|'cancelled', title,
 //     source: 'live'|'voice'|'chat'|'scheduled', device, started_at, ended_at,
 //     can_stop, stopping,
-//     steps: [{id, label, domain, title, state: 'running'|'ok'|'failed'|'unknown'|'stopped',
+//     steps: [{id, label, domain, title, call, result,
+//              state: 'running'|'ok'|'failed'|'unknown'|'stopped',
 //              started_at, ms, error, can_stop, stopping}]}
+//
+//  A step's `call` is the tool call as the brain made it, `tool(arguments)`, secrets already
+//  masked there (the card shows it: how Nandi thinks); `result` is one line of what came back
+//  (the transcript shows it, never the card). Both are at most 160 characters.
 //
 //  Always the task's whole state, so of two frames for one task the one with
 //  the higher seq wins (order on the wire does not matter). ui_snapshot carries
@@ -26,12 +31,15 @@
 //  components/WorkStack.jsx draws the cards.
 // ═══════════════════════════════════════════════════════════
 
-export const FOLD_OK_MS = 4000          // a card that went well folds this long after it ended
-export const FOLD_FAILED_MS = 10000     // one that failed or was cut short stays longer
+// How long a finished card stays on the screen (the owner's parameters: about ten seconds, longer
+// after a failure so the reason can be read). The Nandi box has its own time (lib/talkBox.js).
+export const FOLD_OK_MS = 10000         // a card that went well folds this long after it ended
+export const FOLD_FAILED_MS = 15000     // one that failed or was cut short stays longer
 export const LEAVE_MS = 450             // its fold animation (WorkStack.css .wcard--leaving)
 export const MAX_SHOWN = 3              // full cards at once; older running ones become pills
 export const KEEP_DONE = 30             // finished cards kept for the console
 const TITLE_MAX = 120
+const CALL_MAX = 200                    // a step's call and result lines (the brain clips them at 160)
 
 const asText = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null)
@@ -55,6 +63,8 @@ function stepOf(s) {
     label: asText(s && s.label),
     domain: asText(s && s.domain),
     title: asText(s && s.title).slice(0, TITLE_MAX) || asText(s && s.label),
+    call: asText(s && s.call).slice(0, CALL_MAX),
+    result: asText(s && s.result).slice(0, CALL_MAX),
     state,
     startedAt: num(s && s.started_at),
     ms: num(s && s.ms),
@@ -89,6 +99,10 @@ function cardOf(f, prev, now) {
           : Math.min(now, endedAt ?? now),
     // Stop pressed here, not yet confirmed by a frame (cleared by the next frame or a refused ack).
     asked: prev && state === 'running' ? prev.asked : null,
+    // By this screen's clock (the brain's started_at is its own clock): when this screen first saw
+    // the card, and when it last changed. The Nandi box follows changedAt (lib/talkBox.js).
+    seenAt: prev && prev.seenAt ? prev.seenAt : now,
+    changedAt: now,
   }
   return card
 }
@@ -142,7 +156,7 @@ export function workReduce(state, frame, now = Date.now()) {
       for (const [id, c] of Object.entries(cards)) {
         if (c.state === 'running' && !listed.has(id)) {
           cards[id] = { ...c, state: 'done', status: c.status || 'unknown', canStop: false, stopping: false,
-            asked: null, doneAt: now, steps: c.steps.map(s => (s.state === 'running' ? { ...s, state: 'unknown', canStop: false } : s)) }
+            asked: null, doneAt: now, changedAt: now, steps: c.steps.map(s => (s.state === 'running' ? { ...s, state: 'unknown', canStop: false } : s)) }
         }
       }
       return prune({ ...next, cards })
@@ -207,6 +221,13 @@ export function historyCards(state) {
   return Object.values(state.cards)
     .filter(c => c.state === 'done')
     .sort((a, b) => b.doneAt - a.doneAt || b.startedAt - a.startedAt)
+}
+
+/** The cards still running, newest first: the console's Activity tab while it shows what runs now. */
+export function runningCards(state) {
+  return Object.values(state.cards)
+    .filter(c => c.state === 'running')
+    .sort((a, b) => b.startedAt - a.startedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0))
 }
 
 /** Any task still running. */

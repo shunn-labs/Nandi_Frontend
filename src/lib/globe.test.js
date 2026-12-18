@@ -1,17 +1,22 @@
-// The globe's Live light, its tap, and its place beside the task cards (lib/globe.js).
+// The globe's colour for Live, its tap, and its place beside the task cards (lib/globe.js).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { ASIDE_BREAK_PX, LIGHT_RGB, asidePlace, globeTapAction, liveLight } from './globe.js'
+import { ASIDE_BREAK_PX, TINT_RGB, asidePlace, globeTapAction, liveLight } from './globe.js'
 
-test('the light: none with Live off, amber while it starts, red asleep, green awake', () => {
+test('the tint: none with Live off (the theme accent), amber while it starts, deep blue asleep, green awake', () => {
   assert.equal(liveLight(null), 'off')
   assert.equal(liveLight({ on: false, listening: true }), 'off')
   assert.equal(liveLight({ on: true, listening: false }), 'connecting')
   assert.equal(liveLight({ on: true, listening: true, asleep: true }), 'asleep')
   assert.equal(liveLight({ on: true, listening: true, asleep: false }), 'awake')
-  assert.deepEqual(Object.keys(LIGHT_RGB).sort(), ['asleep', 'awake', 'connecting'])
-  assert.ok(LIGHT_RGB.awake[1] > LIGHT_RGB.awake[0], 'awake is green')
-  assert.ok(LIGHT_RGB.asleep[0] > LIGHT_RGB.asleep[1], 'asleep is red')
+  assert.deepEqual(Object.keys(TINT_RGB).sort(), ['asleep', 'awake', 'connecting'])
+  assert.equal(TINT_RGB.off, undefined, 'off has no tint of its own')
+  const [ar, ag, ab] = TINT_RGB.awake
+  assert.ok(ag > ar && ag > ab, 'awake is green')
+  const [sr, sg, sb] = TINT_RGB.asleep
+  assert.ok(sb > sr && sb > sg && sb > 150 && sr < 80, 'asleep is a deep blue')
+  const [cr, cg, cb] = TINT_RGB.connecting
+  assert.ok(cr > cg && cg > cb, 'starting is amber')
 })
 
 test('the tap: awake → sleep, asleep → wake, starting → nothing, Live off → the old tap (talk)', () => {

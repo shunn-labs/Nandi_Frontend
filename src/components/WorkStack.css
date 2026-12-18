@@ -119,6 +119,12 @@
 .wstep__title { font-size: 13.5px; line-height: 1.35; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wstep--ok .wstep__title, .wstep--stopped .wstep__title { color: var(--text-secondary); }
 .wstep__line { font-size: 12px; color: var(--text-muted); font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The call the brain made: tool(arguments), one line, the whole of it on hover. */
+.wstep__call {
+  display: block; font-family: var(--font-mono); font-size: 11px; line-height: 1.4; color: var(--text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.9;
+}
+.wstep--running .wstep__call { color: var(--cyan-dim, var(--text-muted)); }
 .wstep__why { font-size: 12px; line-height: 1.4; color: var(--error); overflow-wrap: anywhere; }
 .wstep--unknown .wstep__why { color: var(--amber); }
 .wstep__ms { flex-shrink: 0; padding-top: 2px; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
