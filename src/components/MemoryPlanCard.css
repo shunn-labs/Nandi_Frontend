@@ -1,0 +1,24 @@
+/* ── Memory plan card ("Remember this?"; see MemoryPlanCard.jsx) ──────────────
+   Builds on the plan card (PlanCard.css) and the prompt card (App.css). Only
+   theme tokens are used, so every appearance and accent works. */
+
+.memory-plan__step { color: var(--text-primary); line-height: 1.4; }
+.memory-plan__row {
+  display: grid; grid-template-columns: 16px 18px auto 1fr; column-gap: 8px; align-items: baseline;
+  cursor: pointer;
+}
+.memory-plan__row input { margin: 0; accent-color: var(--cyan); cursor: pointer; }
+.memory-plan__row input:disabled { cursor: default; }
+.memory-plan__step--off .plan-card__action { color: var(--text-muted); text-decoration: line-through; }
+
+.memory-plan__store {
+  justify-self: start;
+  font: 500 0.7rem var(--font-mono); letter-spacing: 0.02em; text-transform: uppercase;
+  color: var(--text-secondary); background: var(--bg-hover);
+  border: 1px solid var(--border-light); border-radius: 4px; padding: 1px 6px; white-space: nowrap;
+}
+.memory-plan__store--lesson,
+.memory-plan__store--habit { color: var(--cyan); border-color: var(--cyan-edge); background: var(--cyan-soft); }
+.memory-plan__store--profile { color: var(--needs); border-color: var(--needs); background: var(--needs-soft); }
+
+.memory-plan__replaces { color: var(--text-muted); font-size: 0.85em; }
