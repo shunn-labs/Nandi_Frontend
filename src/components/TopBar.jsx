@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { CORE_STATES } from './Core.jsx'
 import { SCHEMES } from '../lib/themes.js'
+import { bellTitle } from '../lib/dak.js'
+import './DakBox.css'
 
 function useClock() {
   const [now, setNow] = useState(() => new Date())
@@ -31,11 +33,13 @@ const SCHEME_ICON = {
  * menuItems  [{ label, hint, onSelect }]; a `null` entry draws a divider
  * notice     optional { label, title, onClick }: a pill that stays visible
  *            while something needs to be (this device's mic is being shared)
+ * dak        optional { unseen, open, onToggle } — the bell left of the clock: the owner's Dak
+ *            (lib/dak.js), a red dot while something new waits; a click opens or closes the box
  * live       optional { on, listening, asleep, onToggle } — the Live switch (lib/live.js): Nandi
  *            listens through this page's mic, always on, and hands commands to her brain;
  *            asleep (only “Hey Nandi” is listened for) it shows a hollow dot
  */
-export default function TopBar({ coreState, menuItems, scheme, onScheme, notice, live }) {
+export default function TopBar({ coreState, menuItems, scheme, onScheme, notice, live, dak }) {
   const time = useClock()
   const [open, setOpen] = useState(false)
   const menuRef = useRef(null)
@@ -64,6 +68,19 @@ export default function TopBar({ coreState, menuItems, scheme, onScheme, notice,
         {notice && (
           <button className="topbar__notice" onClick={notice.onClick} title={notice.title}>
             <i aria-hidden="true" />{notice.label}
+          </button>
+        )}
+        {dak && (
+          <button className="icon-btn dak-bell" onClick={dak.onToggle} aria-pressed={!!dak.open}
+            title={dak.open ? 'Close your Dak' : bellTitle(dak.unseen)} aria-label={bellTitle(dak.unseen)}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 9a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9" /><path d="M10 19a2 2 0 0 0 4 0" />
+            </svg>
+            {dak.unseen > 0 && (
+              <span className={`dak-bell__dot${dak.unseen > 1 ? ' dak-bell__dot--count' : ''}`} aria-hidden="true">
+                {dak.unseen > 1 ? (dak.unseen > 99 ? '99+' : dak.unseen) : ''}
+              </span>
+            )}
           </button>
         )}
         <span className="topbar__clock">{time}</span>

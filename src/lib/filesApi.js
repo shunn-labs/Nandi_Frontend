@@ -138,6 +138,15 @@ export async function listClients() {
 export const markNotificationsRead = (ids) =>
   request('/api/notifications/read', { method: 'POST', body: ids ? { ids } : {} })
 
+// ── Dak, what the brain kept for the owner (Brain: api/dak.py, lib/dak.js) ───
+
+/** The box: { items: [...], unseen } (new first, then those seen in the last 7 days). */
+export const fetchDak = (limit = 50) => request(`/api/dak?limit=${limit}`)
+/** He opened them (every new one without ids) → { marked }; every screen's bell follows. */
+export const dakSeen = (ids = null) => request('/api/dak/seen', { method: 'POST', body: ids ? { ids } : {} })
+/** He cleared them (every item without ids) → { marked }. */
+export const dakDone = (ids = null) => request('/api/dak/done', { method: 'POST', body: ids ? { ids } : {} })
+
 // ── Where the owner is (Brain: manager/presence.py, GET /api/presence) ───
 
 /**
