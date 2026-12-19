@@ -809,6 +809,19 @@ body {
 .prompt-card__field small { color: var(--text-muted); }
 .activity-card__progress { width: 100%; height: 4px; margin-top: 6px; accent-color: var(--cyan); }
 .prompt-card__outcome { margin-top: 10px; font-size: 0.85rem; color: var(--text-secondary); }
+/* With Live awake: what to say to answer it. */
+.prompt-card__voice {
+  display: flex; align-items: center; gap: 6px; margin-top: 8px;
+  font-size: 0.8rem; color: var(--cyan);
+}
+/* Answered by his voice (the brain's voice door): the outcome arrives with a small flourish. */
+.prompt-card__outcome--voice { color: var(--text-primary); animation: prompt-voice 0.6s ease-out both; }
+.prompt-card__by { color: var(--cyan); font-weight: 500; }
+@keyframes prompt-voice {
+  0% { opacity: 0; transform: translateY(4px); letter-spacing: 0.06em; }
+  100% { opacity: 1; transform: none; letter-spacing: normal; }
+}
+@media (prefers-reduced-motion: reduce) { .prompt-card__outcome--voice { animation: none; } }
 
 /* ── Live device activity (what the phone agent is doing; see ActivityCard.jsx) ── */
 .activity-card {
@@ -903,6 +916,20 @@ kbd {
 .icon-btn:hover,
 .icon-btn[aria-expanded="true"] { color: var(--text-primary); background: var(--hover); }
 
+/* The top bar's Live switch (TopBar): its dot is the globe's light — green awake, red asleep,
+   amber while Live starts (lib/globe.js LIGHT_RGB). */
+.icon-btn.live-toggle {
+  display: inline-flex; align-items: center; gap: 5px; width: auto; padding: 0 8px;
+  font: 600 11px var(--font-display); letter-spacing: 0.08em;
+}
+.icon-btn.live-toggle[aria-pressed="true"] { color: var(--cyan); }
+.live-toggle__dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.5; }
+.live-toggle[aria-pressed="true"] .live-toggle__dot { opacity: 1; background: #f59e0b; animation: live-dot-wait 1.2s ease-in-out infinite; }
+.live-toggle[aria-pressed="true"].live-toggle--on .live-toggle__dot { background: #10b981; box-shadow: 0 0 6px #10b981; animation: none; }
+.live-toggle[aria-pressed="true"].live-toggle--asleep .live-toggle__dot { background: #1d4ed8; box-shadow: 0 0 5px #1d4ed8; animation: none; }
+@keyframes live-dot-wait { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .live-toggle[aria-pressed="true"] .live-toggle__dot { animation: none; } }
+
 /* ── Top bar ── */
 .topbar {
   position: relative; z-index: 20;
@@ -951,7 +978,9 @@ kbd {
    between the middle and the dock slot. The voice layer covers it all too but
    lets clicks through, except on its own controls. */
 .core { position: absolute; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; }
-.core--dock, .core--narrow-dock { pointer-events: none; }
+.core--dock, .core--narrow-dock, .core--hidden { pointer-events: none; }
+/* Inside the Nandi box: the canvas is the box's globe slot (TalkWindow.css sizes the slot). */
+.core--slot { cursor: pointer; }
 .voice { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 
 /* Their `top` is set by Core so they stay just under it as it moves. */
@@ -1305,6 +1334,26 @@ kbd {
 .tr__text { min-width: 0; overflow-wrap: anywhere; font: 400 13px/1.6 var(--font-body); color: var(--text-secondary); }
 .tr__text--user { color: var(--text-primary); }
 .tr__tag { margin-left: 6px; font: 400 11px var(--font-mono); color: var(--cyan-dim); }
+/* Turn by turn (lib/turns.js): a line between turns; the steps of a task as one row. */
+.tr__sep { border: 0; border-top: 1px solid var(--border); margin: 5px 0; }
+.turn { padding: 1px 0; }
+.tr__steps { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.trstep { display: flex; align-items: center; gap: 8px; min-width: 0; font: 400 12px/1.5 var(--font-mono); }
+.trstep .wmark { width: 14px; height: 14px; flex-shrink: 0; }
+.tr .wmark__draw { animation: none; stroke-dashoffset: 0; }
+.tr .wmark__fill { animation: none; }
+.trstep__call { flex: 0 1 auto; min-width: 0; max-width: 58%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+.trstep--running .trstep__call { color: var(--text-primary); }
+.trstep__ms { flex-shrink: 0; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.trstep__result { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.trstep__result--ok::before { content: '→ '; opacity: 0.6; }
+.trstep__result--failed { color: var(--error); }
+.trstep__result--unknown { color: var(--amber); }
+.trstep__end { color: var(--text-muted); font-size: 11.5px; padding-left: 22px; }
+.tr--steps .tr__who { color: var(--text-muted); }
+.activity__bar { display: flex; align-items: center; gap: 8px; padding-bottom: 2px; color: var(--text-muted); }
+.activity__bar .logs__clear { margin-left: auto; }
+.activity__bar .logs__clear:disabled { opacity: 0.4; cursor: default; }
 
 .logs__head { display: flex; align-items: center; gap: 8px; padding-bottom: 4px; color: var(--text-muted); }
 .logs__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
@@ -1320,6 +1369,10 @@ kbd {
 .log-entry--warn  .log-entry__msg { color: var(--amber); }
 .log-entry--error .log-entry__msg { color: var(--red); }
 .log-entry--step  .log-entry__msg { color: var(--log-step); }
+/* A tool call that worked (the brain's ✓): the theme's green, a shade bolder than plain lines. */
+.log-entry--ok    .log-entry__msg { color: var(--green); font-weight: 500; }
+/* The Transcript: a line Live heard that was not for Nandi (room talk). */
+.tr__text--aside { opacity: 0.55; }
 
 .devices { border-collapse: collapse; margin-bottom: 10px; }
 .devices td { padding: 3px 18px 3px 0; color: var(--text-secondary); vertical-align: middle; }

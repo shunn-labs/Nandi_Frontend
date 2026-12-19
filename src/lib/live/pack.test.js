@@ -35,7 +35,7 @@ test('every_section_the_core_needs_is_there', () => {
   assert.ok(pack.brain.timing.linkTries >= 1 && pack.brain.timing.taskTimeoutS > 0)
   assert.ok(pack.brain.needsYou.en.includes('{title}') && pack.brain.needsYou.hi.includes('{title}'))
   for (const key of ['presence', 'ok', 'go_on', 'dictation_start', 'cancelled', 'done', 'sorry', 'busy_on', 'busy_off',
-    'removed', 'saved', 'discarded', 'my_mistake']) assert.ok(pack.clips[key].length >= 1, `clip ${key}`)
+    'removed', 'saved', 'discarded', 'my_mistake', 'end_ask']) assert.ok(pack.clips[key].length >= 1, `clip ${key}`)
   assert.ok(pack.judge.system && pack.judge.tidySystem && pack.brain.reportSystem)
   assert.equal(pack.judge.tidySchema.type, 'object')
   assert.equal(pack.brain.reportSchema.type, 'object')
@@ -179,13 +179,25 @@ test('pack_v8_voice_id_timings_and_the_refusal_lines', () => {
   assert.throws(() => parsePack(old), /voice_id\.refuse_every_s/)
 })
 
+test('pack_v12_quicker_turns', () => {
+  assert.ok(pack.version >= 12)
+  assert.equal(pack.timing.mergeS, 2.0)                           // spec L-015: a command waits for the piece he is still saying
+  assert.equal(pack.timing.mergeWaitS, 1.5)
+  assert.ok(pack.brain.system.includes('may join two pieces he said with a short pause'), 'the judge knows a line may be two pieces')
+  assert.ok(pack.sleep.brainSystem.includes('may join two pieces he said with a short pause'))
+  assert.ok(!pack.judge.system.includes('may join two pieces'), 'only brain mode joins lines')
+  assert.ok(pack.brain.reportSystem.includes('may be just "Done."'), 'a report may be one word')
+  const older = parsePack(packText.replace('"merge_s": 2.0,', '').replace('"merge_wait_s": 1.5,', ''))
+  assert.deepEqual([older.timing.mergeS, older.timing.mergeWaitS], [0, 0], 'an older pack: off')
+})
+
 test('pack_v9_reports_are_short_batched_and_skip_what_is_still_open', () => {
   assert.ok(pack.version >= 9)
   assert.equal(pack.brain.reportVerbatimMaxWords, 15)
   assert.equal(pack.brain.timing.reportHoldOpenS, 20)
   assert.equal(pack.brain.timing.reportQuietS, 2.5)
   const r = pack.brain.reportSystem
-  assert.ok(r.includes('At most 20 words'), 'a word limit for the whole report')
+  assert.ok(r.includes('At most 12 words'), 'a word limit for the whole report (20 in v9, 12 since v12)')
   assert.ok(r.includes('Tasks still running or waiting: do not mention them'), 'no leftover line unless asked')
   assert.ok(r.includes('"asked_for_status" is true'), 'status still tells what runs and waits')
   assert.ok(r.includes('Never hide a failure'))

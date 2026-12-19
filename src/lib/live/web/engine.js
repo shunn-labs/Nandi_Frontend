@@ -117,6 +117,7 @@ export class LiveEngine {
    *             judgeClient?, setTimer, clearTimer, setRepeat, clearRepeat, online, voiceGate? }
    *             voiceGate: { check(line, signal) → { verdict, score } } checks each line's voice (spec L-011;
    *             only where a voiceprint exists: Live on the voice server)
+   *             warmTts: true = open the voice's connection ahead of speech (spec L-015; the voice server)
    * storage     localStorage (keys, meter, day logs, task records), or a fake
    * brain       { getToken, url, clientId, deviceName, recentChat? } – commands go to Nandi's brain; null =
    *             the test build's pretend commands (the lab). recentChat(n) → [{ who: owner|nandi, text }]:
@@ -153,6 +154,7 @@ export class LiveEngine {
     this.lastAudio = -1e9
     this.idleTimer = null
     this.lastToken = undefined
+    this.doorWas = false              // the voice door, as the screen was last told (spec L-013)
     this.offBus = this.bus.subscribe((ev) => {
       if (ev.kind === 'sleep' && this.link) {                     // the kept brain connection: awake only
         if (ev.asleep) this.link.keep(false)
@@ -183,6 +185,7 @@ export class LiveEngine {
         connectS: pack.brain.timing.brainConnectS, WebSocket: deps.WebSocket, scheduler: this.sched, clock,
         pingS: pack.brain.timing.linkPingS, pongS: pack.brain.timing.linkPongS,
         freshS: pack.brain.timing.linkFreshS, checkS: pack.brain.timing.linkCheckS,
+        controlS: pack.brain.timing.doorS, onFeatures: () => this.doorChanged(),
       })
       launch(sig => this.taskList.run(sig), { signal: this.root.signal, onError })   // the one worker
     }
@@ -273,7 +276,7 @@ export class LiveEngine {
       echoTailS: pack.timing.echoTailS, clock, frameMs: pack.frameMs })
     s.tts = this.speaks
       ? new ElevenTts({ key: s.keys.elevenLabs, voiceId: s.keys.voiceId, pack, meter: this.meter, onNotice: t => this.notice(t),
-        fetch: deps.fetch, now: clock, setTimer: deps.setTimer, clearTimer: deps.clearTimer })
+        fetch: deps.fetch, now: clock, setTimer: deps.setTimer, clearTimer: deps.clearTimer, warm: deps.warmTts === true })
       : SILENT_TTS
     s.clips = new LiveClips({ tts: s.tts, texts: pack.clips, store: this.clipStore, random: deps.random || Math.random,
       recent: clipMemory(this.storage) })
@@ -390,7 +393,7 @@ export class LiveEngine {
     }
     const where = this.link ? "commands go to Nandi's brain" : 'commands are pretend (no brain)'
     if (s.sleeper) {
-      if (!s.wake) this.notice(`The wake word model couldn't load (${s.wakeWhy || 'unknown'}): wake Nandi with the Wake button.`)
+      if (!s.wake) this.notice(`The wake word model couldn't load (${s.wakeWhy || 'unknown'}): tap the globe to wake Nandi.`)
       const how = s.wake ? 'say “hey Nandi” to wake it' : 'the wake word model is missing, so press Wake'
       this.notice(`Live is on, asleep: ${how}; nothing is sent until then. Awake: ${pack.models.stt} · ${s.tts.model} · ` +
         `${pack.models.judge}; ${where}.`)
@@ -639,6 +642,22 @@ export class LiveEngine {
     this.taskList.setLink(token ? this.link : null)
   }
 
+  /**
+   * Spec L-013: whether he can answer cards by voice here — the brain has the voice door, the pack has
+   * its lines, and this Live knows his voice (voice ID: only his voice approves). The screen shows its
+   * voice hints on cards by this ("door" on the bus, and in the opening message).
+   */
+  doorOn() {
+    return !!(this.link && this.link.canControl && this.pack.brain.voiceDoor && this.deps.voiceGate)
+  }
+
+  doorChanged() {
+    const on = this.doorOn()
+    if (on === this.doorWas) return
+    this.doorWas = on
+    this.bus.emit('door', { on })
+  }
+
   linkProblem() {
     switch (this.taskList.linkState) {
       case 'refused': return 'The brain refused the sign-in: sign in again. Commands wait until then.'
@@ -749,7 +768,7 @@ export class LiveEngine {
   /** The panel's opening message (control = this page drives Live). */
   hello(control) {
     return { type: 'hello_ok', control, listening: this.session != null, asleep: this.asleep,
-      link: this.link ? this.taskList.linkState : 'none', tasks: this.tasks() }
+      link: this.link ? this.taskList.linkState : 'none', door: this.doorOn(), tasks: this.tasks() }
   }
 
   /** For a page that follows: the opening message and the last lines, said and notices. */

@@ -80,6 +80,21 @@ export class LiveRules {
     return ws.some(x => this.w.stopWords.has(x)) || this.hasPhrase(ws.join(' '), this.w.stopPhrases)
   }
 
+  /**
+   * Spec L-013, the voice door: what a stop line names ("stop the WhatsApp one" → ["whatsapp"]): its
+   * words without the name, the stop phrases and words, the fillers and the words that never name
+   * anything (pack v10 brain.voice_door.no_target_words). Empty for "ruko", "stop it", "Nandi, stop this".
+   */
+  stopTarget(text, noTarget = new Set()) {
+    let rest = ` ${this.withoutName(text).join(' ')} `
+    for (const p of this.w.stopPhrases) {
+      const n = ` ${LiveRules.norm(p)} `
+      if (n.trim() === '') continue
+      while (rest.includes(n)) rest = rest.replaceAll(n, ' ')
+    }
+    return rest.split(' ').filter(x => x !== '' && !this.w.stopWords.has(x) && !this.w.fillers.has(x) && !noTarget.has(x))
+  }
+
   /** "Nandi?", "Nandi, are you there?", "नंदी सुन रहे हो?" */
   isPresence(text) {
     if (!this.hasName(text)) return false
@@ -87,9 +102,66 @@ export class LiveRules {
     return rest.length === 0 || (rest.length <= this.th.presenceMaxWords && this.hasPhrase(text, this.w.presence))
   }
 
+  /**
+   * The line ends a dictation (spec L-014, pack v11): without the name it is at most
+   * thresholds.dictation_end_max_words words, has a words.dictation_end phrase, and what is left after the
+   * end phrases, the closers (words.dictation_end_tail), the fillers and the yes/no words is nothing:
+   * "bas", "That's it, Nandi", "No, that's it. इतना ही बोलना था", "Yeah, that's it complete. Please note
+   * that." A pack without the tail list keeps the old rule: a short line with an end phrase.
+   */
   isDictationEnd(text) {
     const ws = this.withoutName(text)
-    return ws.length >= 1 && ws.length <= this.th.dictationEndMaxWords && this.hasPhrase(ws.join(' '), this.w.dictationEnd)
+    if (ws.length < 1 || ws.length > this.th.dictationEndMaxWords) return false
+    const n = ws.join(' ')
+    if (!this.hasPhrase(n, this.w.dictationEnd)) return false
+    return this.dictationRest(n).length === 0
+  }
+
+  /** The words of a dictation line left once its end phrases, closers, fillers and yes/no words are gone. */
+  dictationRest(norm) {
+    let rest = ` ${norm} `
+    const phrases = [...this.w.dictationEnd, ...(this.w.dictationEndTail ?? [])]
+      .map(p => LiveRules.norm(p)).filter(p => p !== '').sort((a, b) => b.length - a.length)
+    for (const p of phrases) {
+      const n = ` ${p} `
+      while (rest.includes(n)) rest = rest.replaceAll(n, ' ')
+    }
+    return rest.split(' ').filter(x => x !== '' && !this.w.fillers.has(x) && !this.w.yes.has(x) && !this.w.no.has(x))
+  }
+
+  /**
+   * Not an end, but worth asking "Is that all?" (spec L-014), within thresholds.dictation_ask_max_words:
+   * an end phrase of two or more words opens the line ("that's it about the motor, now the battery…") or
+   * closes it ("…we meet at ten and that's it"), fillers around them not counted; or the line's first
+   * clause, up to its first punctuation, is an end by itself ("Done. Now send it to Rahul", "Bas, ab isko
+   * bhej do"). A single end word inside content ("the PCB layout is done, next the enclosure", "end of the
+   * month payment") is content.
+   */
+  dictationEndAsk(text) {
+    if (this.isDictationEnd(text)) return false
+    const all = this.withoutName(text)
+    if (all.length < 2 || all.length > this.th.dictationAskMaxWords) return false
+    const plain = x => !this.w.fillers.has(x) && !this.w.yes.has(x) && !this.w.no.has(x)
+    const first = all.findIndex(plain)
+    if (first < 0) return false
+    const ws = all.slice(first)
+    while (ws.length && !plain(ws[ws.length - 1])) ws.pop()
+    const head = ` ${ws.slice(0, 4).join(' ')} `
+    const tail = ` ${ws.slice(-3).join(' ')} `
+    const multi = this.w.dictationEnd.map(p => LiveRules.norm(p)).filter(n => n.includes(' '))
+    if (multi.some(n => head.includes(` ${n} `) || tail.includes(` ${n} `))) return true
+    const clauses = text.split(/[.,!?;:।॥—–-]+/).map(c => c.trim()).filter(c => c !== '')
+    for (let k = 1; k < clauses.length && k <= 2; k++) {
+      const prefix = clauses.slice(0, k).join(' ')
+      if (LiveRules.words(prefix).length < LiveRules.words(text).length && this.isDictationEnd(prefix)) return true
+    }
+    return false
+  }
+
+  /** "more", "aur", "not yet", "ek aur": the answer to "Is that all?" that keeps the dictation going (spec L-014). */
+  isMore(text) {
+    const ws = this.withoutName(text)
+    return ws.length >= 1 && ws.length <= this.th.dictationEndMaxWords && this.hasPhrase(ws.join(' '), this.w.more ?? [])
   }
 
   isRemoveLast(text) { return this.hasPhrase(text, this.w.removeLast) }

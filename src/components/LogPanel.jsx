@@ -23,6 +23,10 @@ function getToken() {
 
 function classifyLog(msg) {
   if (!msg) return 'info'
+  // The brain marks each tool call's outcome itself: ✗ failed, ✓ worked. Its verdict wins over
+  // words in the result ("✓ … → no errors found" is not an error).
+  if (msg.includes('✗')) return 'error'
+  if (msg.includes('✓')) return 'ok'
   const lower = msg.toLowerCase()
   if (lower.includes('error') || lower.includes('failed') || lower.includes('❌')) return 'error'
   if (lower.includes('warn') || lower.includes('⚠️')) return 'warn'

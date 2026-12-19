@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react'
+import { TINT_RGB, asidePlace } from '../lib/globe.js'
 
 /**
  * The living core: a sphere of dots drawn on a canvas that covers the main
@@ -19,6 +20,12 @@ import React, { useEffect, useRef } from 'react'
  * Colours come from the theme's CSS variables (--acc-rgb, --needs-rgb, --glow),
  * so light and dark and every accent just work.
  *
+ * With Nandi Live on, the dots themselves take Live's colour (lib/globe.js):
+ * green while Live is awake, deep blue while it is asleep, amber while it
+ * starts; with Live off they keep the theme's accent. A card waiting for him
+ * (needs) is amber whatever Live does, and offline is grey. Tapping the globe
+ * with Live on wakes or sleeps Live (ChatView decides).
+ *
  * Props:
  *   state         a key of CORE_STATES
  *   mode          where it sits:
@@ -27,6 +34,12 @@ import React, { useEffect, useRef } from 'react'
  *                                right of the chat bar (dockRef)
  *                   narrow-dock  the same on a phone (the slot is left of the bar)
  *                   ambient      bigger, in the middle
+ *                   aside        task cards take the middle (WorkStack): smaller,
+ *                                on the left (above them on a narrow screen)
+ *                   slot         inside the Nandi box (TalkWindow): the canvas is
+ *                                the box's globe slot, the core fills it
+ *                   hidden       the Nandi box has its own globe: this one fades out
+ *                                where it is, and comes back when the box folds
  *   dockRef       the element whose box the core sits in when docked. Its
  *                 rect is measured on resize, never per frame.
  *   amplitudeRef  ref holding Nandi's current voice level (0..1). A ref, so
@@ -38,8 +51,11 @@ import React, { useEffect, useRef } from 'react'
  *                 its pill stay clear of them (it moves up, and only shrinks if
  *                 that is not enough) — the voice panel is much taller than the
  *                 chat bar, and the captions float above whichever is there.
- *   onActivate    called when the core itself is clicked (centre / ambient;
+ *   onActivate    called when the core itself is clicked (centre / ambient / aside;
  *                 when docked the slot is a button of its own)
+ *   light         Live's state, the dots' tint: off | connecting | asleep | awake (lib/globe.js liveLight)
+ *   liveSpeaking  Nandi is talking through Live: the ripples move by themselves (Live's
+ *                 voice level does not reach this page)
  */
 export const CORE_STATES = {
   idle:      { label: 'Standing by',       spin: 0.12 },
@@ -60,6 +76,10 @@ const POINTS = fibonacciSphere(560)
 const POINTS_SMALL = fibonacciSphere(170)
 const POINTS_MID = fibonacciSphere(300)
 const DOCKED = new Set(['dock', 'narrow-dock'])
+// Modes with nothing kept under the core (no hint, no pill).
+const NO_ANCHORS = new Set(['dock', 'narrow-dock', 'aside', 'slot', 'hidden'])
+// In the box's slot: the core's radius as a share of the slot's shorter side (its glow fits too).
+const SLOT_R = 0.3
 
 function fibonacciSphere(n) {
   const pts = []
@@ -113,19 +133,21 @@ function readColours() {
   }
 }
 
-export default function Core({ state, mode = 'center', dockRef, amplitudeRef, anchorRefs, bottomTakenRef, onActivate }) {
+export default function Core({ state, mode = 'center', dockRef, amplitudeRef, anchorRefs, bottomTakenRef, onActivate,
+  light = 'off', liveSpeaking = false }) {
   const canvasRef = useRef(null)
   // Everything the animation loop reads lives in refs, so props can change
   // without restarting the loop.
   const propsRef = useRef({})
-  propsRef.current = { state, mode, dockRef, amplitudeRef, anchorRefs, bottomTakenRef }
+  propsRef.current = { state, mode, dockRef, amplitudeRef, anchorRefs, bottomTakenRef, light, liveSpeaking }
   const geomRef = useRef({ x: 0, y: 0, r: 0 })
 
   useEffect(() => {
     const canvas = canvasRef.current
     const ctx = canvas.getContext('2d')
     const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    const sim = { t: 0, rot: 0, spin: 0.12, level: 0, swirl: 0, col: null, init: false, x: 0, y: 0, r: 0 }
+    const sim = { t: 0, rot: 0, spin: 0.12, level: 0, swirl: 0, col: null, init: false, x: 0, y: 0, r: 0,
+      hide: 0 }
     let colours = readColours()
     let w = 0, h = 0, dpr = 1, raf = 0, last = performance.now()
     // Resizing the backing store clears the canvas. Done from the observer it
@@ -181,22 +203,31 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
       // Where the core should be.
       let tx = w / 2, ty, tr
       if (p.mode === 'ambient') { ty = h * 0.4; tr = clamp(Math.min(w, h) * 0.17, 60, 140) }
+      else if (p.mode === 'slot') { ty = h / 2; tr = Math.max(10, Math.min(w, h) * SLOT_R) }
+      else if (p.mode === 'aside') { const a = asidePlace(w, h, p.bottomTakenRef?.current || 0); tx = a.x; ty = a.y; tr = a.r }
       else if (DOCKED.has(p.mode) && slot) { tx = slot.x; ty = slot.y; tr = Math.max(10, Math.min(slot.w, slot.h) * 0.34) }
       else { const c = centerPlace(w, h, p.bottomTakenRef?.current || 0); ty = c.y; tr = c.r }
       if (!sim.init) Object.assign(sim, { x: tx, y: ty, r: tr, init: true })
       sim.x += (tx - sim.x) * k; sim.y += (ty - sim.y) * k; sim.r += (tr - sim.r) * k
       geomRef.current = { x: sim.x, y: sim.y, r: sim.r }
 
-      const target = st === 'needs' ? colours.needs : st === 'offline' ? OFFLINE_RGB : colours.acc
+      // The dots' colour: a card waiting for him, offline, Live's state, else the theme's accent.
+      const target = st === 'needs' ? colours.needs : st === 'offline' ? OFFLINE_RGB : TINT_RGB[p.light] || colours.acc
       if (!sim.col) sim.col = target.slice()
       for (let i = 0; i < 3; i++) sim.col[i] += (target[i] - sim.col[i]) * k
+      // Hidden (the Nandi box has its own globe): fade out where it is, and back in when the box folds.
+      sim.hide += ((p.mode === 'hidden' ? 1 : 0) - sim.hide) * (1 - Math.exp(-dt * 7))
 
       sim.t += dt * speed
       sim.spin += (CORE_STATES[st].spin - sim.spin) * k
       sim.rot += dt * sim.spin * speed
       sim.swirl += ((st === 'thinking' ? 1 : 0) - sim.swirl) * k
-      // Only Nandi's voice moves it.
-      const level = st === 'speaking' ? Math.min(1, p.amplitudeRef?.current || 0) : 0
+      // Only Nandi's voice moves it. Through Live her voice level is not known here: a calm
+      // made-up one, so the ripples still say "speaking".
+      let level = st === 'speaking' ? Math.min(1, p.amplitudeRef?.current || 0) : 0
+      if (st === 'speaking' && p.liveSpeaking && level < 0.02 && !reduceMotion) {
+        level = 0.22 + 0.2 * (0.5 + 0.5 * Math.sin(sim.t * 9)) * (0.6 + 0.4 * Math.sin(sim.t * 2.3))
+      }
       sim.level += (level - sim.level) * (1 - Math.exp(-dt * 16))
 
       const R = draw(ctx, dpr, w, h, sim, st, colours.glow)
@@ -204,7 +235,7 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
       // Keep the hint and job pill just under the core while it is in the
       // middle. Compared with the element's own value, so one that was just
       // mounted (the hint comes and goes) gets its place on the next frame.
-      if (!DOCKED.has(p.mode)) {
+      if (!NO_ANCHORS.has(p.mode)) {
         const top = `${Math.round(sim.y + R * 1.5 + 18)}px`
         for (const ref of p.anchorRefs || []) {
           if (ref.current && ref.current.style.top !== top) ref.current.style.top = top
@@ -221,18 +252,20 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
   }, [])
 
   const handlePointerDown = (e) => {
-    if (DOCKED.has(mode)) return
+    if (DOCKED.has(mode) || mode === 'hidden') return
     const { x, y, r } = geomRef.current
     const rect = e.currentTarget.getBoundingClientRect()
     if (Math.hypot(e.clientX - rect.left - x, e.clientY - rect.top - y) < r * 1.4) onActivate?.()
   }
 
+  const liveWords = { awake: ' Live is awake: click the core to put it to sleep.',
+    asleep: ' Live is asleep: click the core to wake it.', connecting: ' Live is starting.' }[light]
   return (
     <canvas
       ref={canvasRef}
       className={`core core--${mode}`}
       onPointerDown={handlePointerDown}
-      aria-label={`Nandi: ${(CORE_STATES[state] || CORE_STATES.idle).label}. Click the core to talk.`}
+      aria-label={`Nandi: ${(CORE_STATES[state] || CORE_STATES.idle).label}.${liveWords || ' Click the core to talk.'}`}
       role="img"
     />
   )
@@ -243,10 +276,11 @@ function draw(ctx, dpr, w, h, sim, st, glow) {
   const { x, y, level } = sim
   let R = sim.r
   const [r, g, b] = sim.col.map(Math.round)
-  const alpha = st === 'offline' ? 0.5 : 1
+  const alpha = (st === 'offline' ? 0.5 : 1) * (1 - sim.hide)
   const rgba = (a) => `rgba(${r},${g},${b},${a})`
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, w, h)
+  if (alpha < 0.01) return R                              // hidden: nothing to draw
 
   if (st === 'needs') R *= 1 + 0.035 * Math.sin(sim.t * 3.2)
   else if (st === 'idle' || st === 'listening') R *= 1 + 0.018 * Math.sin(sim.t * 1.1)

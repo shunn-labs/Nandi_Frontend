@@ -118,6 +118,8 @@ export function parsePack(input) {
       dictationPauseS: dbl(t, 'dictation_pause_s', 'timing.'),
       backchannelGapS: dbl(t, 'backchannel_gap_s', 'timing.'),
       dictationTimeoutS: dbl(t, 'dictation_timeout_s', 'timing.'),
+      /** v11 (spec L-014): after "Is that all?", how long his next line may just answer it. */
+      dictationEndAnswerS: dblOr(t, 'dictation_end_answer_s', 'timing.', 10.0),
       saveConfirmS: dbl(t, 'save_confirm_s', 'timing.'),
       busyTimeoutS: dbl(t, 'busy_timeout_s', 'timing.'),
       callSuspectS: dbl(t, 'call_suspect_s', 'timing.'),
@@ -126,6 +128,13 @@ export function parsePack(input) {
       holdLowS: dblOr(t, 'hold_low_s', 'timing.', 0),
       /** v5: after a command, another low-risk one within this gets no ack (only the first of a burst); 0 = off. */
       ackBurstS: dblOr(t, 'ack_burst_s', 'timing.', 0),
+      /**
+       * v12 (spec L-015): a command waits for the next line when he is already talking again within merge_s
+       * of its end; the two are judged as one. merge_wait_s: how long after he stops it waits for that line's
+       * text. 0 = off (an older pack: each line is its own command, as before).
+       */
+      mergeS: dblOr(t, 'merge_s', 'timing.', 0),
+      mergeWaitS: dblOr(t, 'merge_wait_s', 'timing.', 0),
       pretendWorkS: dbl(t, 'pretend_work_s', 'timing.'),
       echoTailS: dbl(t, 'echo_tail_s', 'timing.'),
       keepDays: int(t, 'keep_days', 'timing.'),
@@ -145,6 +154,8 @@ export function parsePack(input) {
       stopMaxWords: int(th, 'stop_max_words', 'thresholds.'),
       presenceMaxWords: int(th, 'presence_max_words', 'thresholds.'),
       dictationEndMaxWords: int(th, 'dictation_end_max_words', 'thresholds.'),
+      /** v11 (spec L-014): a longer dictation line that opens with an end phrase gets "Is that all?" up to this length. */
+      dictationAskMaxWords: intOr(th, 'dictation_ask_max_words', 'thresholds.', 20),
       saveAnswerMaxWords: int(th, 'save_answer_max_words', 'thresholds.'),
       callSuspectConf: dbl(th, 'call_suspect_conf', 'thresholds.'),
       sleepConf: dblOr(th, 'sleep_conf', 'thresholds.', 0.85),
@@ -159,6 +170,10 @@ export function parsePack(input) {
       stopWords: new Set(list(w, 'stop_words', 'words.')),
       stopPhrases: list(w, 'stop_phrases', 'words.'),
       dictationEnd: list(w, 'dictation_end', 'words.'),
+      /** v11 (spec L-014): closers allowed around an end phrase ("please", "complete it", "बोलना था"), and the
+       *  words that answer "Is that all?" with "more". An older pack: none (the v10 rule, a short line only). */
+      dictationEndTail: listOr(w, 'dictation_end_tail', 'words.'),
+      more: listOr(w, 'more', 'words.'),
       removeLast: list(w, 'remove_last', 'words.'),
       cancelPlan: list(w, 'cancel_plan', 'words.'),
       presence: list(w, 'presence', 'words.'),
@@ -233,7 +248,20 @@ export function parsePack(input) {
         linkPongS: dblOr(bt, 'link_pong_s', 'brain.timing.', 10),
         linkFreshS: dblOr(bt, 'link_fresh_s', 'brain.timing.', 5),
         linkCheckS: dblOr(bt, 'link_check_s', 'brain.timing.', 1.5),
+        /**
+         * v10, the voice door (spec L-013): how long Live waits for the brain's answer to his words
+         * (connection included) before it goes on as before, and how long after "which one?" his next
+         * line may just name it.
+         */
+        doorS: dblOr(bt, 'door_s', 'brain.timing.', 3),
+        doorFollowS: dblOr(bt, 'door_follow_s', 'brain.timing.', 20),
       },
+      /**
+       * Pack v10 (spec L-013), the voice door: what Nandi says after the brain acted on his words (by the
+       * brain's say_key, then language), the longest line that can answer a card, and the words that never
+       * name what to stop. Null in an older pack: no voice door, Live behaves as before.
+       */
+      voiceDoor: voiceDoorOf(b),
     },
     /**
      * Pack v3: the judge's instructions for a device that can sleep (agent: mind/prompt.py SYSTEM_SLEEP,
@@ -247,6 +275,26 @@ export function parsePack(input) {
      * minSpeechS of speech is too short to tell. Null in an older pack (the conductor's defaults).
      */
     voiceId: voiceIdOf(root),
+  }
+}
+
+function voiceDoorOf(b) {
+  const d = b.voice_door
+  if (d == null || typeof d !== 'object' || Array.isArray(d)) return null
+  const lines = {}
+  for (const [k, v] of Object.entries(obj(d, 'lines', 'brain.voice_door.'))) {
+    if (v == null || typeof v !== 'object' || Array.isArray(v) || !('en' in v)) {
+      throw new Error(`conversation pack: brain.voice_door.lines.${k} has no en line`)
+    }
+    lines[k] = Object.fromEntries(Object.entries(v).map(([lang, text]) => [lang, String(text)]))
+  }
+  for (const k of ['stopped', 'allowed', 'denied', 'chose', 'which', 'tap_voice', 'tap_card', 'or']) {
+    if (!(k in lines)) throw new Error(`conversation pack: missing brain.voice_door.lines.${k}`)
+  }
+  return {
+    answerMaxWords: int(d, 'answer_max_words', 'brain.voice_door.'),
+    noTargetWords: new Set(list(d, 'no_target_words', 'brain.voice_door.')),
+    lines,
   }
 }
 

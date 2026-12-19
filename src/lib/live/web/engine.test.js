@@ -17,7 +17,7 @@ test('a spoken command, as the panel sees it: heard, judged, "Okay sir", the bra
   const r = engineRig()
   assert.deepEqual(await r.engine.start(), { ok: true })
   assert.deepEqual(r.kinds(), ['hello_ok', 'listening', 'link', 'notice'])
-  assert.deepEqual(r.msgs[0], { type: 'hello_ok', control: true, listening: true, asleep: false, link: 'none', tasks: [] })
+  assert.deepEqual(r.msgs[0], { type: 'hello_ok', control: true, listening: true, asleep: false, link: 'none', door: false, tasks: [] })
   assert.equal(r.msgs[3].text, LIVE_ON)
   assert.equal(r.locks.held.has(LOCK_NAME), true)
 
@@ -65,7 +65,7 @@ test('a spoken command, as the panel sees it: heard, judged, "Okay sir", the bra
   assert.equal(kept.url, BRAIN_URL)
   assert.deepEqual(kept.sent, [{ type: 'auth', token: 'jwt-test' }, {
     query: 'Turn off the lights\n\n(His exact words: "Nandi, turn off the lights.")', client_id: 'web-test', device_name: 'Test page',
-    request_id: running.id, attachments: [], stream: false, speech: true, mode: 'voice', lang: 'en',
+    request_id: running.id, attachments: [], stream: false, speech: true, mode: 'voice', lang: 'en', source: 'live',
   }])
   const speed = r.of('speed').at(-1)
   assert.equal(speed.n, 1)
@@ -523,4 +523,29 @@ test('timed: a low-risk command reaches the brain within its line\'s pause; a ri
   const two = r.of('speed').filter(x => x.n === 2).at(0)
   assert.ok(two.start > first.start, 'the median now includes the held one')
   assert.deepEqual(r.errors, [])
+})
+
+test('the voice door: the panel is told when he can answer cards by voice (a brain with it, and voice ID) (L-013)', async () => {
+  const plain = engineRig()
+  plain.net.brainFeatures = ['speech', 'notes', 'control']        // the brain has the door, but this Live has no voice ID
+  await plain.engine.start()
+  await settle()
+  assert.equal(plain.state.link, 'ok')
+  assert.equal(plain.state.door, false, 'approvals by voice would be refused here: no voice hints on cards')
+  assert.equal(plain.of('door').length, 0)
+
+  const r = engineRig()
+  r.net.brainFeatures = ['speech', 'notes', 'control']
+  r.deps.voiceGate = { check: async () => ({ verdict: 'owner', score: 0.7 }) }
+  await r.engine.start()
+  await settle()
+  assert.deepEqual(r.of('door').map(e => e.on), [true])
+  assert.equal(r.state.door, true)
+  assert.equal(r.engine.hello(false).door, true, 'a page that follows is told in the opening message')
+
+  const old = engineRig()                                         // an older brain: no "control"
+  old.deps.voiceGate = r.deps.voiceGate
+  await old.engine.start()
+  await settle()
+  assert.equal(old.state.door, false)
 })

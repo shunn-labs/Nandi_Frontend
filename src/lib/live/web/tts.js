@@ -12,6 +12,12 @@
 //  the fetch even while a read is waiting (the speaker calls it on stop).
 //  A response that sends nothing for 40 s has failed (the app's speech
 //  client read timeout).
+//
+//  warm() (spec L-015, where the build turns it on: the voice server): a tiny request with no key,
+//  at most once every WARM_EVERY_S, made just before Nandi is likely to speak (a line goes to the
+//  judge, a report is being written), so the voice request finds a connection already open.
+//  Measured from the voice server: a fresh connection 294–452 ms to ElevenLabs' first byte, an open
+//  one 289–333 ms. Its answer (a 404 without a key) is read and dropped; a failure is ignored.
 // ═══════════════════════════════════════════════════════════
 
 import { pcmFromBytes } from '../ears.js'
@@ -23,6 +29,8 @@ export const ELEVEN_BASE = 'https://api.elevenlabs.io'
 /** No bytes for this long: the voice request has failed (Kotlin Http.speech readTimeout). */
 export const STALL_S = 40
 const FALLBACK_CODES = new Set([400, 403, 404, 422])
+/** warm(): at most one warm-up request this often. */
+export const WARM_EVERY_S = 3
 
 export function usesDialogue(model) {
   return model.startsWith('eleven_v4') || model === 'eleven_v3_conversational'
@@ -69,7 +77,7 @@ function abortable(make, parentSignal) {
 
 export class ElevenTts {
   constructor({ key, voiceId, pack, meter = null, onNotice = () => {}, fetch = globalThis.fetch, now = monotonicNow,
-    setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (t) => clearTimeout(t), stallS = STALL_S }) {
+    setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (t) => clearTimeout(t), stallS = STALL_S, warm = false }) {
     this.key = key
     this.voiceId = voiceId
     this.pack = pack
@@ -83,6 +91,22 @@ export class ElevenTts {
     /** v4 Turbo until the account refuses it; then the fallback. */
     this.model = pack.models.tts
     this.voiceRate = pack.voiceRate
+    /** warm() sends its request only where the build asks for it (a browser would log a refused request). */
+    this.warms = warm
+    this.warmedAt = -1e9
+  }
+
+  /** Opens the connection to ElevenLabs ahead of a voice request (see the header); never throws, never waits. */
+  warm() {
+    if (!this.warms) return
+    const now = this.now()
+    if (now - this.warmedAt < WARM_EVERY_S) return
+    this.warmedAt = now
+    try {
+      Promise.resolve(this.fetch(`${ELEVEN_BASE}/v1/models`, { method: 'GET' }))
+        .then(r => (r && typeof r.arrayBuffer === 'function' ? r.arrayBuffer() : null))    // read it: the connection goes back to the pool
+        .catch(() => {})
+    } catch { /* a fetch that throws at once: no warm-up, nothing else changes */ }
   }
 
   /** PCM16 chunks at the pack's voice rate. */

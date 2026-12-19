@@ -38,6 +38,33 @@ Version history:
   and where ("add … to my pending task sheet", "send this to Rahul") is a quick_command, however long. The
   dictation hand-off to the brain starts with his own opening words (`dictationHandoff` in `conductor.js`)
   instead of a fixed "Save this plan in my notes" (spec L-010).
+- **8** (2026-12-16): `voice_id` (`follow_s`, `refuse_every_s`, `min_speech_s`) and the `not_owner` lines: with
+  voice ID only the owner's voice acts (spec L-011).
+- **9** (2026-12-17): short reports: `brain.report_verbatim_max_words` and `brain.timing.report_hold_open_s`, and
+  the report prompt's word limit; results that worked are told together, nothing about what is still open.
+- **10** (2026-12-18): the voice door (spec L-013). `brain.voice_door`: what Nandi says after the brain acted on
+  his words (`lines`: stopped, allowed, denied, chose, which, tap_voice, tap_card and the "or" of a list, in en
+  and hi), `answer_max_words` (a longer line is a new command, not an answer to a card) and `no_target_words`
+  (words that never name what to stop: "stop it" stays Live's own stop). `brain.timing.door_s` (how long Live
+  waits for the brain's answer before it goes on as before) and `door_follow_s` (after "which one?", how long
+  his next line may just name it). A pack without them loads with no voice door.
+- **11** (2026-12-18): dictation ends when he says so (spec L-014). `thresholds.dictation_end_max_words` 5 → 12, with
+  `words.dictation_end_tail`: the closers allowed around an end phrase ("please", "complete it", "note that", "for
+  now", "बोलना था"), so "No, that's it. इतना ही बोलना था" and "Yeah, that's it complete. Please note that." end the
+  dictation; new end phrases ("this much", "that's it for now", "aur kuch nahi"). A longer line that opens with an
+  end phrase (`thresholds.dictation_ask_max_words` 20) is kept and gets the clip `end_ask` ("Is that all?"); within
+  `timing.dictation_end_answer_s` (10 s) "yes" or an end word finishes, `words.more` ("more", "aur", "not yet") goes
+  on. An older pack without the two lists keeps the short-line rule.
+- **12** (2026-12-19): quicker turns (spec L-015). `timing.merge_s` (2.0) and `timing.merge_wait_s` (1.5): in
+  brain mode a command waits when he is already talking again within `merge_s` of its end (or his next line is
+  already queued); a next line that starts within `merge_s` is judged together with it, as one task with one
+  ack. With nothing to join, it goes as it is `merge_wait_s` after his pause, and never later than
+  `merge_s + merge_wait_s` after it began to wait. "ruko" drops it. `brain.system` (and `sleep.brain_system`)
+  gain one bullet: the NEW LINE may join two pieces said with a short pause. `brain.report_system`: at most 12
+  words (was 20), a task that simply worked may be just "Done." / "हो गया।", up to 30 (was 35) for a failure or
+  "status?". A pack without the two timings never waits (0 = off). Not in the pack: the judge starts while
+  the voice is checked, the voice's connection is opened ahead (`warmTts`, the voice server), and Live's tasks
+  carry `source: "live"` so the brain keeps the spoken line to 12 words.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.

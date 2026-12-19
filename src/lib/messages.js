@@ -43,6 +43,8 @@ export function promptMessage(f) {
     device: asText(f.device), fields: Array.isArray(f.fields) ? f.fields : [],
     suggestions: Array.isArray(f.suggestions) ? f.suggestions.map(asText) : [],
     expiresAt: Number(f.expires_at) || Date.now() + 60000, status: 'open', ts: Date.now(),
+    // The task it was asked for (a task card says it waits on this card: lib/work.js).
+    requestId: asText(f.request_id),
     // A prompt with no expiry of its own gets the 60 s above; a plan card does
     // not count down on a guess (it waits for the brain to close it).
     hasExpiry: Number(f.expires_at) > 0,
@@ -145,6 +147,23 @@ export function activityLine(a) {
 }
 
 /** A prompt still waiting for the user (or for the device to take the answer). */
+/**
+ * What to say to answer a card by voice (Nandi Live hands his words to the brain, which answers
+ * the card: only his own voice may allow). A card that is not answered by voice says so: a
+ * secret is shown only on a tap, and a typed answer needs the keyboard.
+ */
+export function voiceHint(msg) {
+  const fields = Array.isArray(msg.fields) ? msg.fields : []
+  if (msg.source === 'vault') return 'Tap to answer: this one is not answered by voice'
+  if (!fields.length) return 'Say “allow” or “deny”'
+  const f = fields.length === 1 && fields[0] ? fields[0] : null
+  if (f && f.type === 'boolean') return 'Say “yes” or “no”'
+  const options = f && ((Array.isArray(f.enum) && f.enum.length)
+    || ((f.type || 'string') === 'string' && Array.isArray(msg.suggestions) && msg.suggestions.length))
+  if (options) return 'Say an option, or “the first one”'
+  return 'Tap to answer: a typed answer is not taken by voice'
+}
+
 export const isOpenPrompt = (m) => m.role === 'prompt' && ['open', 'sent', 'invalid'].includes(m.status)
 
 const DEVICE_NAME = { tab: 'Tablet', tablet: 'Tablet', pc: 'PC' }

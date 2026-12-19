@@ -417,6 +417,13 @@ test('what the panel shows: heard lines, tasks newest first, the brain link', ()
   assert.deepEqual([s.asleep, s.lastWake], [true, 'word'])
   assert.equal(liveReduce(s, { kind: 'listening', on: false }).asleep, false, 'Live off is not asleep')
   assert.equal(liveReduce(s, { type: 'hello_ok', listening: true, asleep: true }).asleep, true)
+
+  // spec L-013: whether he can answer cards by voice (the brain's voice door, with voice ID)
+  assert.equal(s.door, false)
+  s = liveReduce(s, { kind: 'door', on: true })
+  assert.equal(s.door, true)
+  assert.equal(liveReduce(s, { type: 'hello_ok', listening: true }).door, false, 'an older engine says nothing: no voice hints')
+  assert.equal(liveReduce(initialLive(), { type: 'hello_ok', listening: true, door: true }).door, true)
 })
 
 test('only the last lines and tasks are kept', () => {

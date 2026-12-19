@@ -31,6 +31,17 @@
 //  drops a command given seconds ago); "Nandi, ruko" or "cancel" while it is
 //  silent stops the work. "status?" is answered from the list.
 //
+//  The voice door (spec L-013, brain mode, a brain that has it, pack v10): his words about the work in
+//  hand go to the brain at once, and the brain acts on them itself (no model; manager/voice_door.py):
+//    a stop that names what ("stop the WhatsApp one", "Nandi, call band karo")  → only that is stopped,
+//      or Nandi asks which; before the voice check (anyone may stop) and also when its first words
+//      already stopped Nandi's voice. A bare "ruko" keeps its meaning below.
+//    while a card waits for him (or just after "which one?"), a short line ("yes, allow", "haan", "the
+//      second one", "mat karo") → the card is answered; only his voice approves (the brain checks the
+//      voice ID's verdict); a line too short to know his voice is told to tap.
+//    the judge's "cancel" → the door first, then everything as before.
+//  The door says "none" when the words are not about the work in hand: Live goes on as before.
+//
 //  Sleep (Live can sleep, like the phone and the Pi: its Sleeper sets `sleeper`;
 //  null = never sleeps): asleep, nothing heard is acted on and nothing is sent:
 //  only "hey Nandi", on this device, wakes it (wake()). It goes to sleep only
@@ -42,6 +53,15 @@
 //      → the command is handed over first, then it sleeps
 //  Tasks already given are not cancelled by sleep (that is "ruko"): their results are still told.
 //
+//  Quicker turns (spec L-015, pack v12, brain mode):
+//    the judge starts on a line while its voice is still being checked (a line that is not his voice is
+//      still dropped before anything acts; the early call is then cancelled);
+//    a command waits when he is already talking again within merge_s of its end (or his next line is
+//      already queued): his next line is judged together with it ("put the lab camera on the screen" …
+//      "and check it" = one task, one ack). Nothing comes within merge_wait_s of his pause, or the next
+//      line does not go on from it: it goes as it is. "ruko" drops it (it never left);
+//    the voice's connection is opened just before Nandi is likely to speak (voice.warm(), if it has one).
+//
 //  Injected (README.md): voice { speaking, overlaps, textsBetween, lastText,
 //  stop, say(text, signal), clip(key, signal) }, judge { lastError,
 //  judge(ctx, signal), tidy(lines, signal), report(facts, signal) }, executor
@@ -52,10 +72,13 @@
 import { cpTake, fmt0, isBlank, pyRound, roundHalfEven } from './pyfmt.js'
 import { Queue } from './queue.js'
 import { LiveRules } from './rules.js'
-import { errMessage, guard, isCancel, launch, monotonicNow, throwIfCancelled } from './scheduler.js'
+import { CancelledError, childController, errMessage, guard, isCancel, launch, monotonicNow, throwIfCancelled } from './scheduler.js'
 import { JudgeContext, liveData } from './types.js'
 
 export const LiveMode = Object.freeze({ IDLE: 'idle', TALKING: 'talking', DICTATION: 'dictation', BUSY: 'busy' })
+
+/** The verdicts that become a task for the brain (brain mode). */
+const TASK_KINDS = new Set(['quick_command', 'correction', 'question'])
 
 /** Voice ID's timings for a pack older than v8 (spec L-011). */
 export const VOICE_ID_DEFAULTS = Object.freeze({ followS: 20, refuseEveryS: 60, minSpeechS: 1.0 })
@@ -130,6 +153,8 @@ export class Conductor {
     this.dictLast = 0
     this.lastBackchannel = -1e9
     this.newSinceBc = false
+    /** When Nandi asked "Is that all?" (spec L-014); his next line within dictation_end_answer_s answers it. */
+    this.endAskedAt = -1e9
     this.pendingSave = null
     // commands
     this.cmdJob = null
@@ -173,6 +198,26 @@ export class Conductor {
     /** When the owner's voice was last confirmed, and when Nandi last said she takes only his commands. */
     this.ownerHeardAt = -1e9
     this.refusedAt = -1e9
+    // the voice door (spec L-013): null in an older pack (no door)
+    this.door = pack.brain.voiceDoor ?? null
+    this.doorFollowS = pack.brain.timing.doorFollowS ?? 20
+    /** After "which one?", his next line may just name it, until then. */
+    this.doorAskUntil = 0
+    /** A card is open on his screen (the page says so), so a short line may answer it. */
+    this.cardOpen = false
+    /** This line's voice for the door: { verdict, score, via } (null: no voice ID here, or not checked). */
+    this.heardVoice = null
+    /** A "Nandi, stop …" whose first words came while Nandi was silent: the whole line decides. */
+    this.stopDeferredAt = -1e9
+    // quicker turns (spec L-015)
+    /** A command waiting for his next line: { v, text, rec, line, named, at } (null = none). */
+    this.parked = null
+    /** The judge call started while the line's voice was checked: { text, named, mode, promise, ctl, used }. */
+    this.earlyJudge = null
+    /** Lines being handled now (a waiting command is not let go meanwhile: that line may go on from it). */
+    this.handling = 0
+    /** When the gate last heard someone start talking. */
+    this.userStartedAt = -1e9
   }
 
   // ── inputs ──────────────────────────────────────────────────────────
@@ -185,6 +230,7 @@ export class Conductor {
    * too, so it never changes Nandi's voice (words do, in onPartial).
    */
   onUserTalking(on) {
+    if (on && !this.userTalking) this.userStartedAt = this.clock()
     this.userTalking = on
     if (!on) this.lastUserEnd = this.clock()
   }
@@ -202,7 +248,11 @@ export class Conductor {
     if (this.rules.isStop(text)) {
       this.handledStopAt = now
       const named = this.rules.hasName(text)
-      this.spawn(() => this.stopAll(named))
+      // spec L-013: with the voice door, "Nandi, stop …" heard while Nandi is silent stops no work yet:
+      // the whole line may name one task ("Nandi, stop the WhatsApp one")
+      const wait = named && !speaking && this.doorReady
+      if (wait) this.stopDeferredAt = now
+      this.spawn(() => this.stopAll(named && !wait))
       return
     }
     if (speaking) {                                              // talked over: real words stop Nandi
@@ -248,6 +298,7 @@ export class Conductor {
    * dictated is kept as heard; tasks already given are NOT cancelled (sleep is not "ruko").
    */
   async fallAsleep({ stopVoice = true } = {}) {
+    this.releaseParked(false)                                    // a command he gave still goes (sleep is not "ruko")
     this.asleep = true
     this.pendingSleep = 0
     this.wakeSkipUntil = 0
@@ -364,6 +415,11 @@ export class Conductor {
       this.pendingSleep = 0                                      // no answer to "Should I sleep?": stays awake
       this.bus.emit('notice', { text: 'No answer, so I stay awake' })
     }
+    const p = this.parked                                        // spec L-015: no next line went on from it
+    if (p != null && this.handling === 0 && !this.lineQueued()) {
+      const quiet = !this.userTalking && now - Math.max(this.lastUserEnd, p.at) >= this.t.mergeWaitS
+      if (quiet || now - p.at >= this.t.mergeS + this.t.mergeWaitS) this.releaseParked()
+    }
     if (this.reporter) {                                         // brain mode: results, at your pause
       this.reporter.tick(this.userTalking, this.lastUserEnd,
         this.thinking > 0 || this.mode === LiveMode.BUSY || this.mode === LiveMode.DICTATION || this.pendingSave != null)
@@ -372,9 +428,20 @@ export class Conductor {
 
   // ── one line ────────────────────────────────────────────────────────
   async handle(line, signal = this.signal) {
+    this.handling++
+    try {
+      return await this.handleLine(line, signal)
+    } finally {
+      this.handling--
+      this.dropEarly()                                           // an early judge call this line did not use
+    }
+  }
+
+  async handleLine(line, signal) {
     if (this.asleep) return                                      // nothing heard while asleep is acted on (none should arrive)
     const now = this.clock()
     const text = line.text
+    this.heardVoice = null
     const rec = { id: `${this.wallMs()}-${++this.ids}`, text, lang: line.lang, mode: this.mode, stt_ms: roundHalfEven(line.sttMs) }
 
     if (this.voice.overlaps(line.started, line.ended) && this.rules.isEcho(text, this.voice.textsBetween(line.started, line.ended))) {
@@ -382,6 +449,7 @@ export class Conductor {
       return this.done(rec, 'echo', "Nandi's own voice", 'rule')
     }
     const voiceCheck = this.checkVoice(line, signal)              // spec L-011: starts now, awaited only before acting
+    if (this.parked != null && !this.mergeable(line)) this.releaseParked()    // spec L-015: this line does not go on from it
 
     const sl = this.sleeper
     if (sl != null) {                                            // a device that can sleep
@@ -414,21 +482,47 @@ export class Conductor {
 
     const named = this.rules.hasName(text)
     const stop = this.rules.isStop(text)
-    if (stop && now - this.handledStopAt < this.th.stopHandledWindowS) return this.done(rec, 'nandi', 'cancel', 'rule (heard while you spoke)')
-    if (stop && (this.voice.speaking || this.commandActive)) {
-      await this.stopAll(named)
+    const speaking = this.voice.speaking
+    // spec L-013: a stop that names what to stop goes to the brain's voice door first (anyone may stop)
+    if (stop && this.doorReady && this.rules.stopTarget(text, this.door.noTargetWords).length) {
+      if (speaking) {
+        this.voice.stop()
+        if (this.reporter) this.reporter.hush()
+      }
+      const r = await this.askDoor(text, line.lang, null, signal)
+      if (r != null) return this.doorDone(r, rec)
+    }                                                            // it names nothing that runs: Live's own stop
+    if (stop && now - this.handledStopAt < this.th.stopHandledWindowS) {
+      if (named && now - this.stopDeferredAt < this.th.stopHandledWindowS) {    // its first words waited for this
+        this.stopDeferredAt = -1e9
+        await this.stopAll(true, speaking)
+        return this.done(rec, 'nandi', 'cancel', 'rule')
+      }
+      return this.done(rec, 'nandi', 'cancel', 'rule (heard while you spoke)')
+    }
+    if (stop && (speaking || this.commandActive)) {
+      await this.stopAll(named, speaking)
       return this.done(rec, 'nandi', 'cancel', 'rule')
     }
     if (stop && named && this.workOpen) {                        // brain mode: "Nandi, ruko" while tasks run
-      await this.stopAll(true)
+      await this.stopAll(true, speaking)
       return this.done(rec, 'nandi', 'cancel', 'rule')
     }
+
+    // spec L-015: Haiku starts on the line now, while its voice is still being checked
+    if (voiceCheck != null && this.mayJudgeEarly(text, named, stop, now)) this.startEarly(line, named, now)
 
     // spec L-011: past the stop and sleep words (anyone may say those), only the owner's voice acts
     if (voiceCheck != null) {
       const who = await this.whoSpoke(voiceCheck, rec, now)
       if (who !== 'owner') {
+        this.dropEarly()
+        this.releaseParked()                                     // not his voice: his waiting command goes as it is
         if (who === 'other' && named) return this.refuse(rec)
+        if (who === 'short' && this.doorAnswerable(text, now)) {  // spec L-013: "no" still counts, "yes" is told to tap
+          const r = await this.askDoor(text, line.lang, this.heardVoice, signal)
+          if (r != null) return this.doorDone(r, rec)
+        }
         this.meter.add('voice_skipped')
         return this.done(rec, 'skip', who === 'other' ? "not the owner's voice" : 'too short to know the voice', 'voice id')
       }
@@ -492,6 +586,13 @@ export class Conductor {
       this.lastIgnored = null
     }
 
+    // spec L-013: while a card waits for him (or just after "which one?"), a short line may answer it,
+    // a bare "haan" too: the brain's voice door decides (only his voice approves there)
+    if (!forced && this.doorAnswerable(text, now)) {
+      const r = await this.askDoor(text, line.lang, this.heardVoice, signal)
+      if (r != null) return this.doorDone(r, rec)
+    }
+
     // brain mode: a bare "cancel"/"ruko" while tasks are open is not skipped; the judge decides
     // (it sees the task list) whether it was meant for Nandi or for someone in the room
     const stopForTasks = stop && this.tasks != null && this.tasks.hasOpen()
@@ -502,27 +603,38 @@ export class Conductor {
       }
     }
 
-    const ctx = new JudgeContext({
-      mode: this.mode + (named ? ' (you said the name)' : ''),
-      sinceNandiSpoke: this.sinceNandi(now),
-      nandiLastSaid: this.voice.lastText(),
-      commandRunning: this.commandActive,
-      recent: this.recent(now),
-      line: judgedText,
-      tasks: this.tasks ? this.tasks.summary() : null,
-      canSleep: this.sleeper != null,
-      ownerName: this.ownerName(),
-      earlier: this.earlier,
-    })
+    // spec L-015: a line that goes on from a command still waiting for it is judged together with it
+    const joined = forced ? null : this.mergeable(line)
+    if (joined != null) judgedText = `${joined.text} ${text}`
+    const namedJ = named || (joined != null && joined.named)
+
     this.thinking++
     let v
     try {
-      v = await guard(this.judge.judge(ctx, signal), signal)
+      const early = this.takeEarly(judgedText, namedJ)           // the call started early on these same words
+      if (early == null) this.warmVoice()
+      v = await guard(early ?? this.judge.judge(this.judgeContext(judgedText, namedJ, now), signal), signal)
     } finally {
       this.thinking--
+      this.dropEarly()
     }
     this.meter.add('judged')
     if (this.asleep) return this.done(rec, 'skip', 'asleep before the answer came', 'rule')   // put to sleep while Haiku was thinking
+    if (joined != null && this.parked !== joined) {               // "ruko" dropped it while this line was judged
+      return this.done(rec, 'skip', 'its command was stopped meanwhile', 'rule')
+    }
+    if (joined != null) {
+      if (v != null && this.makesTask(v) && this.directed(v, namedJ || forced, now)) {
+        this.parked = null                                       // one command now: the first piece is part of it
+        rec.text = judgedText
+        rec.merged = joined.rec.id
+        this.meter.add('merged')
+        this.done(joined.rec, 'merged', 'joined with the next line', 'merge')
+      } else {
+        this.releaseParked()                                     // the first piece stays its own command
+        judgedText = text
+      }
+    }
     if (v == null) {
       if (named) this.clip('sorry')
       return this.done(rec, 'error', cpTake(this.judge.lastError, 80), 'judge')
@@ -530,7 +642,7 @@ export class Conductor {
     rec.conf = pyRound(v.confidence, 2)
     rec.llm_ms = roundHalfEven(v.ms)
     rec.tokens = v.tokens
-    if (!this.directed(v, named || forced, now)) {
+    if (!this.directed(v, namedJ || forced, now)) {
       if (v.to === 'phone' && v.confidence >= this.th.callSuspectConf && this.mode === LiveMode.IDLE) {
         this.callSuspectUntil = now + this.t.callSuspectS
         this.bus.emit('notice', { text: "Looks like a phone call: I'll need my name for a while. " +
@@ -544,12 +656,127 @@ export class Conductor {
     await this.act(v, judgedText, rec, line)
   }
 
+  /** What the judge is told about a line (its words, and whether the name was said). */
+  judgeContext(text, named, now) {
+    return new JudgeContext({
+      mode: this.mode + (named ? ' (you said the name)' : ''),
+      sinceNandiSpoke: this.sinceNandi(now),
+      nandiLastSaid: this.voice.lastText(),
+      commandRunning: this.commandActive,
+      recent: this.recent(now),
+      line: text,
+      tasks: this.tasks ? this.tasks.summary() : null,
+      canSleep: this.sleeper != null,
+      ownerName: this.ownerName(),
+      earlier: this.earlier,
+    })
+  }
+
+  // ── quicker turns (spec L-015) ──────────────────────────────────────
+  /**
+   * Will this line go to the judge if it is his voice? The same cheap rules handle() applies after the
+   * voice check; a line one of them settles never starts an early call.
+   */
+  mayJudgeEarly(text, named, stop, now) {
+    if (stop || this.mode === LiveMode.DICTATION || this.pendingSave != null || this.pendingSleep > 0) return false
+    if (this.rules.isPresence(text) || this.rules.isBusyOn(text) || this.rules.isNotForYou(text)) return false
+    if (this.mode === LiveMode.BUSY && (!named || this.rules.isBusyOff(text))) return false
+    if (this.lastIgnored != null && this.rules.isWasForYou(text)) return false
+    if (this.doorAnswerable(text, now)) return false
+    if (!named && (this.rules.isFiller(text) || (this.mode === LiveMode.IDLE && this.rules.wordCount(text) < 2))) return false
+    return true
+  }
+
+  /** Starts the judge on the line (joined to a waiting command it goes on from), before its voice is known. */
+  startEarly(line, named, now) {
+    this.dropEarly()
+    const p = this.mergeable(line)
+    const text = p != null ? `${p.text} ${line.text}` : line.text
+    const namedJ = named || (p != null && p.named)
+    const ctl = childController(this.signal)
+    const promise = Promise.resolve().then(() => this.judge.judge(this.judgeContext(text, namedJ, now), ctl.signal))
+    promise.catch(() => {})                                      // cancelled when not needed
+    this.thinking++                                              // no report starts meanwhile
+    this.earlyJudge = { text, named: namedJ, mode: this.mode, promise, ctl, used: false }
+    this.warmVoice()
+  }
+
+  /** The early call's answer when it judged these same words in this same mode, else null. */
+  takeEarly(text, named) {
+    const e = this.earlyJudge
+    if (e == null || e.text !== text || e.named !== named || e.mode !== this.mode) return null
+    e.used = true
+    return e.promise
+  }
+
+  /** Cancels an early call nobody used (the line was not his voice, a rule settled it, the words changed). */
+  dropEarly() {
+    const e = this.earlyJudge
+    if (e == null) return
+    this.earlyJudge = null
+    if (!e.used) e.ctl.controller.abort(new CancelledError('not needed'))
+    e.ctl.dispose()
+    this.thinking--
+  }
+
+  /** Nandi is likely to speak in a moment: the voice's connection is opened now (a voice without warm(): nothing). */
+  warmVoice() {
+    if (typeof this.voice.warm === 'function') this.voice.warm()
+  }
+
+  makesTask(v) {
+    return !!v.command && TASK_KINDS.has(v.kind)
+  }
+
+  /** The waiting command this line goes on from: it started within merge_s of that command's end. */
+  mergeable(line) {
+    const p = this.parked
+    return p != null && this.t.mergeS > 0 && line.started - p.line.ended < this.t.mergeS ? p : null
+  }
+
+  lineQueued(pred = () => true) {
+    return this.queue.items.some(x => x[0] === 'line' && pred(x[1]))
+  }
+
+  /** Should this command wait for his next line? He is already talking again (or that line is queued). */
+  shouldPark(v, line) {
+    const m = this.t.mergeS
+    if (!(m > 0) || line == null || v.thenSleep || this.parked != null) return false
+    if (this.lineQueued(l => l.started - line.ended < m)) return true
+    return this.userTalking && !this.voice.speaking && this.userStartedAt > line.ended && this.userStartedAt - line.ended < m
+  }
+
+  /** The waiting command goes to the brain as it is (ack: whether its "okay" may be said now). */
+  releaseParked(ack = true) {
+    const p = this.parked
+    if (p == null) return false
+    this.parked = null
+    p.rec.waited_ms = roundHalfEven((this.clock() - p.at) * 1000)
+    this.addTask(p.v, p.text, p.rec, p.line, ack)
+    this.done(p.rec, 'nandi', p.v.kind, 'judge')
+    return true
+  }
+
+  /** "ruko" right after: the waiting command never left, so it is simply dropped. */
+  dropParked() {
+    const p = this.parked
+    if (p == null) return 0
+    this.parked = null
+    this.done(p.rec, 'nandi', 'cancelled before it was sent', 'rule')
+    return 1
+  }
+
   // ── voice ID (spec L-011) ───────────────────────────────────────────
   /** The voice check of a line, started at once (null: no voice ID here, or no audio kept). */
   checkVoice(line, signal) {
     if (this.voiceGate == null || line.audio == null || !line.audio.length) return null
+    const t0 = this.clock()
+    let ms = null
+    const took = () => { ms = roundHalfEven((this.clock() - t0) * 1000) }
     const check = Promise.resolve().then(() => this.voiceGate.check(line, signal))
+      .then(r => { took(); return r }, e => { took(); throw e })
     check.catch(() => {})                                        // a failed check counts as unknown (whoSpoke)
+    check.ms = () => ms                                          // spec L-015: how long the check took (the record's vid_ms)
     return check
   }
 
@@ -560,20 +787,28 @@ export class Conductor {
    */
   async whoSpoke(check, rec, now) {
     let r = null
+    const t0 = this.clock()
     try {
       r = await check
     } catch (e) {
       if (isCancel(e)) throw e
       this.meter.add('voice_check_failed')
     }
+    if (typeof check.ms === 'function' && check.ms() != null) rec.vid_ms = check.ms()
+    rec.vid_wait_ms = roundHalfEven((this.clock() - t0) * 1000)   // how long the line waited for it here
     const verdict = r && typeof r.verdict === 'string' ? r.verdict : 'unknown'
-    rec.voice = r && typeof r.score === 'number' ? `${verdict} ${pyRound(r.score, 2)}` : verdict
+    const score = r && typeof r.score === 'number' ? r.score : null
+    rec.voice = score != null ? `${verdict} ${pyRound(score, 2)}` : verdict
+    // for the voice door (spec L-013): a short line inherits a recent owner match; "unknown" stays
+    // unknown there, so the brain approves nothing on it (Live itself acts on it, as before)
+    const follows = verdict === 'short' && now - this.ownerHeardAt <= this.vid.followS
+    this.heardVoice = { verdict: follows ? 'owner' : verdict, score, via: follows ? 'follow' : 'voice' }
     if (verdict === 'owner') {
       this.ownerHeardAt = now
       return 'owner'
     }
     if (verdict === 'other') return 'other'
-    if (verdict === 'short') return now - this.ownerHeardAt <= this.vid.followS ? 'owner' : 'short'
+    if (verdict === 'short') return follows ? 'owner' : 'short'
     return 'owner'
   }
 
@@ -609,7 +844,12 @@ export class Conductor {
     }
     this.openTalk()
     rec.say = v.say
-    if (this.tasks != null && await this.actBrain(v, text, rec, line)) {
+    const brain = this.tasks != null ? await this.actBrain(v, text, rec, line) : false
+    if (brain === 'parked') {                                    // spec L-015: decided with his next line, or when he stops
+      this.lastActed = rec
+      return
+    }
+    if (brain) {
       // handled as a task, a status or a cancel
     } else if (v.kind === 'presence') {
       this.clip('presence')
@@ -656,35 +896,56 @@ export class Conductor {
       return true
     }
     if (v.kind === 'cancel') {
+      if (this.doorReady) {                                      // spec L-013: "cancel the WhatsApp one"
+        const r = await this.askDoor(text, v.lang, this.heardVoice, this.signal)
+        if (r != null) {
+          this.applyDoor(r, rec)
+          return true
+        }
+      }
       const n = await tl.cancelAll()
       this.clip(n > 0 ? 'cancelled' : 'ok')
       return true
     }
-    if (v.command && (v.kind === 'quick_command' || v.kind === 'correction' || v.kind === 'question')) {
+    if (this.makesTask(v)) {
       rec.command = v.command
-      const risky = v.risk !== 'low' || this.rules.isRisky(v.command)    // missing = held, to be safe
-      rec.risk = risky ? 'high' : 'low'
-      const task = tl.add(v.command, text, v.lang, { lineId: rec.id, holdS: risky ? this.t.holdS : this.t.holdLowS,
-        heardAt: line ? line.ended : 0 })
-      // the ack (spec L-006): never while you talk; a risky one always (it names what will happen); a
-      // low-risk one only for the first command of a burst, and never the same words as a line just said
-      const now = this.clock()
-      const burst = this.t.ackBurstS > 0 && now - this.lastCommandAt < this.t.ackBurstS
-      this.lastCommandAt = now
-      const repeated = !risky && this.saidLately(v.say)
-      const ack = !!v.say && !this.userTalking && (risky || (!burst && !repeated))
-      if (task != null && v.say && !ack) rec.ack = this.userTalking ? 'skipped: talking' : burst ? 'skipped: burst' : 'skipped: repeat'
-      if (task != null && ack) {
-        if (risky) {
-          task.readyAt = Infinity                                // its hold starts after the ack
-          this.spawn(sig => this.ack(v.say, task, sig))
-        } else {
-          this.say(v.say)                                        // the brain starts now; the ack plays meanwhile
-        }
+      if (this.shouldPark(v, line)) {                            // spec L-015: he is already saying more
+        this.parked = { v, text, rec, line, named: this.rules.hasName(text), at: this.clock() }
+        return 'parked'
       }
+      this.addTask(v, text, rec, line)
       return true
     }
     return false
+  }
+
+  /** A command becomes a task, with its ack (mayAck false: no ack now, e.g. going to sleep). */
+  addTask(v, text, rec, line, mayAck = true) {
+    const tl = this.tasks
+    rec.command = v.command
+    const risky = v.risk !== 'low' || this.rules.isRisky(v.command)    // missing = held, to be safe
+    rec.risk = risky ? 'high' : 'low'
+    const task = tl.add(v.command, text, v.lang, { lineId: rec.id, holdS: risky ? this.t.holdS : this.t.holdLowS,
+      heardAt: line ? line.ended : 0 })
+    // the ack (spec L-006): never while you talk; a risky one always (it names what will happen); a
+    // low-risk one only for the first command of a burst, and never the same words as a line just said
+    const now = this.clock()
+    const burst = this.t.ackBurstS > 0 && now - this.lastCommandAt < this.t.ackBurstS
+    this.lastCommandAt = now
+    const repeated = !risky && this.saidLately(v.say)
+    const ack = mayAck && !!v.say && !this.userTalking && (risky || (!burst && !repeated))
+    if (task != null && v.say && !ack) {
+      rec.ack = !mayAck ? 'skipped: asleep' : this.userTalking ? 'skipped: talking' : burst ? 'skipped: burst' : 'skipped: repeat'
+    }
+    if (task != null && ack) {
+      if (risky) {
+        task.readyAt = Infinity                                  // its hold starts after the ack
+        this.spawn(sig => this.ack(v.say, task, sig))
+      } else {
+        this.say(v.say)                                          // the brain starts now; the ack plays meanwhile
+      }
+    }
+    return task
   }
 
   async ack(say, task, signal) {
@@ -697,6 +958,7 @@ export class Conductor {
 
   /** From the screen: an Allow/Deny card for the running task is on it (or was answered). */
   needsYou(title, open = true) {
+    this.cardOpen = !!open                                       // spec L-013: a short line may answer it
     const tl = this.tasks
     if (tl == null) return
     if (!open) {
@@ -708,6 +970,74 @@ export class Conductor {
     if (this.reporter) this.reporter.needsYou(title, task.lang)
   }
 
+  // ── the voice door (spec L-013) ─────────────────────────────────────
+  /** Brain mode with a brain that has the door, and a pack that has its lines. */
+  get doorReady() {
+    return this.door != null && this.tasks != null && this.tasks.canControl
+  }
+
+  /** A card may be waiting for his answer, and this line is short enough to be one. */
+  doorAnswerable(text, now) {
+    if (!this.doorReady || this.rules.wordCount(text) > this.door.answerMaxWords) return false
+    return this.cardOpen || now < this.doorAskUntil || this.tasks.openTasks().some(t => t.status === 'needs_you')
+  }
+
+  /** His words to the brain's voice door: its answer, or null ("none": not about the work in hand; no answer in time). */
+  async askDoor(text, lang, speaker, signal) {
+    this.thinking++                                              // no report starts meanwhile
+    let r = null
+    try {
+      r = await guard(this.tasks.control(text, lang === 'en' ? 'en' : 'hi', speaker, signal), signal)
+    } catch (e) {
+      if (isCancel(e)) throw e
+      this.onError(e)
+    } finally {
+      this.thinking--
+    }
+    return r != null && r.status !== 'none' ? r : null
+  }
+
+  /** The door acted on a whole line: Nandi says what was done, and the line is decided. */
+  doorDone(r, rec) {
+    this.applyDoor(r, rec)
+    return this.done(rec, 'nandi', `door: ${r.status}`, 'door')
+  }
+
+  /**
+   * What the brain did at his word, on Live's side: its waiting tasks the brain matched are dropped, a
+   * task it stopped is not reported, an answered card is not announced again; then the pack's line.
+   */
+  applyDoor(r, rec) {
+    const tl = this.tasks
+    rec.door = r.status
+    if (r.cancelLive.length) tl.dropById(r.cancelLive)
+    const whole = r.stopped.filter(x => !x.stepId).map(x => x.requestId)
+    if (whole.length) {
+      const early = tl.stoppedByVoice(whole)
+      if (this.reporter) this.reporter.drop(early)
+    }
+    if (r.card && this.reporter) this.reporter.dropNeedsYou()
+    this.doorAskUntil = r.status === 'ask' ? this.clock() + this.doorFollowS : 0
+    this.openTalk()
+    const line = this.doorLine(r)
+    if (line) this.say(line)
+  }
+
+  /** The pack's line for the door's say_key, in his language, with what was stopped, answered or offered. */
+  doorLine(r) {
+    const lines = this.door.lines
+    const set = lines[r.sayKey]
+    if (!set) return ''
+    const lang = r.lang === 'en' ? 'en' : 'hi'
+    const pick = x => (x && (x[lang] ?? x.en)) || ''
+    const plain = x => String(x ?? '').trim().replace(/[\s?.!।]+$/u, '')
+    const args = r.sayArgs || {}
+    const opts = (Array.isArray(args.options) ? args.options : []).map(plain).filter(x => x !== '')
+    const options = opts.length > 1 ? `${opts.slice(0, -1).join(', ')}${pick(lines.or) || ' or '}${opts[opts.length - 1]}` : (opts[0] ?? '')
+    return pick(set).split('{what}').join(plain(args.what) || '…').split('{option}').join(plain(args.option))
+      .split('{options}').join(options)
+  }
+
   // ── dictation ───────────────────────────────────────────────────────
   startDictation(first) {
     const now = this.clock()
@@ -716,6 +1046,7 @@ export class Conductor {
     this.dictLast = now
     this.lastBackchannel = now
     this.newSinceBc = false
+    this.endAskedAt = -1e9
     this.finishing = false
     this.switchMode(LiveMode.DICTATION)
     this.setHang(this.t.hangDictationMs)
@@ -730,12 +1061,28 @@ export class Conductor {
     return d
   }
 
+  /**
+   * A line heard while dictating (spec L-010; L-014 for the ending). An end line ("bas", "No, that's it.
+   * इतना ही बोलना था") finishes; a line that opens with an end phrase but goes on ("that's it about the
+   * motor, now the battery") is kept and Nandi asks "Is that all?": "yes" or an end word within
+   * dictation_end_answer_s finishes (the answer is not kept), "more"/"no" goes on with "go on".
+   */
   async dictationLine(line, rec, signal) {
     const text = line.text
-    if (this.rules.isDictationEnd(text)) {
+    const now = this.clock()
+    const asked = now - this.endAskedAt <= this.t.dictationEndAnswerS
+    if (this.rules.isDictationEnd(text) || (asked && this.rules.yesNo(text) === true)) {
+      this.endAskedAt = -1e9
       this.done(rec, 'nandi', 'dictation end', 'rule')
       await this.finishDictation(signal)
       return
+    }
+    if (asked && (this.rules.isMore(text) || this.rules.yesNo(text) === false)) {
+      this.endAskedAt = -1e9
+      this.lastBackchannel = now
+      this.newSinceBc = false
+      this.clip('go_on')
+      return this.done(rec, 'nandi', 'dictation goes on', 'rule')
     }
     if (this.rules.isRemoveLast(text)) {
       if (this.draft.length > 1) this.draft.pop()
@@ -748,9 +1095,16 @@ export class Conductor {
       return this.done(rec, 'nandi', 'plan discarded', 'rule')
     }
     this.draft.push(text)
-    this.dictLast = this.clock()
-    this.newSinceBc = true
+    this.dictLast = now
     this.bus.emit('draft', { lines: [...this.draft] })
+    if (this.rules.dictationEndAsk(text)) {                      // spec L-014: it sounded like the end
+      this.endAskedAt = now
+      this.lastBackchannel = now
+      this.newSinceBc = false
+      this.clip('end_ask')
+      return this.done(rec, 'nandi', 'dictation: is that all?', 'rule')
+    }
+    this.newSinceBc = true
     this.done(rec, 'nandi', 'dictation', 'rule')
   }
 
@@ -798,6 +1152,7 @@ export class Conductor {
   // ── commands (pretend; brain mode uses the task list instead) ───────
   /** A command was just given: the pretend one runs, or (brain mode) a task is still in its hold. */
   get commandActive() {
+    if (this.parked != null) return true                          // spec L-015: a command waiting for his next line
     return this.tasks ? this.tasks.hasHeld() : (this.cmdJob != null && this.cmdJob.isActive)
   }
 
@@ -837,17 +1192,17 @@ export class Conductor {
     }
   }
 
-  async stopAll(named = false) {
+  /** speaking: whether Nandi was talking when the stop was heard (the voice door may have stopped it since). */
+  async stopAll(named = false, speaking = this.voice.speaking) {
     const tl = this.tasks
     if (tl != null) {
       // Brain mode. "ruko" while Nandi talks: stop talking (and drop a command given seconds
       // ago that has not started). "Nandi, ruko" while it is silent: stop the work too.
-      const speaking = this.voice.speaking
       if (speaking) {
-        this.voice.stop()
+        if (this.voice.speaking) this.voice.stop()
         if (this.reporter) this.reporter.hush()
       }
-      let n = tl.cancelHeld()
+      let n = tl.cancelHeld() + this.dropParked()
       if (named && !speaking) n += await tl.cancelAll()
       if (n > 0) this.clip('cancelled')
       return

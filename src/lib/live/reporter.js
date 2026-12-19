@@ -92,6 +92,18 @@ export class Reporter {
     this.tasks.markTold(dropped, 'live off')
   }
 
+  /** Tasks the brain stopped at his word (the voice door said so): not told again. */
+  drop(tasks) {
+    for (const t of tasks) if (this.box.includes(t)) this.box.splice(this.box.indexOf(t), 1)
+    const untold = tasks.filter(t => !t.told)
+    if (untold.length) this.tasks.markTold(untold, 'voice door')
+  }
+
+  /** He answered a card by voice: "I need your OK on the screen" is not said after that. */
+  dropNeedsYou() {
+    this.notes.length = 0
+  }
+
   /** "ruko" while a report plays: what it was telling counts as told (screen only). */
   hush() {
     this.hushed = true
@@ -129,6 +141,8 @@ export class Reporter {
     this.notes.length = 0
     this.hushed = false
     const lang = batch.length ? batch[batch.length - 1].lang : 'mixed'
+    const early = this.voice()
+    if (early && typeof early.warm === 'function') early.warm()             // spec L-015: the voice's connection, now
     let text = lines.join(' ')
     if (batch.length) text = pyStrip(`${text} ${await this.compose(batch, lang, false, signal)}`)
     if (!this.enabled) {                                  // Live went off while the report was written

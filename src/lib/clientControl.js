@@ -10,6 +10,8 @@
 //  any MCP server or brain feature (Brain's manager/interaction.py):
 //    prompt / prompt_closed   cards that wait for an answer (Allow / Deny, a form)
 //    activity                 a live job card (steps, outcome, Stop)
+//    work / work_stop_ack     the brain's tasks and their tool calls as they run: task cards
+//                             (lib/work.js); Stop answers with sendDisplay({type: 'work_stop'})
 //    devices / event          what each capability has connected; things that happened
 //    ui_snapshot              all of the above when this socket registers
 //    notification(s)          a reminder or scheduled-task result; on register,
@@ -82,6 +84,7 @@ const WAKE_HOLD_MS = 800
 // here when the socket drops, so device status never shows stale.
 const UI_ACTIONS = new Set([
   'prompt', 'prompt_closed', 'prompt_invalid', 'activity', 'activity_stop_ack',
+  'work', 'work_stop_ack',   // task cards: the brain's work as it happens (lib/work.js)
   'devices', 'event', 'ui_snapshot', 'notification', 'notifications', 'tasks_changed',
   'routines_changed',
   'close_cards',   // "remove this image" — the brain's screen__close tool (ChatView resolves it)

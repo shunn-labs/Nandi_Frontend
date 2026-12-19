@@ -2,8 +2,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  CLOSE_DELAY_MS, HOVER_HOLD_MS, MAX_HOLD_MS, badgeOf, initialPopup, levelOf, liveAwake, needsApp, popupLines, popupStatus,
-  popupStep,
+  CLOSE_DELAY_MS, HOVER_HOLD_MS, MAX_HOLD_MS, badgeOf, initialPopup, levelOf, lightOf, liveAwake, needsApp, popupLines,
+  popupStatus, popupStep,
 } from './livePopup.js'
 
 /** Steps through events; → { p, actions } */
@@ -173,4 +173,15 @@ test('what opens the app instead: an Allow or a question waiting, a plan, a pict
   assert.equal(needsApp({ type: 'job' }), false, 'a job is the status line')
   assert.equal(needsApp({ type: 'answer' }), true, 'the text Nandi wrote to be read')
   assert.equal(needsApp(null), false)
+})
+
+test('the light by the badge: green awake, red asleep, amber while it connects, none when off', () => {
+  const on = { on: true, conn: 'open', listening: true }
+  assert.equal(lightOf(null), 'off')
+  assert.equal(lightOf({ on: false, conn: 'open', listening: true }), 'off')
+  assert.equal(lightOf({ on: true, conn: 'connecting', listening: false }), 'connecting')
+  assert.equal(lightOf({ ...on, listening: false }), 'connecting', 'the mic is not open yet')
+  assert.equal(lightOf({ ...on, conn: 'closed' }), 'connecting', 'the socket is being reopened')
+  assert.equal(lightOf({ ...on, asleep: true }), 'asleep')
+  assert.equal(lightOf(on), 'awake')
 })
