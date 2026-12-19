@@ -70,11 +70,15 @@ export const ChatProtocol = {
     return JSON.stringify({ type: 'auth', token })
   },
 
-  /** stream false: the brain sends the whole answer in the final frame (Live's tasks). */
-  query(text, clientId, deviceName, requestId, { attachments = [], voice = false, lang = '', stream = true } = {}) {
+  /**
+   * stream false: the brain sends the whole answer in the final frame (Live's tasks). source 'live' (spec
+   * L-015): the brain writes the spoken part as Live's short report (one sentence, at most 12 words); an
+   * older brain ignores it.
+   */
+  query(text, clientId, deviceName, requestId, { attachments = [], voice = false, lang = '', stream = true, source = '' } = {}) {
     return JSON.stringify({
       query: text, client_id: clientId, device_name: deviceName, request_id: requestId,
-      attachments, stream, speech: true, mode: voice ? 'voice' : '', lang,
+      attachments, stream, speech: true, mode: voice ? 'voice' : '', lang, ...(source ? { source } : {}),
     })
   },
 
@@ -475,7 +479,7 @@ export class BrainLink {
   /** One task: resolves with its BrainAnswer; onProgress(message) for the brain's progress lines. */
   async run(task, onProgress, signal) {
     const query = ChatProtocol.query(task.query(), this.clientId, this.deviceName, task.id,
-      { voice: true, lang: task.lang === 'en' ? 'en' : 'hi', stream: false })
+      { voice: true, lang: task.lang === 'en' ? 'en' : 'hi', stream: false, source: 'live' })
     let s = null
     for (let attempt = 0; ; attempt++) {
       s = await this.acquire(signal)                             // LinkDown / LinkRefused: nothing was sent

@@ -56,6 +56,11 @@ export class LiveVoice {
     return this.talking
   }
 
+  /** Nandi is likely to speak soon: the voice's connection is opened now (spec L-015; a no-op where the voice has none). */
+  warm() {
+    if (this.tts && typeof this.tts.warm === 'function') this.tts.warm()
+  }
+
   stop() {
     this.speaker.stop()
   }

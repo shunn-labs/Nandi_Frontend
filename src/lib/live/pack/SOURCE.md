@@ -55,6 +55,16 @@ Version history:
   end phrase (`thresholds.dictation_ask_max_words` 20) is kept and gets the clip `end_ask` ("Is that all?"); within
   `timing.dictation_end_answer_s` (10 s) "yes" or an end word finishes, `words.more` ("more", "aur", "not yet") goes
   on. An older pack without the two lists keeps the short-line rule.
+- **12** (2026-12-19): quicker turns (spec L-015). `timing.merge_s` (2.0) and `timing.merge_wait_s` (1.5): in
+  brain mode a command waits when he is already talking again within `merge_s` of its end (or his next line is
+  already queued); a next line that starts within `merge_s` is judged together with it, as one task with one
+  ack. With nothing to join, it goes as it is `merge_wait_s` after his pause, and never later than
+  `merge_s + merge_wait_s` after it began to wait. "ruko" drops it. `brain.system` (and `sleep.brain_system`)
+  gain one bullet: the NEW LINE may join two pieces said with a short pause. `brain.report_system`: at most 12
+  words (was 20), a task that simply worked may be just "Done." / "हो गया।", up to 30 (was 35) for a failure or
+  "status?". A pack without the two timings never waits (0 = off). Not in the pack: the judge starts while
+  the voice is checked, the voice's connection is opened ahead (`warmTts`, the voice server), and Live's tasks
+  carry `source: "live"` so the brain keeps the spoken line to 12 words.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.

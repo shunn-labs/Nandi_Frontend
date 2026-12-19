@@ -61,6 +61,18 @@ test('Live: the task, its card, the line heard and the line said make one turn; 
   assert.equal(turns[1].single.to, 'ignored')
 })
 
+test('Live: a sentence split by a pause shows once, as the task he gave (spec L-015)', () => {
+  const liveTasks = [{ id: 'r7', text: 'Show the lab camera and check it', words: 'put the lab camera on the screen and check it', status: 'running', answer: '' }]
+  const liveLines = [
+    { id: 'live-heard-1', role: 'live', who: 'you', text: 'put the lab camera on the screen', to: 'merged', ts: T + 100 },
+    { id: 'live-heard-2', role: 'live', who: 'you', text: 'put the lab camera on the screen and check it', to: 'nandi', ts: T + 1200 },
+  ]
+  const turns = buildTurns({ liveTasks, liveLines })
+  assert.deepEqual(turns.map(t => t.id), ['req:r7'])
+  assert.equal(turns[0].you.text, 'put the lab camera on the screen and check it')
+  assert.equal(turns[0].you.ts, T + 1200)
+})
+
 test('Live: a task sent and not yet answered is pending; its Answer card is what was shown', () => {
   const liveTasks = [{ id: 'r5', text: 'read my sheet', words: 'read my sheet', status: 'running', answer: '' }]
   let turns = buildTurns({ liveTasks })

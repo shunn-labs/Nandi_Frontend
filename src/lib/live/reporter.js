@@ -141,6 +141,8 @@ export class Reporter {
     this.notes.length = 0
     this.hushed = false
     const lang = batch.length ? batch[batch.length - 1].lang : 'mixed'
+    const early = this.voice()
+    if (early && typeof early.warm === 'function') early.warm()             // spec L-015: the voice's connection, now
     let text = lines.join(' ')
     if (batch.length) text = pyStrip(`${text} ${await this.compose(batch, lang, false, signal)}`)
     if (!this.enabled) {                                  // Live went off while the report was written
