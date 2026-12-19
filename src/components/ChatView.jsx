@@ -17,6 +17,7 @@ import PromptCard from './PromptCard.jsx'
 import PlanCard from './PlanCard.jsx'
 import MemoryPlanCard from './MemoryPlanCard.jsx'
 import NotificationCard from './NotificationCard.jsx'
+import DakBox from './DakBox.jsx'
 import ActivityCard, { applyActivity } from './ActivityCard.jsx'
 import WorkStack from './WorkStack.jsx'
 import TalkWindow, { createTalkStore } from './TalkWindow.jsx'
@@ -45,7 +46,8 @@ import { initialLiveLog, liveLogStep, noticeToShow } from '../lib/liveLog.js'
 import { boxTurns, buildTurns } from '../lib/turns.js'
 import { talkActivity, talkFoldsAt, talkIsUp } from '../lib/talkBox.js'
 import { liveKeysMissing } from '../lib/live/web/keys.js'
-import { markNotificationsRead } from '../lib/filesApi.js'
+import { dakDone, dakSeen, deliverFile, fetchDak, markNotificationsRead } from '../lib/filesApi.js'
+import { boxSource, dakChime, dakDoneHere, dakFromList, dakFromState, dakInitial } from '../lib/dak.js'
 import { scheduleText, waitingText } from '../lib/taskText.js'
 import { THEMES, SCHEMES, applyTheme, applyScheme, loadTheme, loadScheme } from '../lib/themes.js'
 import {
@@ -164,6 +166,14 @@ export default function ChatView({ onLogout }) {
   const [hidden, setHidden] = useState(() => new Set())
   // The Nandi box closed by hand (its ✕, or Clear): it stays down until the conversation moves again.
   const [talkDismissedAt, setTalkDismissedAt] = useState(0)
+  // The owner's Dak (lib/dak.js): the bell's count, and the box's items once it was opened.
+  const [dak, setDak] = useState(dakInitial)
+  // When the Dak box was opened (0 = closed): it is a window on the stage until he closes it.
+  const [dakOpenAt, setDakOpenAt] = useState(0)
+  const dakOpenRef = useRef(0)
+  dakOpenRef.current = dakOpenAt
+  // The brain's offer handed to Live and not answered yet (its id): told back once, whatever happens.
+  const dakOfferRef = useRef('')
   // What the box shows, for TalkWindow to read (lib/talkBox.js; filled in further down).
   const talkStoreRef = useRef(null)
   if (!talkStoreRef.current) {
@@ -348,6 +358,11 @@ export default function ChatView({ onLogout }) {
       const listening = st.on && st.conn === 'open' && st.listening
       // The brain hears whether Live is awake here (spec L-016: it offers his Dak to an awake Live).
       setPresence({ voice: liveVoice(st) })
+      // Live went off before an offer it took was answered (Live on the voice server may not say so).
+      if (!st.on && dakOfferRef.current) {
+        sendDisplay({ type: 'dak_offer_result', offer_id: dakOfferRef.current, outcome: 'no_answer' })
+        dakOfferRef.current = ''
+      }
       // Started by the talk key: wake it the moment it listens (it starts asleep), and bring up its card.
       if (wakeWhenReadyRef.current) {
         if (!st.on || Date.now() > wakeWhenReadyRef.current) wakeWhenReadyRef.current = 0
@@ -728,6 +743,38 @@ export default function ChatView({ onLogout }) {
         markNotificationsRead(notes.map(n => n.notificationId).filter(Boolean)).catch(() => {})
         break
       }
+      case 'dak_state': {
+        // The bell (lib/dak.js). Something new: the chime, and on the desktop app with its window
+        // away a system notice that says nothing of what it is. Nothing opens by itself.
+        setDak(s => dakFromState(s, f))
+        const chime = dakChime(f)
+        if (!chime) break
+        playChime(chime)
+        if (dakOpenRef.current) dakLoadRef.current?.(true)            // the box is open: the new item shows at once
+        else if (isDesktop && !appInFront() && typeof Notification !== 'undefined') {
+          try {
+            const n = new Notification('Nandi', { body: 'Nandi has something for you', icon: '/logo.png', silent: true })
+            n.onclick = () => { desktop.showMain(); dakOpenRef2.current?.() }
+          } catch { /* notifications unavailable */ }
+        }
+        break
+      }
+      case 'dak_offer': {
+        // The brain offers his Dak to Live here (spec L-016). Live says it at his next pause; a Live
+        // that cannot take it (off, asleep, another page drives it) is answered for at once.
+        const id = asText(f.offer_id)
+        if (!id) break
+        if (dakOfferRef.current && dakOfferRef.current !== id) {
+          sendDisplay({ type: 'dak_offer_result', offer_id: dakOfferRef.current, outcome: 'no_answer' })
+        }
+        dakOfferRef.current = id
+        Promise.resolve(liveOnRef.current ? liveRef.current.offer(f) : false).catch(() => false).then((took) => {
+          if (took || dakOfferRef.current !== id) return
+          dakOfferRef.current = ''
+          sendDisplay({ type: 'dak_offer_result', offer_id: id, outcome: 'no_answer' })
+        })
+        break
+      }
       case 'tasks_changed': {
         // A task was created, changed or ran. The Tasks tab follows; a new one
         // is confirmed here so the user sees what was set up and when it runs.
@@ -963,9 +1010,71 @@ export default function ChatView({ onLogout }) {
     setAspects(prev => (Math.abs((prev[id] || 0) - ratio) < 0.01 ? prev : { ...prev, [id]: ratio }))
   }, [])
 
+  // ── The owner's Dak (lib/dak.js; Brain: manager/dak.py) ─────
+  // The box loads when it opens; what it shows as new is then marked seen (by id, so an item
+  // that came meanwhile stays new), and the bell on every screen follows.
+  const loadDak = useCallback(async (markSeen) => {
+    try {
+      const data = await fetchDak()
+      setDak(s => dakFromList(s, data))
+      const fresh = (Array.isArray(data?.items) ? data.items : []).filter(i => i && !i.seen && i.id).map(i => String(i.id))
+      if (markSeen && fresh.length) await dakSeen(fresh)
+    } catch (err) {
+      setDak(s => ({ ...s, error: err?.message || 'not reachable' }))
+    }
+  }, [])
+  const dakLoadRef = useRef(null)
+  dakLoadRef.current = loadDak
+  const openDak = useCallback(async () => {
+    if (!dakOpenRef.current) setDakOpenAt(Date.now())
+    setTimeout(() => stageRef.current?.focus('dak'), 60)
+    await loadDak(true)
+  }, [loadDak])
+  const dakOpenRef2 = useRef(null)
+  dakOpenRef2.current = openDak
+  const toggleDak = useCallback(() => {
+    if (dakOpenRef.current) setDakOpenAt(0)
+    else openDak()
+  }, [openDak])
+  const clearDak = useCallback((ids) => {
+    setDak(s => dakDoneHere(s, ids))
+    dakDone(ids).catch(err => {
+      setDak(s => ({ ...s, error: `Not cleared: ${err?.message || 'not reachable'}` }))
+      loadDak(false)
+    })
+  }, [loadDak])
+  const showDakFile = useCallback(id => deliverFile(id, { type: 'client', client_id: getClientId() }), [])
+  const handleSendRef = useRef(null)
+  handleSendRef.current = handleSend
+  // An item that proposes something: his yes sends its command as if he had typed it.
+  const answerDak = useCallback((item, yes) => {
+    if (yes && item.action) handleSendRef.current?.(item.action.then, [])
+    clearDak([item.id])
+  }, [clearDak])
+  const retryDak = useCallback(() => {
+    setDak(s => ({ ...s, error: '' }))
+    loadDak(true)
+  }, [loadDak])
+  // Live's answer to an offer (spec L-016): told to the brain; his yes opens the box first, so the
+  // items he said yes to still show as new.
+  useEffect(() => liveRef.current.onDak((e) => {
+    if (e.outcome === 'action_yes') {                // he said yes by voice to an item's proposal: it ran
+      if (e.item_id) clearDak([e.item_id])
+      return
+    }
+    if (dakOfferRef.current === e.offer_id) dakOfferRef.current = ''
+    const tell = () => sendDisplay({ type: 'dak_offer_result', offer_id: e.offer_id, outcome: e.outcome })
+    if (e.outcome === 'shown') openDak().finally(tell)
+    else tell()
+  }), [openDak, clearDak])
+  const dakExtra = useMemo(() => (dakOpenAt ? [{
+    id: 'dak', at: dakOpenAt, type: 'dak', kind: 'doc', title: 'Dak', source: boxSource(dak), alert: false,
+    aspect: undefined, data: dak, closeMs: undefined, closeFrom: undefined, closeAfterSpeech: false,
+  }] : []), [dakOpenAt, dak])
+
   // Everything on the stage, as window descriptors. An unchanged window keeps
   // the same descriptor object, so only windows that changed re-render.
-  const items = useStageItems({ boxes: vision.boxes, aspects, messages, hidden })
+  const items = useStageItems({ boxes: vision.boxes, aspects, messages, hidden, extra: dakExtra })
 
   // "Got it" on a card Nandi says (or said) out loud: the brain closes the talk
   // everywhere, and a line still playing or listening here stops at once.
@@ -989,10 +1098,11 @@ export default function ChatView({ onLogout }) {
       case 'notification': return <NotificationCard msg={m} onTalkAck={handleTalkAck} />
       case 'answer': return <AnswerCard msg={m} />
       case 'talk': return <TalkWindow store={talkStoreRef.current} />
+      case 'dak': return <DakBox dak={m} onShowFile={showDakFile} onAnswer={answerDak} onClear={clearDak} onRetry={retryDak} />
       default: return null
     }
   }, [handleVisionCapture, handlePromptAnswer, handlePlanChange, handleMemoryPlanChange, handleStopTask, setAspect,
-    handleTalkAck, liveAwake, liveUi.door])
+    handleTalkAck, liveAwake, liveUi.door, showDakFile, answerDak, clearDak, retryDak])
 
   // On the stage.
   const renderContent = renderBody
@@ -1007,6 +1117,7 @@ export default function ChatView({ onLogout }) {
   const visionCloseAll = vision.closeAll
   const closeCard = useCallback((id) => {
     if (id === 'talk') { setTalkDismissedAt(Date.now()); return }    // the Nandi box: down until the conversation moves
+    if (id === 'dak') { setDakOpenAt(0); return }                      // the Dak box: until the bell or Live opens it
     if (boxesRef.current.some(b => b.id === id)) visionClose(id)
     else setHidden(prev => new Set(prev).add(id))
   }, [visionClose])
@@ -1015,6 +1126,7 @@ export default function ChatView({ onLogout }) {
     visionCloseAll()
     setHidden(prev => new Set([...prev, ...itemsRef.current.map(c => c.id)]))
     setTalkDismissedAt(Date.now())
+    setDakOpenAt(0)
   }, [visionCloseAll])
 
   // A newer turn's pictures, files or clips replace the ones from before it.
@@ -1507,7 +1619,8 @@ export default function ChatView({ onLogout }) {
     <div className={`screen${stageMode ? ' screen--stage' : ''}${ambient ? ' screen--ambient' : ''}${liveUi.on ? ' screen--live' : ''}`}
       onPointerDownCapture={ambient ? () => setAmbient(false) : undefined}>
       <TopBar coreState={coreState} menuItems={menuItems} scheme={scheme} onScheme={setScheme} notice={micNotice}
-        live={{ on: liveUi.on, listening: liveUi.listening, asleep: liveUi.asleep, onToggle: toggleLive }} />
+        live={{ on: liveUi.on, listening: liveUi.listening, asleep: liveUi.asleep, onToggle: toggleLive }}
+        dak={{ unseen: dak.unseen, open: !!dakOpenAt, onToggle: toggleDak }} />
 
       <main className="screen__main" ref={mainRef}>
         <Core state={coreState} mode={talkHeld ? 'hidden' : coreMode} dockRef={globeRef}
