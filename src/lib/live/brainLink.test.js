@@ -244,6 +244,8 @@ test('chat_protocol_frames', () => {
   assert.deepEqual(JSON.parse(ChatProtocol.auth('t')), { type: 'auth', token: 't' })
   assert.deepEqual(Object.keys(JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { voice: true, lang: 'en', stream: false }))),
     ['query', 'client_id', 'device_name', 'request_id', 'attachments', 'stream', 'speech', 'mode', 'lang'])
+  // spec L-015: Live's tasks say where they come from, so the brain keeps the spoken report short
+  assert.equal(JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { voice: true, lang: 'en', stream: false, source: 'live' })).source, 'live')
   assert.deepEqual(JSON.parse(ChatProtocol.cancel('r')), { type: 'cancel', request_id: 'r' })
   assert.equal(ChatProtocol.parse('{"error":"Invalid or expired token"}').type, 'auth_failed')
   assert.equal(ChatProtocol.parse('{"type":"pong"}').type, 'pong')

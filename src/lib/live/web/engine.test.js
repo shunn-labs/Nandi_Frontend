@@ -65,7 +65,7 @@ test('a spoken command, as the panel sees it: heard, judged, "Okay sir", the bra
   assert.equal(kept.url, BRAIN_URL)
   assert.deepEqual(kept.sent, [{ type: 'auth', token: 'jwt-test' }, {
     query: 'Turn off the lights\n\n(His exact words: "Nandi, turn off the lights.")', client_id: 'web-test', device_name: 'Test page',
-    request_id: running.id, attachments: [], stream: false, speech: true, mode: 'voice', lang: 'en',
+    request_id: running.id, attachments: [], stream: false, speech: true, mode: 'voice', lang: 'en', source: 'live',
   }])
   const speed = r.of('speed').at(-1)
   assert.equal(speed.n, 1)

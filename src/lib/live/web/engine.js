@@ -117,6 +117,7 @@ export class LiveEngine {
    *             judgeClient?, setTimer, clearTimer, setRepeat, clearRepeat, online, voiceGate? }
    *             voiceGate: { check(line, signal) → { verdict, score } } checks each line's voice (spec L-011;
    *             only where a voiceprint exists: Live on the voice server)
+   *             warmTts: true = open the voice's connection ahead of speech (spec L-015; the voice server)
    * storage     localStorage (keys, meter, day logs, task records), or a fake
    * brain       { getToken, url, clientId, deviceName, recentChat? } – commands go to Nandi's brain; null =
    *             the test build's pretend commands (the lab). recentChat(n) → [{ who: owner|nandi, text }]:
@@ -275,7 +276,7 @@ export class LiveEngine {
       echoTailS: pack.timing.echoTailS, clock, frameMs: pack.frameMs })
     s.tts = this.speaks
       ? new ElevenTts({ key: s.keys.elevenLabs, voiceId: s.keys.voiceId, pack, meter: this.meter, onNotice: t => this.notice(t),
-        fetch: deps.fetch, now: clock, setTimer: deps.setTimer, clearTimer: deps.clearTimer })
+        fetch: deps.fetch, now: clock, setTimer: deps.setTimer, clearTimer: deps.clearTimer, warm: deps.warmTts === true })
       : SILENT_TTS
     s.clips = new LiveClips({ tts: s.tts, texts: pack.clips, store: this.clipStore, random: deps.random || Math.random,
       recent: clipMemory(this.storage) })
