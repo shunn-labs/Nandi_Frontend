@@ -262,6 +262,14 @@ export function parsePack(input) {
        * name what to stop. Null in an older pack: no voice door, Live behaves as before.
        */
       voiceDoor: voiceDoorOf(b),
+      /**
+       * Pack v13 (spec L-016), Dak: the brain offers what waits in the owner's Dak ("I have something for you
+       * from the backend. Shall I show you?"). The longest line that answers it, the extra words for yes and
+       * for later (besides words.yes / words.no), "and {n} more", how long his answer is waited for after the
+       * question (answerS) and how long an offer may wait for a quiet moment (waitS). Null in an older pack:
+       * Live takes no offers (the page answers "no_answer").
+       */
+      dak: dakOf(b, bt, clips),
     },
     /**
      * Pack v3: the judge's instructions for a device that can sleep (agent: mind/prompt.py SYSTEM_SLEEP,
@@ -295,6 +303,23 @@ function voiceDoorOf(b) {
     answerMaxWords: int(d, 'answer_max_words', 'brain.voice_door.'),
     noTargetWords: new Set(list(d, 'no_target_words', 'brain.voice_door.')),
     lines,
+  }
+}
+
+function dakOf(b, bt, clips) {
+  const d = b.dak
+  if (d == null || typeof d !== 'object' || Array.isArray(d)) return null
+  const more = {}
+  for (const [k, v] of Object.entries(obj(d, 'more', 'brain.dak.'))) more[k] = String(v)
+  if (!('en' in more)) throw new Error('conversation pack: missing brain.dak.more.en')
+  if (!('dak_later' in clips)) throw new Error('conversation pack: missing clips.dak_later')
+  return {
+    answerMaxWords: int(d, 'answer_max_words', 'brain.dak.'),
+    yes: list(d, 'yes', 'brain.dak.'),
+    later: list(d, 'later', 'brain.dak.'),
+    more,
+    answerS: dbl(bt, 'dak_answer_s', 'brain.timing.'),
+    waitS: dbl(bt, 'dak_wait_s', 'brain.timing.'),
   }
 }
 

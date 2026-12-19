@@ -65,6 +65,13 @@ Version history:
   "status?". A pack without the two timings never waits (0 = off). Not in the pack: the judge starts while
   the voice is checked, the voice's connection is opened ahead (`warmTts`, the voice server), and Live's tasks
   carry `source: "live"` so the brain keeps the spoken line to 12 words.
+- **13** (2026-12-20): Dak offers (spec L-016). The brain keeps what it has for the owner in his Dak and offers
+  it to ONE awake Live (`dak_offer`, through the page). `brain.dak`: `answer_max_words` (6), `yes` ("dikhao",
+  "show me"…) and `later` ("baad mein", "not now"…) besides `words.yes` / `words.no`, and `more.en` / `more.hi`
+  ("And {n} more in your Dak."). `brain.timing.dak_answer_s` (10: his answer after the question) and
+  `dak_wait_s` (60: an offer not said by then goes back as "no_answer"). `clips.dak_later` (6 versions, English
+  and Hindi): "it's in your Dak" after his no. The offer's own line and headlines come from the brain, not the
+  pack. An older pack has no `brain.dak`: Live takes no offers.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.

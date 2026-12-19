@@ -1,6 +1,6 @@
 {
- "hash": "9ebfd6332762",
- "pack_version": 12,
+ "hash": "73e8e0f3d37a",
+ "pack_version": 13,
  "models": {
   "stt": "scribe_v3_live",
   "stt_keyterms": [
@@ -712,6 +712,14 @@
    "सॉरी, मुझे काम सिर्फ़ मेरे मालिक बता सकते हैं।",
    "Sorry, I can only do that for my owner.",
    "माफ़ कीजिए, ये काम मैं सिर्फ़ अपने मालिक के लिए करता हूँ।"
+  ],
+  "dak_later": [
+   "Okay, it's in your Dak for later.",
+   "ठीक है, डाक में रखा है।",
+   "Sure, it will wait in your Dak.",
+   "ठीक है, बाद में देख लेना।",
+   "No problem, it stays in your Dak.",
+   "कोई बात नहीं, डाक में ही है।"
   ]
  },
  "persona": {
@@ -1023,7 +1031,40 @@
    "link_fresh_s": 5.0,
    "link_check_s": 1.5,
    "door_s": 3.0,
-   "door_follow_s": 20.0
+   "door_follow_s": 20.0,
+   "dak_answer_s": 10.0,
+   "dak_wait_s": 60.0
+  },
+  "dak": {
+   "answer_max_words": 6,
+   "yes": [
+    "show",
+    "show me",
+    "go ahead",
+    "dikhao",
+    "dikha do",
+    "batao",
+    "bata do",
+    "sunao",
+    "दिखाओ",
+    "दिखा दो",
+    "बताओ",
+    "बता दो",
+    "सुनाओ"
+   ],
+   "later": [
+    "later",
+    "not now",
+    "baad mein",
+    "baad me",
+    "abhi nahi",
+    "बाद में",
+    "अभी नहीं"
+   ],
+   "more": {
+    "en": "And {n} more in your Dak.",
+    "hi": "और {n} आपके डाक में हैं।"
+   }
   }
  },
  "sleep": {
