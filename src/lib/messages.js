@@ -49,7 +49,56 @@ export function promptMessage(f) {
     // not count down on a guess (it waits for the brain to close it).
     hasExpiry: Number(f.expires_at) > 0,
     plan: planOf(f.plan),
+    // "Remember this?" — the memory planner's plan (brain manager/memory/planner.py). Its own key:
+    // `plan` above is a coding job's plan.
+    memoryPlan: memoryPlanOf(f.memory_plan),
+    // How the brain's card door takes a spoken or typed answer (brain manager/interaction.py):
+    // allow | yesno | pick | steps | text | tap ('' from an older brain); whether his words can change
+    // it (a new card then comes); its short name ("M12", "C7").
+    answers: ANSWER_KINDS.has(asText(f.answers)) ? asText(f.answers) : '',
+    canChange: f.can_change === true,
+    ref: asText(f.ref),
   }
+}
+
+const ANSWER_KINDS = new Set(['allow', 'yesno', 'pick', 'steps', 'text', 'tap'])
+
+// Where a memory step goes (the brain's planner.STORES). Anything else is shown as "other".
+export const MEMORY_STORES = ['lesson', 'habit', 'fact', 'profile', 'name', 'mydata']
+const MEMORY_STORE_SET = new Set(MEMORY_STORES)
+
+/**
+ * A memory plan from a prompt frame's `memory_plan`, or null:
+ *   { ref: 'M12', revision, title, steps: [{n, store, line, replaces}], known: [], cant_do: [] }
+ * A step without a line is dropped; numbers are the brain's (the card's answer names them).
+ */
+export function memoryPlanOf(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return null
+  const steps = (Array.isArray(p.steps) ? p.steps : [])
+    .filter(s => s && typeof s === 'object' && !Array.isArray(s))
+    .map((s, i) => {
+      const store = asText(s.store).trim().toLowerCase()
+      return {
+        n: Number.isInteger(Number(s.n)) && Number(s.n) > 0 ? Number(s.n) : i + 1,
+        store: MEMORY_STORE_SET.has(store) ? store : 'other',
+        line: asText(s.line).trim(),
+        replaces: asText(s.replaces).trim(),
+      }
+    })
+    .filter(s => s.line)
+  return {
+    ref: asText(p.ref).trim() || (Number(p.plan_no) > 0 ? `M${Number(p.plan_no)}` : ''),
+    revision: Number.isInteger(Number(p.revision)) && Number(p.revision) > 0 ? Number(p.revision) : 1,
+    title: asText(p.title).trim(),
+    steps,
+    known: textList(p.known),
+    cant_do: textList(p.cant_do),
+  }
+}
+
+/** The card's answer: the step numbers he unticked, as the brain's "leave out" field reads them. */
+export function memorySkip(steps, kept) {
+  return steps.filter(s => !kept.has(s.n)).map(s => s.n).join(',')
 }
 
 // Where a plan step runs (contract C4). Anything else is shown as "other".
@@ -146,24 +195,38 @@ export function activityLine(a) {
   return `${goal} · ${mark === 'Stopped' ? 'Stopped: ' : mark ? `${mark} ` : ''}${result}`
 }
 
-/** A prompt still waiting for the user (or for the device to take the answer). */
 /**
- * What to say to answer a card by voice (Nandi Live hands his words to the brain, which answers
- * the card: only his own voice may allow). A card that is not answered by voice says so: a
- * secret is shown only on a tap, and a typed answer needs the keyboard.
+ * How to answer a card with words (the brain's card door, manager/voice_door.py): said to Nandi or
+ * typed in the chat, on any of his devices. A card that shows a secret is answered by a tap only.
+ * A card his words can change says so ("· or say what to change": a new card then comes).
  */
 export function voiceHint(msg) {
-  const fields = Array.isArray(msg.fields) ? msg.fields : []
-  if (msg.source === 'vault') return 'Tap to answer: this one is not answered by voice'
-  if (!fields.length) return 'Say “allow” or “deny”'
-  const f = fields.length === 1 && fields[0] ? fields[0] : null
-  if (f && f.type === 'boolean') return 'Say “yes” or “no”'
-  const options = f && ((Array.isArray(f.enum) && f.enum.length)
-    || ((f.type || 'string') === 'string' && Array.isArray(msg.suggestions) && msg.suggestions.length))
-  if (options) return 'Say an option, or “the first one”'
-  return 'Tap to answer: a typed answer is not taken by voice'
+  const how = msg.answers || answersOf(msg)
+  const change = msg.canChange ? ' · or say what to change' : ''
+  switch (how) {
+    case 'tap': return 'Tap to answer: this one is not answered by voice'
+    case 'allow': return `Say or type “allow” or “deny”${change}`
+    case 'yesno': return `Say or type “yes” or “no”${change}`
+    case 'pick': return `Say or type an option, or “the first one”${change}`
+    case 'steps': return `Say or type “yes”, “no” or “leave out 2”${change}`
+    default: return `Answer in the box, or say it${change}`
+  }
 }
 
+/** The answer kind from the card's shape, for a frame from a brain that does not send `answers`. */
+function answersOf(msg) {
+  const fields = Array.isArray(msg.fields) ? msg.fields : []
+  if (msg.source === 'vault') return 'tap'
+  if (msg.memoryPlan) return 'steps'
+  if (!fields.length) return 'allow'
+  const f = fields.length === 1 && fields[0] ? fields[0] : null
+  if (f && f.type === 'boolean') return 'yesno'
+  const options = f && ((Array.isArray(f.enum) && f.enum.length)
+    || ((f.type || 'string') === 'string' && Array.isArray(msg.suggestions) && msg.suggestions.length))
+  return options ? 'pick' : 'text'
+}
+
+/** A prompt still waiting for the user (or for the device to take the answer). */
 export const isOpenPrompt = (m) => m.role === 'prompt' && ['open', 'sent', 'invalid'].includes(m.status)
 
 const DEVICE_NAME = { tab: 'Tablet', tablet: 'Tablet', pc: 'PC' }

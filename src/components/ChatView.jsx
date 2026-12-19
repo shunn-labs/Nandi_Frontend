@@ -15,6 +15,7 @@ import Markdown from './Markdown.jsx'
 import ProblemList from './ProblemList.jsx'
 import PromptCard from './PromptCard.jsx'
 import PlanCard from './PlanCard.jsx'
+import MemoryPlanCard from './MemoryPlanCard.jsx'
 import NotificationCard from './NotificationCard.jsx'
 import ActivityCard, { applyActivity } from './ActivityCard.jsx'
 import WorkStack from './WorkStack.jsx'
@@ -678,7 +679,8 @@ export default function ChatView({ onLogout }) {
         break
       }
       case 'prompt_closed':
-        // by: 'voice' — answered by his words to Live (the brain's voice door), not a tap.
+        // by: 'voice' | 'typed' — answered by his words (the brain's card door), not a tap.
+        // outcome 'changed': his words redo it (a new card comes) or his new request replaced it.
         setMessages(prev => prev.map(m => (m.role === 'prompt' && m.id === f.id
           ? { ...m, status: asText(f.outcome) || 'closed', by: asText(f.by) } : m)))
         if (liveOnRef.current) liveRef.current.needsYou('', false)
@@ -834,6 +836,10 @@ export default function ChatView({ onLogout }) {
   const handlePlanChange = useCallback((text) => {
     handleSend(`Change the plan: ${text}`, [])
   }, [handleSend])
+  // The same for a memory plan ("Remember this?"): memory__plan(change=…) plans it again.
+  const handleMemoryPlanChange = useCallback((text) => {
+    handleSend(`Change the memory plan: ${text}`, [])
+  }, [handleSend])
 
   const clearConversation = useCallback(() => {
     setMessages([])
@@ -974,14 +980,16 @@ export default function ChatView({ onLogout }) {
     switch (item.type) {
       case 'vision': return <VisionBox box={m} onCapture={handleVisionCapture} onAspect={setAspect} />
       case 'plan': return <PlanCard msg={m} onAnswer={handlePromptAnswer} onChange={handlePlanChange} />
-      case 'prompt': return <PromptCard msg={m} onAnswer={handlePromptAnswer} voice={liveAwake && liveUi.door} />
+      case 'memoryPlan': return <MemoryPlanCard msg={m} onAnswer={handlePromptAnswer} onChange={handleMemoryPlanChange} />
+      case 'prompt': return <PromptCard msg={m} onAnswer={handlePromptAnswer} />
       case 'job': return <ActivityCard item={m} onStop={handleStopTask} />
       case 'notification': return <NotificationCard msg={m} onTalkAck={handleTalkAck} />
       case 'answer': return <AnswerCard msg={m} />
       case 'talk': return <TalkWindow store={talkStoreRef.current} />
       default: return null
     }
-  }, [handleVisionCapture, handlePromptAnswer, handlePlanChange, handleStopTask, setAspect, handleTalkAck, liveAwake, liveUi.door])
+  }, [handleVisionCapture, handlePromptAnswer, handlePlanChange, handleMemoryPlanChange, handleStopTask, setAspect,
+    handleTalkAck, liveAwake, liveUi.door])
 
   // On the stage.
   const renderContent = renderBody
