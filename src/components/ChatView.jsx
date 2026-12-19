@@ -38,6 +38,7 @@ import { playChime } from '../lib/chime.js'
 import { onUiFrame, sendDisplay, serverHas } from '../lib/clientControl.js'
 import { createTalkClient } from '../lib/talk.js'
 import { createLiveClient } from '../lib/live.js'
+import { liveVoice, setPresence } from '../lib/presence.js'
 import { anyRunning, historyCards, initialWork, markAsked, runningCards, workLine, workReduce } from '../lib/work.js'
 import { globeTapAction, liveLight } from '../lib/globe.js'
 import { initialLiveLog, liveLogStep, noticeToShow } from '../lib/liveLog.js'
@@ -345,6 +346,8 @@ export default function ChatView({ onLogout }) {
       if (st.on && st.notice !== lastNotice && noticeToShow(st.notice)) toast('Live', st.notice)
       lastNotice = st.on ? st.notice : ''
       const listening = st.on && st.conn === 'open' && st.listening
+      // The brain hears whether Live is awake here (spec L-016: it offers his Dak to an awake Live).
+      setPresence({ voice: liveVoice(st) })
       // Started by the talk key: wake it the moment it listens (it starts asleep), and bring up its card.
       if (wakeWhenReadyRef.current) {
         if (!st.on || Date.now() > wakeWhenReadyRef.current) wakeWhenReadyRef.current = 0

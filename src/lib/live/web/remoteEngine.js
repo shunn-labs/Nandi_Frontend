@@ -13,7 +13,7 @@
 //               them exactly as the in-page engine's)
 //
 //  The same face as engine.js for lib/live.js: start, stop, wake, sleep,
-//  cancelAll, needsYou, echoCheck, snapshot, dispose. One page drives Live
+//  cancelAll, needsYou, offer, echoCheck, snapshot, dispose. One page drives Live
 //  (the same Web Lock). The protocol is the voice server's live/session.mjs.
 //
 //  deps: { locks, openMic, loadWake, createSpeaker, WebSocket, setTimer,
@@ -522,6 +522,19 @@ export class RemoteEngine {
 
   needsYou(title, open = true) {
     this.call('needsYou', [String(title || '').slice(0, 200), !!open]).catch(e => this.onError(e))
+  }
+
+  /**
+   * The brain's Dak offer (spec L-016), to Live on the voice server → true when it takes it. A voice server
+   * without offers refuses the call: false, and the page answers "no_answer".
+   */
+  async offer(o) {
+    if (!this.on) return false
+    try {
+      return !!(await this.call('offer', [o]))
+    } catch {
+      return false
+    }
   }
 
   async echoCheck() {
