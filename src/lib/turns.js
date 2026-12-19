@@ -127,6 +127,7 @@ export function buildTurns({ messages = [], liveLines = [], cards = [], liveTask
   const list = [...turns.values()]
   for (const l of liveLines) {
     if (!l) continue
+    if (l.who === 'you' && l.to === 'merged') continue          // its words are in the next line, joined (spec L-015)
     const ts = Number(l.ts) || now
     const key = norm(l.text)
     let hit = null

@@ -182,6 +182,8 @@ export class FakeJudge {
   constructor(verdicts) {
     this.verdicts = verdicts
     this.calls = []
+    /** The signal of each judge call (spec L-015: an early call nobody used is cancelled). */
+    this.signals = []
     this.tidyCalls = []
     /** Brain mode: the facts each report call got, and the line it answers with. */
     this.reports = []
@@ -190,8 +192,9 @@ export class FakeJudge {
     this.fail = false
   }
 
-  async judge(ctx) {
+  async judge(ctx, signal = null) {
     this.calls.push(ctx)
+    this.signals.push(signal)
     if (this.fail) return null
     return this.verdicts(ctx.line) ?? new Verdict('unclear', 'none', 0.2, '', '', 'en')
   }

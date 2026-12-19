@@ -128,6 +128,13 @@ export function parsePack(input) {
       holdLowS: dblOr(t, 'hold_low_s', 'timing.', 0),
       /** v5: after a command, another low-risk one within this gets no ack (only the first of a burst); 0 = off. */
       ackBurstS: dblOr(t, 'ack_burst_s', 'timing.', 0),
+      /**
+       * v12 (spec L-015): a command waits for the next line when he is already talking again within merge_s
+       * of its end; the two are judged as one. merge_wait_s: how long after he stops it waits for that line's
+       * text. 0 = off (an older pack: each line is its own command, as before).
+       */
+      mergeS: dblOr(t, 'merge_s', 'timing.', 0),
+      mergeWaitS: dblOr(t, 'merge_wait_s', 'timing.', 0),
       pretendWorkS: dbl(t, 'pretend_work_s', 'timing.'),
       echoTailS: dbl(t, 'echo_tail_s', 'timing.'),
       keepDays: int(t, 'keep_days', 'timing.'),

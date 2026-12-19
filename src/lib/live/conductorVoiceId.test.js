@@ -58,7 +58,9 @@ test('someone_else_saying_the_name_is_refused_at_most_once_a_minute', () => runT
   await m.c.handle(said(LIGHTS))
   await s.advanceUntilIdle()
   assert.deepEqual(m.voice.clips, ['not_owner'])
-  assert.equal(m.judge.calls.length, 0, 'no model call for someone else')
+  // spec L-015: the judge started while the voice was checked; not his voice, so that call was cancelled
+  assert.equal(m.judge.calls.length, 1)
+  assert.ok(m.judge.signals[0].aborted, 'the early call for someone else is cancelled, its answer never used')
   assert.equal(last(lines(m.c)).what, "refused: not the owner's voice")
   assert.equal(last(lines(m.c)).voice, 'other 0.12')
   m.clock.advance(30)
@@ -77,7 +79,8 @@ test('someone_elses_talk_without_the_name_is_ignored_silently', () => runTest(as
   await m.c.handle(said('turn off the lights'))
   await s.advanceUntilIdle()
   assert.deepEqual(m.voice.clips, [])
-  assert.equal(m.judge.calls.length, 0)
+  assert.equal(m.judge.calls.length, 1)                           // spec L-015: started early, then cancelled
+  assert.ok(m.judge.signals[0].aborted)
   assert.equal(last(lines(m.c)).to, 'skip')
   assert.equal(last(lines(m.c)).what, "not the owner's voice")
 }))
@@ -111,7 +114,8 @@ test('a_short_line_counts_as_his_within_20_s_of_his_voice', () => runTest(async 
   await s.advanceUntilIdle()
   assert.equal(last(lines(m.c)).to, 'skip')
   assert.equal(last(lines(m.c)).what, 'too short to know the voice')
-  assert.equal(m.judge.calls.length, 2, 'no model call for a line nobody can vouch for')
+  assert.equal(m.judge.calls.length, 3, 'spec L-015: the early call for it…')
+  assert.ok(m.judge.signals[2].aborted, '…is cancelled: no verdict for a line nobody can vouch for')
   assert.deepEqual(m.voice.clips.filter(k => k === 'not_owner'), [], 'never refused aloud: too short to tell')
 }))
 
