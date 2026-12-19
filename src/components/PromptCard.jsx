@@ -8,14 +8,17 @@ import { voiceHint } from '../lib/messages.js'
  *
  * msg: { role: 'prompt', id, kind: 'confirm'|'form', source, title, message, detail, device,
  *        fields: [{name, type, title, description, enum, enum_names, required, default}],
- *        suggestions, expiresAt, status: 'open'|'sent'|<outcome>, by: 'voice'? }
+ *        suggestions, expiresAt, status: 'open'|'sent'|<outcome>, by: 'voice'|'typed'?,
+ *        answers, canChange, ref }
  *
  * onAnswer(id, action: 'accept'|'decline', content)
- * voice   Nandi Live is awake: the card says what to say to answer it (the brain's voice door,
- *         manager/voice_door.py, answers it from his words; only his own voice can allow).
- *         A card answered that way closes with "by voice".
+ *
+ * Every open card says how to answer it with words (lib/messages.js voiceHint): the brain's card door
+ * (manager/voice_door.py) takes "allow", "no", "the second one", said to Nandi or typed in the chat, on
+ * any of his devices. A card answered that way closes with "by voice" or "from the chat"; one his new
+ * words replaced closes as "changed".
  */
-export default function PromptCard({ msg, onAnswer, voice = false }) {
+export default function PromptCard({ msg, onAnswer }) {
   const [values, setValues] = useState(() => initialValues(msg.fields))
   const { left, expired, live } = usePromptClock(msg)
   const fields = msg.fields || []
@@ -40,7 +43,7 @@ export default function PromptCard({ msg, onAnswer, voice = false }) {
       <div className="prompt-card__what">{msg.message}</div>
       {msg.detail && <div className="prompt-card__why">For: {msg.detail}</div>}
       {msg.status === 'invalid' && <div className="prompt-card__why">That answer doesn't fit — try again.</div>}
-      {live && voice && (
+      {live && (
         <div className="prompt-card__voice">
           <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
             <path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v3" />
@@ -117,8 +120,9 @@ export default function PromptCard({ msg, onAnswer, voice = false }) {
 
       {!live && (
         <div className={`prompt-card__outcome${msg.by === 'voice' && !expired ? ' prompt-card__outcome--voice' : ''}`}>
-          {expired ? 'No answer in time: not done.' : outcomeText(msg.status)}
-          {msg.by === 'voice' && !expired && <span className="prompt-card__by"> by voice</span>}
+          {expired ? 'No answer in time: not done.'
+            : msg.status === 'changed' ? changedText(msg.canChange) : outcomeText(msg.status)}
+          {!expired && <span className="prompt-card__by">{byText(msg.by)}</span>}
         </div>
       )}
     </div>
@@ -173,6 +177,16 @@ function fieldInput(f, value, set) {
   )
 }
 
+/** A card closed by his words: " by voice" / " from the chat" ('' for a tap). */
+export function byText(by) {
+  return by === 'voice' ? ' by voice' : by === 'typed' ? ' from the chat' : ''
+}
+
+/** "changed": his words redo the card (a new one comes), or his new request replaced it. */
+export function changedText(canChange) {
+  return canChange ? 'Changed — a new card is coming.' : 'Set aside: your new request runs instead. Nothing was done.'
+}
+
 /** How a closed prompt ended, from its status (the brain's prompt_closed outcome). */
 export function outcomeText(status) {
   switch (status) {
@@ -181,6 +195,7 @@ export function outcomeText(status) {
     case 'denied': return '✕ Denied'
     case 'answered': return '✓ Answered'
     case 'dismissed': return 'Dismissed'
+    case 'changed': return changedText(false)
     case 'not sent': return 'Not connected to Nandi right now: answer on the device.'
     case 'expired': return 'No answer in time: not done.'
     case 'finished': return 'No longer needed.'

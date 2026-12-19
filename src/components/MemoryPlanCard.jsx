@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
-import { outcomeText, usePromptClock } from './PromptCard.jsx'
-import { memorySkip } from '../lib/messages.js'
+import { byText, outcomeText, usePromptClock } from './PromptCard.jsx'
+import { memorySkip, voiceHint } from '../lib/messages.js'
 import './PlanCard.css'
 import './MemoryPlanCard.css'
 
@@ -17,7 +17,9 @@ const STORE_LABEL = {
  *   Approve  saves the ticked steps   → accept {skip: "2,3"}  (empty: every step)
  *   Cancel   saves nothing            → decline
  *   Change   is a chat message ("Change the memory plan: …"); the brain plans again, sends a new
- *            card and closes this one
+ *            card and closes this one ("changed")
+ *   Words    the same, said to Nandi or typed in the chat (the brain's card door): "yes", "save all",
+ *            "leave out 2", "no", or what to change
  *
  * msg: a prompt message (lib/messages.js promptMessage) whose `memoryPlan` is set:
  *      { ref, revision, title, steps: [{n, store, line, replaces}], known, cant_do }
@@ -60,7 +62,8 @@ export default function MemoryPlanCard({ msg, onAnswer, onChange }) {
     setDraft('')
   }
 
-  const head = plan.revision > 1 ? `Changed memory plan · revision ${plan.revision}` : 'Remember this?'
+  // The brain's title says where things go ("Remember: 1 lesson, 1 name?"); an older brain sends none.
+  const head = msg.title || (plan.revision > 1 ? `Changed memory plan · revision ${plan.revision}` : 'Remember this?')
   const saving = kept.size === plan.steps.length ? 'Save all' : `Save ${kept.size} of ${plan.steps.length}`
 
   return (
@@ -108,6 +111,14 @@ export default function MemoryPlanCard({ msg, onAnswer, onChange }) {
         </div>
       )}
       {live && <div className="plan-card__about">Nothing is saved until you approve.</div>}
+      {live && (
+        <div className="prompt-card__voice">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v3" />
+          </svg>
+          {voiceHint(msg)}
+        </div>
+      )}
       {msg.status === 'invalid' && <div className="prompt-card__why">That answer doesn't fit — try again.</div>}
 
       {live && (
@@ -127,7 +138,12 @@ export default function MemoryPlanCard({ msg, onAnswer, onChange }) {
         </>
       )}
 
-      {!live && <div className="prompt-card__outcome">{memoryOutcome(msg.status, choice, expired, kept, plan)}</div>}
+      {!live && (
+        <div className="prompt-card__outcome">
+          {memoryOutcome(msg.status, choice, expired, kept, plan)}
+          {!expired && <span className="prompt-card__by">{byText(msg.by)}</span>}
+        </div>
+      )}
     </div>
   )
 }
@@ -149,8 +165,9 @@ function memoryOutcome(status, choice, expired, kept, plan) {
           : `✓ Approved: saving ${kept.size} of ${plan.steps.length} steps.`
       }
       if (choice === 'cancel') return 'Cancelled: nothing was saved.'
-      return '✓ Answered'
+      return '✓ Approved'
     case 'denied': return 'Cancelled: nothing was saved.'
+    case 'changed': return 'Changed — a new plan is coming.'
     case 'closed': return 'Closed: answered by voice or chat, or replaced by a new plan.'
     default: return outcomeText(status)
   }
