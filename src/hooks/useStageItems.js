@@ -120,8 +120,9 @@ export default function useStageItems({ boxes, aspects, messages, hidden }) {
         const open = isOpenPrompt(m)
         if (!open && !seenDone.has(m.id)) seenDone.set(m.id, Date.now())
         add({
-          id: m.id, at: m.ts, type: m.plan ? 'plan' : 'prompt', kind: 'panel', alert: open,
-          title: m.plan ? 'Plan' : cardLabel(m), source: open ? 'needs your answer' : 'done', aspect: undefined, data: m,
+          id: m.id, at: m.ts, type: m.plan ? 'plan' : m.memoryPlan ? 'memoryPlan' : 'prompt', kind: 'panel', alert: open,
+          title: m.plan ? 'Plan' : m.memoryPlan ? 'Remember this?' : cardLabel(m),
+          source: open ? 'needs your answer' : 'done', aspect: undefined, data: m,
           closeMs: open ? undefined : DONE_PROMPT_MS, closeFrom: open ? undefined : seenDone.get(m.id), closeAfterSpeech: false,
         })
       } else if (m.role === 'activity' && m.source === 'job') {

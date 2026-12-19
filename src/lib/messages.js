@@ -49,7 +49,48 @@ export function promptMessage(f) {
     // not count down on a guess (it waits for the brain to close it).
     hasExpiry: Number(f.expires_at) > 0,
     plan: planOf(f.plan),
+    // "Remember this?" — the memory planner's plan (brain manager/memory/planner.py). Its own key:
+    // `plan` above is a coding job's plan.
+    memoryPlan: memoryPlanOf(f.memory_plan),
   }
+}
+
+// Where a memory step goes (the brain's planner.STORES). Anything else is shown as "other".
+export const MEMORY_STORES = ['lesson', 'habit', 'fact', 'profile', 'name', 'mydata']
+const MEMORY_STORE_SET = new Set(MEMORY_STORES)
+
+/**
+ * A memory plan from a prompt frame's `memory_plan`, or null:
+ *   { ref: 'M12', revision, title, steps: [{n, store, line, replaces}], known: [], cant_do: [] }
+ * A step without a line is dropped; numbers are the brain's (the card's answer names them).
+ */
+export function memoryPlanOf(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return null
+  const steps = (Array.isArray(p.steps) ? p.steps : [])
+    .filter(s => s && typeof s === 'object' && !Array.isArray(s))
+    .map((s, i) => {
+      const store = asText(s.store).trim().toLowerCase()
+      return {
+        n: Number.isInteger(Number(s.n)) && Number(s.n) > 0 ? Number(s.n) : i + 1,
+        store: MEMORY_STORE_SET.has(store) ? store : 'other',
+        line: asText(s.line).trim(),
+        replaces: asText(s.replaces).trim(),
+      }
+    })
+    .filter(s => s.line)
+  return {
+    ref: asText(p.ref).trim() || (Number(p.plan_no) > 0 ? `M${Number(p.plan_no)}` : ''),
+    revision: Number.isInteger(Number(p.revision)) && Number(p.revision) > 0 ? Number(p.revision) : 1,
+    title: asText(p.title).trim(),
+    steps,
+    known: textList(p.known),
+    cant_do: textList(p.cant_do),
+  }
+}
+
+/** The card's answer: the step numbers he unticked, as the brain's "leave out" field reads them. */
+export function memorySkip(steps, kept) {
+  return steps.filter(s => !kept.has(s.n)).map(s => s.n).join(',')
 }
 
 // Where a plan step runs (contract C4). Anything else is shown as "other".
