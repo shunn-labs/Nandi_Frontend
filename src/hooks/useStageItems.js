@@ -121,7 +121,7 @@ export default function useStageItems({ boxes, aspects, messages, hidden }) {
         if (!open && !seenDone.has(m.id)) seenDone.set(m.id, Date.now())
         add({
           id: m.id, at: m.ts, type: m.plan ? 'plan' : m.memoryPlan ? 'memoryPlan' : 'prompt', kind: 'panel', alert: open,
-          title: m.plan ? 'Plan' : m.memoryPlan ? 'Remember this?' : cardLabel(m),
+          title: m.plan ? 'Plan' : m.memoryPlan ? (m.title || 'Remember this?') : cardLabel(m),
           source: open ? 'needs your answer' : 'done', aspect: undefined, data: m,
           closeMs: open ? undefined : DONE_PROMPT_MS, closeFrom: open ? undefined : seenDone.get(m.id), closeAfterSpeech: false,
         })

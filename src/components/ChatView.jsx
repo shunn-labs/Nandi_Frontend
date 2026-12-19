@@ -679,7 +679,8 @@ export default function ChatView({ onLogout }) {
         break
       }
       case 'prompt_closed':
-        // by: 'voice' — answered by his words to Live (the brain's voice door), not a tap.
+        // by: 'voice' | 'typed' — answered by his words (the brain's card door), not a tap.
+        // outcome 'changed': his words redo it (a new card comes) or his new request replaced it.
         setMessages(prev => prev.map(m => (m.role === 'prompt' && m.id === f.id
           ? { ...m, status: asText(f.outcome) || 'closed', by: asText(f.by) } : m)))
         if (liveOnRef.current) liveRef.current.needsYou('', false)
@@ -980,7 +981,7 @@ export default function ChatView({ onLogout }) {
       case 'vision': return <VisionBox box={m} onCapture={handleVisionCapture} onAspect={setAspect} />
       case 'plan': return <PlanCard msg={m} onAnswer={handlePromptAnswer} onChange={handlePlanChange} />
       case 'memoryPlan': return <MemoryPlanCard msg={m} onAnswer={handlePromptAnswer} onChange={handleMemoryPlanChange} />
-      case 'prompt': return <PromptCard msg={m} onAnswer={handlePromptAnswer} voice={liveAwake && liveUi.door} />
+      case 'prompt': return <PromptCard msg={m} onAnswer={handlePromptAnswer} />
       case 'job': return <ActivityCard item={m} onStop={handleStopTask} />
       case 'notification': return <NotificationCard msg={m} onTalkAck={handleTalkAck} />
       case 'answer': return <AnswerCard msg={m} />
