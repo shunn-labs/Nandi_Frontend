@@ -62,6 +62,17 @@
 //      line does not go on from it: it goes as it is. "ruko" drops it (it never left);
 //    the voice's connection is opened just before Nandi is likely to speak (voice.warm(), if it has one).
 //
+//  Dak (spec L-016, pack v13): the brain keeps what it has for the owner in his Dak (results, reminders,
+//  a reply he never heard, Vault events) and offers it to ONE awake Live (offer(o), from the page). At his
+//  next quiet moment (as for a report) Nandi says the brain's line ("I have something for you from the
+//  backend. Shall I show you?"); his short answer within dak_answer_s:
+//    yes ("haan", "dikhao") → 'shown' (the page opens his Dak) and up to 3 headlines, "and N more";
+//      an item that proposes something ("Shall I open the report on your PC?") is asked last, and his
+//      yes (his own voice) makes its command a task, as if he had said it
+//    no / "later" → 'later' and a short "it's in your Dak"; silence, or he goes on to something else →
+//      'later', nothing said. Not said within wait_s, Live asleep or off first → 'no_answer'.
+//  The outcome is a `dak` event { offer_id, outcome } (and { outcome: 'action_yes', item_id }) for the page.
+//
 //  Injected (README.md): voice { speaking, overlaps, textsBetween, lastText,
 //  stop, say(text, signal), clip(key, signal) }, judge { lastError,
 //  judge(ctx, signal), tidy(lines, signal), report(facts, signal) }, executor
@@ -93,6 +104,11 @@ export function dictationHandoff(raw, title, points) {
   const head = first ? `I dictated this to you, starting with: "${first}". ` : 'I dictated this to you. '
   return head + 'Do what I asked in it; if I only asked you to note it, save it in my notes. ' +
     (title ? `Title: ${title}. ` : '') + 'Points: ' + (points || []).join('; ')
+}
+
+/** A headline as a spoken sentence: a full stop when it has no end mark of its own. */
+function sentence(t) {
+  return /[.!?।…]$/.test(t) ? t : `${t}.`
 }
 
 /** A tidied plan waiting for "Save kar doon?" (deadline: Live clock seconds). */
@@ -218,6 +234,14 @@ export class Conductor {
     this.handling = 0
     /** When the gate last heard someone start talking. */
     this.userStartedAt = -1e9
+    // Dak (spec L-016): null in an older pack (no offers are taken)
+    this.dakPack = pack.brain.dak ?? null
+    this.dakQuietS = pack.brain.timing.reportQuietS
+    /**
+     * The brain's offer: { id, text, headlines: [{ id, text, then }], more, until, phase, at, action } (null = none).
+     * phase: waiting (for a quiet moment) | asked (his yes / no) | action (shown; an item's question asked).
+     */
+    this.dak = null
   }
 
   // ── inputs ──────────────────────────────────────────────────────────
@@ -299,6 +323,7 @@ export class Conductor {
    */
   async fallAsleep({ stopVoice = true } = {}) {
     this.releaseParked(false)                                    // a command he gave still goes (sleep is not "ruko")
+    this.closeOffer()                                            // spec L-016: an offer not said yet goes back to the brain
     this.asleep = true
     this.pendingSleep = 0
     this.wakeSkipUntil = 0
@@ -424,6 +449,7 @@ export class Conductor {
       this.reporter.tick(this.userTalking, this.lastUserEnd,
         this.thinking > 0 || this.mode === LiveMode.BUSY || this.mode === LiveMode.DICTATION || this.pendingSave != null)
     }
+    if (this.dak != null) this.dakTick(now)                      // spec L-016: after the results, never over them
   }
 
   // ── one line ────────────────────────────────────────────────────────
@@ -523,6 +549,8 @@ export class Conductor {
           const r = await this.askDoor(text, line.lang, this.heardVoice, signal)
           if (r != null) return this.doorDone(r, rec)
         }
+        // spec L-016: a bare "haan" to "Shall I show you?" is too short to know the voice; it only shows his Dak
+        if (who === 'short' && this.dak != null && this.dak.phase === 'asked' && this.dakAnswer(text, rec, false)) return undefined
         this.meter.add('voice_skipped')
         return this.done(rec, 'skip', who === 'other' ? "not the owner's voice" : 'too short to know the voice', 'voice id')
       }
@@ -536,6 +564,8 @@ export class Conductor {
         return this.done(rec, 'nandi', 'chat', 'rule (save answer)')
       }
     }
+
+    if (this.dak != null && this.dak.phase !== 'waiting' && this.dakAnswer(text, rec)) return undefined   // spec L-016
 
     if (this.voice.speaking) {                                   // you talked over Nandi
       if (this.rules.isFiller(text) && !named) return this.done(rec, 'skip', 'filler while Nandi talks', 'rule')
@@ -968,6 +998,142 @@ export class Conductor {
     const task = tl.needsYou(title)
     if (task == null) return
     if (this.reporter) this.reporter.needsYou(title, task.lang)
+  }
+
+  // ── Dak (spec L-016) ────────────────────────────────────────────────
+  /**
+   * The brain's Dak offer (a dak_offer frame, from the page): said at his next quiet moment, then his answer.
+   * o = { offer_id, text, headlines: [{ id, text, then }], more, wait_s }. → false when this Live cannot take
+   * it (an older pack, asleep, nothing to say): the page answers "no_answer" at once. A newer offer replaces one
+   * still open.
+   */
+  offer(o) {
+    if (this.dakPack == null || this.asleep || o == null || typeof o !== 'object') return false
+    const id = String(o.offer_id ?? '').trim().slice(0, 80)
+    const text = String(o.text ?? '').trim().slice(0, 300)
+    if (!id || !text) return false
+    this.closeOffer()
+    const headlines = (Array.isArray(o.headlines) ? o.headlines : []).slice(0, 3)
+      .filter(h => h != null && typeof h === 'object')
+      .map(h => ({ id: String(h.id ?? ''), text: String(h.text ?? '').trim().slice(0, 200), then: String(h.then ?? '').trim().slice(0, 1000) }))
+      .filter(h => h.text)
+    const more = Math.max(0, Math.trunc(Number(o.more) || 0))
+    const asked = Number(o.wait_s)
+    const wait = asked > 0 ? Math.min(asked, this.dakPack.waitS) : this.dakPack.waitS
+    this.dak = { id, text, headlines, more, until: this.clock() + wait, phase: 'waiting', at: 0, action: null }
+    return true
+  }
+
+  /** The offer ends without his answer (Live sleeps or goes off, a newer one came): told back unless he already heard it. */
+  closeOffer() {
+    const d = this.dak
+    if (d != null) this.endOffer(d.phase === 'waiting' ? 'no_answer' : 'later')
+  }
+
+  endOffer(outcome) {
+    const d = this.dak
+    this.dak = null
+    if (d == null || d.phase === 'action') return                // answered already ('shown'): its question just closes
+    this.bus.emit('dak', { offer_id: d.id, outcome })
+  }
+
+  /** Nobody is talking or thinking, no result is waiting to be told: the same pause a report waits for. */
+  dakQuiet(now) {
+    if (this.asleep || !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) return false
+    if (this.voice.speaking || this.userTalking || this.thinking > 0 || this.handling > 0 || this.commandActive) return false
+    if (this.pendingSave != null || this.pendingSleep > 0 || this.parked != null || now < this.doorAskUntil || this.lineQueued()) return false
+    const r = this.reporter
+    if (r != null && (r.busy || r.box.length || r.notes.length)) return false
+    return now - this.lastUserEnd >= this.dakQuietS
+  }
+
+  dakTick(now) {
+    const d = this.dak
+    if (d.phase === 'waiting') {
+      if (now > d.until) return this.endOffer('no_answer')
+      if (!this.dakQuiet(now)) return undefined
+      d.phase = 'asked'
+      d.at = now
+      this.say(d.text)
+      this.openTalk()                                            // his answer needs no name
+      return undefined
+    }
+    // his answer is waited for from the end of Nandi's line (and while he is still saying it)
+    if (this.voice.speaking || this.userTalking || this.handling > 0 || this.thinking > 0) {
+      d.at = now
+      return undefined
+    }
+    if (now - d.at < this.dakPack.answerS) return undefined
+    if (d.phase === 'asked') return this.endOffer('later')      // no answer: it waits in his Dak, offered with the next new item
+    this.dak = null                                              // an item's question: it stays in his Dak (a tap answers it)
+    return undefined
+  }
+
+  /** "yes" / "dikhao" → true, "no" / "later" → false, anything else → null. */
+  dakYesNo(text) {
+    if (this.rules.hasPhrase(text, this.dakPack.later)) return false
+    const yn = this.rules.yesNo(text)
+    if (yn == null && this.rules.hasPhrase(text, this.dakPack.yes)) return true
+    return yn
+  }
+
+  /**
+   * His line while an offer's question is open. → true when it answered it. A line that is not a short yes
+   * or no is his own: the offer waits in his Dak ('later') and the line goes on as usual. `owner` false:
+   * too short to know the voice; it may show his Dak, never say yes to an item's command.
+   */
+  dakAnswer(text, rec, owner = true) {
+    const d = this.dak
+    const yn = this.dakYesNo(text)
+    if (yn == null || this.rules.wordCount(text) > this.dakPack.answerMaxWords) {
+      if (owner && !(yn == null && this.rules.isFiller(text))) {   // "hmm" while he thinks: still open
+        if (d.phase === 'asked') this.endOffer('later')
+        else this.dak = null
+      }
+      return false
+    }
+    if (d.phase === 'action' && !owner) return false
+    if (this.voice.speaking) this.voice.stop()
+    if (d.phase === 'asked') {
+      if (yn) this.showOffer(rec)
+      else {
+        this.endOffer('later')
+        this.clip('dak_later')
+        this.done(rec, 'nandi', 'dak', 'rule (dak answer: no)')
+      }
+      return true
+    }
+    const a = d.action                                           // the item's own question ("Shall I open …?")
+    this.dak = null
+    if (!yn) {
+      this.clip('dak_later')
+      this.done(rec, 'nandi', 'dak', 'rule (dak action: no)')
+      return true
+    }
+    this.bus.emit('dak', { offer_id: d.id, outcome: 'action_yes', item_id: a.id })
+    if (this.tasks != null) {
+      this.clip('ok')
+      this.addTask({ command: a.then, say: '', lang: rec.lang || 'mixed' }, a.then, rec, null, false)   // no risk said: held
+    } else {
+      this.bus.emit('notice', { text: `Would do (no brain here): ${a.then}` })
+    }
+    this.done(rec, 'nandi', 'dak', 'rule (dak action: yes)')
+    return true
+  }
+
+  /** His yes: the page opens his Dak; Nandi says the headlines, an item's question last. */
+  showOffer(rec) {
+    const d = this.dak
+    this.bus.emit('dak', { offer_id: d.id, outcome: 'shown' })
+    const action = d.headlines.find(h => h.then) ?? null
+    const left = d.more + d.headlines.filter(h => h.then && h !== action).length
+    const parts = d.headlines.filter(h => !h.then).map(h => sentence(h.text))
+    if (left > 0) parts.push(this.dakPack.more.en.split('{n}').join(String(left)))
+    if (action != null) parts.push(sentence(action.text))
+    this.dak = action != null ? { ...d, phase: 'action', action, at: this.clock() } : null
+    if (parts.length) this.say(parts.join(' '))
+    this.openTalk()
+    this.done(rec, 'nandi', 'dak', 'rule (dak answer: yes)')
   }
 
   // ── the voice door (spec L-013) ─────────────────────────────────────

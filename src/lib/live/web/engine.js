@@ -448,6 +448,7 @@ export class LiveEngine {
     }
     const s = this.session
     if (!s) return
+    try { if (s.conductor) s.conductor.closeOffer() } catch (e) { this.onError(e) }   // spec L-016: back to the brain
     const dropped = this.taskList.dropUnsent()       // not sent: dropped; the running one finishes quietly
     this.reporter.enabled = false
     this.reporter.clear()                            // nothing from before is told after Live is on again
@@ -710,6 +711,16 @@ export class LiveEngine {
     const c = this.session && this.session.conductor
     const p = c ? c.cancelCommand() : this.taskList.cancelAll()
     Promise.resolve(p).catch(e => this.onError(e))
+  }
+
+  /**
+   * The brain's Dak offer (spec L-016, a dak_offer frame) → true when Live takes it (on, awake, a pack with Dak):
+   * it is said at his next quiet moment and its outcome comes back as a `dak` event. False: the page answers
+   * "no_answer" at once.
+   */
+  async offer(o) {
+    const s = this.session
+    return !!(s && s.ready && s.conductor && s.conductor.offer(o))
   }
 
   /** An Allow/Ask card opened on this screen (the running task waits for you), or was answered (it runs on). */

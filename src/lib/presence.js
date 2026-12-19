@@ -32,6 +32,10 @@
 //                window of its own; Live is a client of its own)
 //    dnd         Do Not Disturb or a call (the desktop app); a browser says false
 //
+//  `voice` is Nandi Live on this page (liveVoice below; ChatView sets it): off, asleep (only "hey Nandi"
+//  listens), listening or speaking. Only the page that drives Live says so. The brain offers what waits in
+//  the owner's Dak (spec L-016) to ONE awake Live, and its wake referee knows a conversation runs here.
+//
 //  An older brain ignores all of it: unknown register fields, unknown frame type.
 //  Nothing here may throw into the socket: a failure is logged once, then skipped.
 // ═══════════════════════════════════════════════════════════
@@ -246,6 +250,16 @@ export function setPresence(patch) {
     if (typeof patch?.dnd === 'boolean') app.dnd = patch.dnd
     check()
   })
+}
+
+/**
+ * Live's state (lib/live.js getState) as the frame's `voice`: only the page that drives Live reports it (a
+ * page that follows another's Live, or Live off or still connecting, says 'off').
+ */
+export function liveVoice(st) {
+  if (!st || !st.on || !st.control || !st.listening || st.conn !== 'open') return 'off'
+  if (st.asleep) return 'asleep'
+  return st.speaking ? 'speaking' : 'listening'
 }
 
 /**
