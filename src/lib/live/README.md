@@ -15,7 +15,7 @@ Android app's Kotlin core (`core/live/`, itself a port of the agent's Python,
 | `gate.js` | speech gate (LiveGate / gate.py) |
 | `ears.js` | Scribe sessions per stretch of speech (LiveEars / scribe.py) |
 | `voice.js` | LiveVoice, LiveClips, PretendExecutor (LiveVoice / voice.py, clips.py, pretend.py) |
-| `conductor.js` | modes, judge cascade, talk-over, dictation; quicker turns: the early judge and a sentence split by a pause joined (spec L-015) (Conductor / modes.py) |
+| `conductor.js` | modes, judge cascade, talk-over, dictation; quicker turns: the early judge and a sentence split by a pause joined (spec L-015); the brain's Dak offers (spec L-016) (Conductor / modes.py) |
 | `tasks.js` | brain-mode task list (TaskList / brain.py) |
 | `reporter.js` | one spoken report at your pause (Reporter / report.py) |
 | `sleeper.js` | asleep / awake: the order of things at a wake and at a sleep, the wake log (Sleeper / sleep.py) |

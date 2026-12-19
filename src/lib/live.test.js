@@ -464,3 +464,36 @@ test('the talk key from Off: a wake asked for as Live first listens is kept unti
   p.client.stop()
   await settle()
 })
+
+test('a Dak offer (spec L-016): Live says it at a quiet moment, "haan" → the page hears shown', async () => {
+  const p = page()
+  const daks = []
+  p.client.onDak(e => daks.push(e))
+  const offer = { offer_id: 'dak-1', text: 'I have something for you from the backend. Shall I show you?', count: 1,
+    headlines: [{ id: 'a', text: 'Time for the gym', then: null }], more: 0, wait_s: 60 }
+  assert.equal(await p.client.offer(offer), false, 'Live off: not taken (the page answers no_answer)')
+  p.client.start()
+  await settle()
+  const r = p.rig()
+  assert.equal(await p.client.offer(offer), true)
+  await r.feed(3)                                               // a quiet room: Nandi asks
+  assert.ok(r.of('said').some(m => m.text === offer.text), 'the offer was said')
+  await r.say('haan')
+  await r.feed(1)
+  assert.deepEqual(daks, [{ offer_id: 'dak-1', outcome: 'shown' }])
+  assert.ok(r.of('said').some(m => m.text === 'Time for the gym.'), 'and its headline')
+  assert.ok(!p.client.getState().lines.some(l => l.what === 'dak' && l.to !== 'nandi'))
+  p.client.stop()
+})
+
+test('a Dak offer still open when Live goes off goes back to the brain', async () => {
+  const p = page()
+  const daks = []
+  p.client.onDak(e => daks.push(e))
+  p.client.start()
+  await settle()
+  assert.equal(await p.client.offer({ offer_id: 'dak-2', text: 'Shall I show you?', headlines: [] }), true)
+  p.client.stop()
+  assert.deepEqual(daks, [{ offer_id: 'dak-2', outcome: 'no_answer' }])
+})
+

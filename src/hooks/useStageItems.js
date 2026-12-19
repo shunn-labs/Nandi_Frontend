@@ -79,12 +79,17 @@ const same = (a, b) => FIELDS.every(k => a[k] === b[k])
  *     kind  media | doc | panel | compact   (how the window is tiled)
  *     data  the vision box or the message it shows
  *
+ * `extra`: windows made elsewhere (the Dak box), as descriptors already; they
+ * are tiled with the rest.
+ *
  * A descriptor whose box or message did not change is the *same object* as
  * last time. The stage's windows are memoised on it, so a job's progress
  * frame re-renders the job's window and nothing else — the other windows (a
  * playing video, a PDF) no longer re-render, let alone blink.
  */
-export default function useStageItems({ boxes, aspects, messages, hidden }) {
+const NONE = []
+
+export default function useStageItems({ boxes, aspects, messages, hidden, extra = NONE }) {
   const cache = useRef(new Map())
   // When this screen first saw each prompt answered (its 4 s count from then,
   // not from the last message that happened to arrive).
@@ -155,7 +160,9 @@ export default function useStageItems({ boxes, aspects, messages, hidden }) {
       }
     }
 
+    for (const d of extra) add(d)
+
     cache.current = next
     return list.sort((a, b) => a.at - b.at)
-  }, [boxes, aspects, messages, hidden])
+  }, [boxes, aspects, messages, hidden, extra])
 }

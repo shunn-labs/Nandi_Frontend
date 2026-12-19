@@ -202,3 +202,22 @@ test('pack_v9_reports_are_short_batched_and_skip_what_is_still_open', () => {
   assert.ok(r.includes('"asked_for_status" is true'), 'status still tells what runs and waits')
   assert.ok(r.includes('Never hide a failure'))
 })
+
+test('pack_v13_dak_offers', () => {
+  assert.ok(pack.version >= 13)
+  const d = pack.brain.dak                                         // spec L-016: the brain's offers of his Dak
+  assert.deepEqual([d.answerS, d.waitS, d.answerMaxWords], [10, 60, 6])
+  assert.ok(d.yes.includes('dikhao') && d.yes.includes('show me'))
+  assert.ok(d.later.includes('later') && d.later.includes('baad mein'))
+  assert.equal(d.more.en, 'And {n} more in your Dak.')
+  assert.ok(pack.clips.dak_later.some(t => /[\u0900-\u097F]/.test(t)) && pack.clips.dak_later.some(t => /^[\x20-\x7E]+$/.test(t)), 'English and Hindi')
+  const old = JSON.parse(packText)
+  delete old.brain.dak
+  assert.equal(parsePack(old).brain.dak, null, 'an older pack: no offers')
+  const broken = JSON.parse(packText)
+  delete broken.brain.dak.more.en
+  assert.throws(() => parsePack(broken), /brain\.dak\.more\.en/)
+  const noClip = JSON.parse(packText)
+  delete noClip.clips.dak_later
+  assert.throws(() => parsePack(noClip), /clips\.dak_later/)
+})
