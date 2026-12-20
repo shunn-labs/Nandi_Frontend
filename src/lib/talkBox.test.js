@@ -5,13 +5,13 @@ import { TALK_LINGER_MS, talkActivity, talkFoldsAt, talkIsUp } from './talkBox.j
 
 const T = 1_700_000_000_000
 
-test('the owner’s parameter: 12 seconds', () => {
+test('the default quiet time: 12 seconds', () => {
   assert.equal(TALK_LINGER_MS, 12000)
 })
 
 test('nothing yet: down; a line he said: up for 12 s, then down', () => {
   const none = talkActivity({})
-  assert.deepEqual(none, { at: 0, ongoing: false })
+  assert.deepEqual(none, { at: 0, ongoing: false, busy: false, busyAt: 0 })
   assert.equal(talkIsUp(none, T), false)
   const a = talkActivity({ messages: [{ role: 'user', text: 'lights off', ts: T }] })
   assert.equal(a.at, T)
@@ -20,7 +20,15 @@ test('nothing yet: down; a line he said: up for 12 s, then down', () => {
   assert.equal(talkFoldsAt(a), T + TALK_LINGER_MS)
 })
 
-test('a pending reply, a running task, an open card or someone talking keeps it up', () => {
+test('the owner’s quiet time from Settings is used instead of 12 s', () => {
+  const a = talkActivity({ messages: [{ role: 'user', text: 'lights off', ts: T }] })
+  assert.equal(talkIsUp(a, T + 4_999, 0, 5000), true)
+  assert.equal(talkIsUp(a, T + 5_000, 0, 5000), false)
+  assert.equal(talkIsUp(a, T + 59_000, 0, 60_000), true)
+  assert.equal(talkFoldsAt(a, 30_000), T + 30_000)
+})
+
+test('a pending reply, a running task or an open card keeps it up', () => {
   const pending = talkActivity({ messages: [{ role: 'user', ts: T }, { role: 'ai', thinking: true, ts: T }] })
   assert.equal(pending.ongoing, true)
   assert.equal(talkIsUp(pending, T + 60_000), true)
@@ -31,8 +39,33 @@ test('a pending reply, a running task, an open card or someone talking keeps it 
   assert.equal(talkIsUp(open, T + 60_000), true)
   const closed = talkActivity({ messages: [{ role: 'prompt', status: 'allowed', ts: T }] })
   assert.equal(talkIsUp(closed, T + 60_000), false)
+})
+
+test('talking never opens the box: it opens when a command is sent', () => {
+  // He presses Talk (or Live hears him) while the box is down: nothing moved, so it stays down.
   const talking = talkActivity({ busy: true, busyAt: T })
-  assert.equal(talkIsUp(talking, T + 60_000), true)
+  assert.equal(talkIsUp(talking, T + 100, 0, TALK_LINGER_MS, false), false)
+  // He stopped without sending anything: still down (the end of talking is not a move).
+  const stopped = talkActivity({ busy: false, busyAt: T + 3000 })
+  assert.equal(talkIsUp(stopped, T + 3100, 0, TALK_LINGER_MS, false), false)
+  // The command is sent: up.
+  const sent = talkActivity({ messages: [{ role: 'user', text: 'lights off', ts: T + 3200 }], busy: false, busyAt: T + 3000 })
+  assert.equal(talkIsUp(sent, T + 3300, 0, TALK_LINGER_MS, false), true)
+})
+
+test('someone talking keeps an open box up; the quiet time counts from when the talking ended', () => {
+  // The last move was long ago, but Nandi is still reading out a long answer: the box stays.
+  const speaking = talkActivity({ messages: [{ role: 'user', ts: T }], busy: true, busyAt: T + 1000 })
+  assert.equal(talkIsUp(speaking, T + 40_000, 0, TALK_LINGER_MS, true), true)
+  assert.equal(talkFoldsAt(speaking), 0)
+  // She stopped at T + 40 s: the box stays 12 s from then, not from the last move.
+  const done = talkActivity({ messages: [{ role: 'user', ts: T }], busy: false, busyAt: T + 40_000 })
+  assert.equal(talkIsUp(done, T + 51_999, 0, TALK_LINGER_MS, true), true)
+  assert.equal(talkIsUp(done, T + 52_000, 0, TALK_LINGER_MS, true), false)
+  assert.equal(talkFoldsAt(done), T + 52_000)
+  // He starts a second command while the box is up: it stays while he talks.
+  const second = talkActivity({ messages: [{ role: 'user', ts: T }], busy: true, busyAt: T + 50_000 })
+  assert.equal(talkIsUp(second, T + 70_000, 0, TALK_LINGER_MS, true), true)
 })
 
 test('a finished task counts from when it ended (this screen’s clock), not from the brain’s start', () => {

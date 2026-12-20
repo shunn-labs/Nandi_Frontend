@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useState } from 'react'
 import Markdown from './Markdown.jsx'
+import { LIVE_WORDS_MAX, NOT_SENT, liveWordsMemory, liveWordsStep } from '../lib/liveWords.js'
 
 const FADE_AFTER_MS = 8000
 // Live's lines go sooner: a conversation, not a reply to read. The whole of it is in the
@@ -47,34 +48,42 @@ function Captions({ caption, hold, docked, fadeMs = FADE_AFTER_MS }) {
 export default memo(Captions)
 
 /**
- * The captions while Nandi Live is on: two lines only — his words (live while he speaks, then the
- * last line Live sent to Nandi) and what Nandi last said — gone LIVE_FADE_MS after the last change.
- * A chat reply newer than Live's last line shows instead (typing still works with Live on). Lines
- * Live skipped or ignored never show here.
+ * What he is saying right now through Live, in full-strength words just above the typing box (the
+ * place the owner chose; ChatView puts it in the chat bar). They stay while he speaks. When Live
+ * sends the line to Nandi they clear at once: the Nandi box at the top right shows it from then
+ * on. A line Live did not send (room talk, skipped) stays LIVE_FADE_MS, marked, then goes.
  *
- * client  the Live client (lib/live.js); caption: the chat's caption (as for Captions)
+ * client  the Live client (lib/live.js)
  */
-export const LiveCaptions = memo(function LiveCaptions({ client, caption, docked }) {
-  const [live, setLive] = useState(null)
+export const LiveWords = memo(function LiveWords({ client }) {
+  const [words, setWords] = useState(null)
   useEffect(() => {
-    let last = { heard: '', partial: '', said: '' }
+    if (!client) { setWords(null); return undefined }
+    const mem = liveWordsMemory()
+    let last = null
     const on = (s) => {
-      const next = { heard: (s.lastHeard || '').trim(), partial: (s.partial || '').trim(), said: (s.said || '').trim(), speaking: !!s.speaking }
-      if (next.heard === last.heard && next.partial === last.partial && next.said === last.said && next.speaking === last.speaking) return
-      const words = next.partial !== last.partial || next.heard !== last.heard || next.said !== last.said
+      const next = liveWordsStep(last, s, mem)
+      if (next === last) return
       last = next
-      setLive(prev => ({
-        key: words || !prev ? Date.now() : prev.key,
-        echo: next.partial ? `“${next.partial}…”` : next.heard,
-        text: next.said,
-        short: true,
-        speaking: next.speaking,
-      }))
+      setWords(next)
     }
     on(client.getState())
     return client.subscribe(on)
   }, [client])
-  const useChat = caption && (!live || (caption.key || 0) > (live.key || 0))
-  const shown = useChat ? caption : live && (live.echo || live.text) ? live : null
-  return <Captions caption={shown} hold={!useChat && !!live?.speaking} docked={docked} fadeMs={LIVE_FADE_MS} />
+  useEffect(() => {
+    if (!words || !words.final) return undefined
+    const t = setTimeout(() => setWords(w => (w === words ? null : w)), LIVE_FADE_MS)
+    return () => clearTimeout(t)
+  }, [words])
+  if (!words) return null
+  const text = words.text.length > LIVE_WORDS_MAX ? `…${words.text.slice(-LIVE_WORDS_MAX)}` : words.text
+  return (
+    <div className={`live-words${words.final ? ' live-words--final' : ''}`} aria-live="polite">
+      <span className="live-words__text">
+        {text}
+        {!words.final && <i className="live-words__caret" aria-hidden="true" />}
+      </span>
+      {words.final && <span className="live-words__note">{NOT_SENT[words.to] || 'not sent'}</span>}
+    </div>
+  )
 })

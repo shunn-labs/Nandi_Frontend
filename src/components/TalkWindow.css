@@ -1,70 +1,80 @@
-/* ── The Nandi box (TalkWindow.jsx): one conversation in one window ──
-   In a stage window it fills the body; alone it sits in the middle (.talk-solo).
-   The globe stays put at the top left; the column beside it scrolls. */
-.talk { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; }
-.talk--solo {
-  height: auto; max-height: 100%; width: min(760px, 100%); pointer-events: auto;
-  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-lg);
-  box-shadow: var(--shadow); overflow: hidden;
-  animation: win-in 0.34s cubic-bezier(.2,.8,.2,1);
+/* ── The Nandi box (TalkWindow.jsx): one conversation, pinned to the top right ──
+   ChatView's .talk-dock places it; its height follows what is in it, up to the
+   room above the dock, and the column scrolls. The newest exchange is on top. */
+.talk-dock {
+  position: absolute; top: 12px; right: 16px; z-index: 4;
+  width: min(420px, 40vw);
+  max-height: calc(100% - var(--dock-h, 52px) - 52px);
+  display: flex; flex-direction: column; min-height: 0;
+  pointer-events: none;
 }
-.talk__head { display: flex; align-items: center; gap: 10px; height: 40px; flex-shrink: 0; padding: 0 6px 0 14px; }
+.talk {
+  display: flex; flex-direction: column; min-height: 0; max-height: 100%;
+  background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow); overflow: hidden; pointer-events: auto;
+  transform-origin: top right;
+  animation: talk-in 0.3s cubic-bezier(.2,.8,.2,1);
+}
+.talk--leaving { opacity: 0; scale: 0.97; transition: opacity 0.2s, scale 0.2s; }
+@keyframes talk-in { from { opacity: 0; transform: translateY(-6px) scale(0.98); } to { opacity: 1; transform: none; } }
+
+.talk__head {
+  display: flex; align-items: center; gap: 10px; height: 40px; flex-shrink: 0; padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--border);
+}
 .talk__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--cyan); flex-shrink: 0; }
-.talk__title { margin: 0; font: 500 13.5px var(--font-body); color: var(--text-primary); }
+.talk__dot--working, .talk__dot--thinking { animation: talk-dot 1.2s ease-in-out infinite; }
+.talk__dot--needs { background: var(--needs); }
+.talk__dot--offline { background: var(--text-muted); }
+@keyframes talk-dot { 50% { opacity: 0.35; } }
+.talk__title { margin: 0; font: 600 14px var(--font-body); color: var(--text-primary); }
 .talk__state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 11.5px var(--font-mono); color: var(--text-muted); }
 .talk__close { display: grid; place-items: center; width: 28px; height: 28px; border: none; border-radius: 7px; background: none; color: var(--text-muted); cursor: pointer; }
 .talk__close:hover { color: var(--text-primary); background: var(--hover); }
 
-.talk__body { display: flex; flex: 1; min-height: 0; }
-.talk__globe {
-  position: relative; flex: none; align-self: flex-start;
-  width: clamp(84px, 20%, 150px); height: clamp(84px, 20%, 150px); aspect-ratio: 1;
-}
-.talk__globe .core { position: absolute; inset: 0; }
 .talk__col {
-  flex: 1; min-width: 0; overflow: auto; scrollbar-width: thin;
-  padding: 14px 16px 14px 2px; display: flex; flex-direction: column; gap: 10px;
+  flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin;
+  padding: 4px 14px 6px; display: flex; flex-direction: column;
 }
-.talk--solo .talk__col { min-height: 110px; }
-.talk__turn { display: flex; flex-direction: column; gap: 8px; }
+/* One exchange; a line between them. The newest (on top) comes in from above. */
+.talk__turn { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; }
+.talk__turn + .talk__turn { border-top: 1px solid var(--border); }
+.talk__turn--newest { animation: talk-turn-in 0.34s cubic-bezier(.2,.8,.2,1) both; }
+@keyframes talk-turn-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+.talk__turn:not(.talk__turn--newest) { opacity: 0.86; }
 .talk__turn .wcard { animation: wcard-in 0.42s cubic-bezier(0.2, 0.9, 0.25, 1.15) both; }
 
-/* his line: a soft bubble on the right; hers: plain, on the left */
+/* his words: a soft bubble on the right; the command under it; hers: plain, on the left */
 .talk__you {
-  margin: 0; align-self: flex-end; max-width: 86%; padding: 7px 12px; border-radius: 14px 14px 4px 14px;
-  background: var(--hover); color: var(--text-primary); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere;
-  animation: wstep-in 0.3s ease-out both;
+  margin: 0; align-self: flex-end; max-width: 88%; padding: 8px 13px; border-radius: 14px 14px 4px 14px;
+  background: var(--hover); color: var(--text-primary); font: 500 15px/1.45 var(--font-body); overflow-wrap: anywhere;
 }
-.talk__you--aside { opacity: 0.7; font-size: 13px; }
+.talk__you--aside { opacity: 0.75; font-weight: 400; font-size: 14px; }
+.talk__command {
+  margin: -2px 0 0; align-self: flex-end; max-width: 88%; text-align: right;
+  font: 400 13px/1.45 var(--font-body); color: var(--text-secondary); overflow-wrap: anywhere;
+}
+.talk__command-label {
+  margin-right: 6px; font: 500 10.5px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--cyan-dim);
+}
 .talk__nandi {
-  margin: 0; max-width: 94%; font-size: 15px; line-height: 1.55; color: var(--text-primary); overflow-wrap: anywhere;
-  animation: wstep-in 0.3s ease-out both;
+  margin: 0; max-width: 96%; font: 400 15.5px/1.55 var(--font-body); color: var(--text-primary); overflow-wrap: anywhere;
 }
 .talk__nandi .md p { margin: 0 0 6px; }
 .talk__nandi .md p:last-child { margin: 0; }
-.talk__nandi--short { font-size: 14px; color: var(--text-secondary); }
+.talk__nandi--short { font-size: 15px; }
 .talk__nandi--error { color: var(--error); }
-.talk__note, .talk__card { font-size: 12px; color: var(--text-muted); }
+.talk__note, .talk__card { font-size: 12.5px; color: var(--text-muted); }
 .talk__card { margin: 0; }
-.talk__thinking { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-muted); }
-.talk__partial { margin: 0; align-self: flex-end; font-size: 13px; font-style: italic; color: var(--text-muted); }
-.talk__empty { margin: auto 0; font-size: 13px; color: var(--text-muted); }
+.talk__thinking { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
+.talk__empty { margin: 14px 0; font-size: 13px; color: var(--text-muted); }
 
-/* in a stage window the box is the body */
-.win__body:has(> .talk) { padding: 0; overflow: hidden; }
-
-/* alone: centred in the free part of the screen, above the dock and the captions' room */
-.talk-solo {
-  position: absolute; left: 24px; right: 24px; top: 14px; bottom: calc(var(--dock-h, 52px) + 64px);
-  z-index: 1; display: flex; align-items: center; justify-content: center; pointer-events: none;
-}
-.talk-solo--leaving .talk--solo { opacity: 0; scale: 0.96; transition: opacity 0.2s, scale 0.2s; }
-
+/* A phone: across the top, shorter. */
 @media (max-width: 719px) {
-  .talk-solo { left: 10px; right: 10px; top: 8px; }
-  .talk__globe { width: 72px; height: 72px; }
-  .talk__col { padding-right: 12px; }
+  /* Room for one whole turn (his words, the task card, her reply); the globe sits under it. */
+  .talk-dock { left: 10px; right: 10px; top: 8px; width: auto; max-height: 60%; }
+  .talk__col { padding: 2px 12px 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .talk--solo, .talk__you, .talk__nandi, .talk__turn .wcard { animation: none; }
+  .talk, .talk__turn--newest, .talk__turn .wcard { animation: none; }
 }

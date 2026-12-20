@@ -1,22 +1,26 @@
 // ═══════════════════════════════════════════════════════════
 //  talkBox.js  –  when the Nandi box is up
 //
-//  The Nandi box (components/TalkWindow.jsx) holds one conversation: the globe,
-//  his words, Nandi's words and the task cards between them, in one window
-//  that tiles with whatever else is on the stage. It comes up when the
-//  conversation moves and folds TALK_LINGER_MS after it last moved — unless
-//  something is still going on (a task running, a reply pending, a card open,
-//  someone talking), when it stays. Closing it by hand keeps it down until
-//  something newer happens.
+//  The Nandi box (components/TalkWindow.jsx) holds one conversation, pinned to
+//  the top right of the screen, newest exchange on top: his words, the command
+//  Nandi took from them, the task card with its tool calls, and her answer.
+//
+//  It opens when the conversation moves — a command sent, a reply, a step of a
+//  task — never because someone merely started talking. It folds after the
+//  owner's quiet time (Settings → "Conversation box closes after", default
+//  12 s; lib/uiPrefs.js), counted only while everything is still: a task
+//  running, a reply pending, a card waiting for him, or someone talking (Nandi,
+//  or he) keeps an open box up, and the quiet time counts from the moment the
+//  talking ended. Closing it by hand keeps it down until something newer happens.
 //
 //  Every time here is this screen's own clock (a card's changedAt and doneAt,
-//  a message's ts, a Live line's ts), never the brain's started_at: the two
-//  clocks need not agree. Plain logic (tests: talkBox.test.js).
+//  a message's ts, a Live line's ts, busyAt), never the brain's started_at: the
+//  two clocks need not agree. Plain logic (tests: talkBox.test.js).
 // ═══════════════════════════════════════════════════════════
 
 import { isOpenPrompt } from './messages.js'
 
-/** The owner's parameter: how long the box stays after the conversation last moved. */
+/** The default quiet time before the box folds (the owner can change it in Settings). */
 export const TALK_LINGER_MS = 12000
 
 /**
@@ -25,12 +29,13 @@ export const TALK_LINGER_MS = 12000
  *   messages   the chat (his and her lines; a pending reply or an open card = going on;
  *              lines from an earlier visit do not count)
  *   liveLines  lib/liveLog.js entries (a line heard for Nandi, or said by her)
- *   busy       Nandi or he is talking now; busyAt: when that last started
- * → { at: ms since epoch of the latest move (0 = nothing yet), ongoing }
+ *   busy       Nandi or he is talking right now; busyAt: when that last started or ended
+ * → { at: ms since epoch of the latest move (0 = nothing yet), ongoing, busy, busyAt }
+ *   Talking is kept apart from the moves: it keeps an open box up, but never opens one.
  */
 export function talkActivity({ cards = [], messages = [], liveLines = [], busy = false, busyAt = 0 }) {
-  let at = Number(busyAt) || 0
-  let ongoing = !!busy
+  let at = 0
+  let ongoing = false
   for (const c of cards) {
     if (!c) continue
     at = Math.max(at, c.changedAt || 0, c.doneAt || 0)
@@ -49,21 +54,31 @@ export function talkActivity({ cards = [], messages = [], liveLines = [], busy =
   for (const l of liveLines) {
     if (l && (l.who === 'nandi' || l.to === 'nandi')) at = Math.max(at, Number(l.ts) || 0)
   }
-  return { at, ongoing }
+  return { at, ongoing, busy: !!busy, busyAt: Number(busyAt) || 0 }
+}
+
+/** The moment the quiet time counts from: the last move, or (for an open box) the end of the talking. */
+function stillSince(activity, wasUp) {
+  const { at = 0, busyAt = 0 } = activity || {}
+  return wasUp ? Math.max(at, busyAt) : at
 }
 
 /**
  * Is the box up: the conversation moved less than `linger` ago or is still going on — and that is
- * newer than the moment he closed the box (dismissedAt), if he did.
+ * newer than the moment he closed the box (dismissedAt), if he did. `wasUp`: the box is up now, so
+ * someone talking keeps it up, and the quiet time counts from when the talking ended.
  */
-export function talkIsUp(activity, now, dismissedAt = 0, linger = TALK_LINGER_MS) {
-  const { at, ongoing } = activity || {}
+export function talkIsUp(activity, now, dismissedAt = 0, linger = TALK_LINGER_MS, wasUp = false) {
+  const { at, ongoing, busy } = activity || {}
   if (!at || at <= dismissedAt) return false
-  return !!ongoing || now - at < linger
+  if (ongoing) return true
+  if (wasUp && busy) return true
+  return now - stillSince(activity, wasUp) < linger
 }
 
 /** When an up box folds by itself (ms since epoch), or 0 while something is still going on. */
 export function talkFoldsAt(activity, linger = TALK_LINGER_MS) {
-  const { at, ongoing } = activity || {}
-  return !at || ongoing ? 0 : at + linger
+  const { at, ongoing, busy } = activity || {}
+  if (!at || ongoing || busy) return 0
+  return stillSince(activity, true) + linger
 }

@@ -99,6 +99,9 @@ function cardOf(f, prev, now) {
           : Math.min(now, endedAt ?? now),
     // Stop pressed here, not yet confirmed by a frame (cleared by the next frame or a refused ack).
     asked: prev && state === 'running' ? prev.asked : null,
+    // The Nandi box showed it finished and took it along when it folded (foldWithBox): it is not
+    // shown again on its own, even within its fold time.
+    boxed: !!(prev && prev.boxed) && state === 'done',
     // By this screen's clock (the brain's started_at is its own clock): when this screen first saw
     // the card, and when it last changed. The Nandi box follows changedAt (lib/talkBox.js).
     seenAt: prev && prev.seenAt ? prev.seenAt : now,
@@ -188,6 +191,7 @@ export function foldMs(card) {
 /** running | leaving (its fold animation) | gone (in the console only). */
 export function cardPhase(card, now) {
   if (card.state !== 'done') return 'running'
+  if (card.boxed) return 'gone'
   const left = card.doneAt + foldMs(card) - now
   if (left > 0) return 'up'
   return left > -LEAVE_MS ? 'leaving' : 'gone'
@@ -208,12 +212,29 @@ export function shownCards(state, now = Date.now()) {
 export function nextChangeAt(state, now = Date.now()) {
   let next = 0
   for (const c of Object.values(state.cards)) {
-    if (c.state !== 'done') continue
+    if (c.state !== 'done' || c.boxed) continue
     for (const t of [c.doneAt + foldMs(c), c.doneAt + foldMs(c) + LEAVE_MS]) {
       if (t > now && (!next || t < next)) next = t
     }
   }
   return next
+}
+
+/**
+ * The Nandi box folded at `at` (by itself, or by its ✕). The finished cards it showed leave with it:
+ * they do not come back in the middle of the screen for the rest of their own fold time, because the
+ * box clears completely. A card still running stays as it is (the box does not fold while one runs,
+ * but its ✕ can close it). The console's Activity tab keeps them all.
+ */
+export function foldWithBox(state, at) {
+  let changed = false
+  const cards = {}
+  for (const [id, c] of Object.entries(state.cards)) {
+    const take = c.state === 'done' && !c.boxed && c.doneAt && c.doneAt <= at && cardPhase(c, at) !== 'gone'
+    cards[id] = take ? { ...c, boxed: true } : c
+    if (take) changed = true
+  }
+  return changed ? { ...state, cards } : state
 }
 
 /** The finished cards, newest first: the console's Activity tab. */

@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import Core, { CORE_STATES } from './Core.jsx'
+import { CORE_STATES } from './Core.jsx'
 import Markdown from './Markdown.jsx'
 import { WorkCard } from './WorkStack.jsx'
 import { progressLine, waitingPrompt } from '../lib/work.js'
@@ -8,7 +8,7 @@ import './TalkWindow.css'
 
 // While the box is up it redraws this often (the cards' clocks).
 const TICK_MS = 250
-// Closer to the bottom than this counts as following the conversation.
+// Closer to the top than this counts as following the conversation (the newest turn is on top).
 const FOLLOW_PX = 60
 
 const PROMPT_STATUS = {
@@ -17,66 +17,57 @@ const PROMPT_STATUS = {
 }
 
 /**
- * The Nandi box: one conversation in one window — the globe fixed at the top left, and beside it
- * a column that scrolls: his words, the task card with its tool calls as they run (lib/work.js),
- * Nandi's words; a next command within the box's time scrolls in under them. It tiles with the
- * other windows on the stage (ChatView puts it there as an item), or sits alone in the middle
- * (`solo`), and folds TALK_LINGER_MS after the conversation last moved (lib/talkBox.js).
+ * The Nandi box: one conversation in one panel, pinned to the top right of the screen
+ * (ChatView's .talk-dock). The newest exchange is on top and the earlier ones move down under it;
+ * the panel scrolls, and stays on the newest unless he scrolled down to read. Each exchange shows
+ * his words, the command Nandi took from them (when it differs), the task card with each tool call
+ * and its arguments as they run (lib/work.js), and Nandi's words. It folds after the owner's quiet
+ * time (lib/talkBox.js), and the next command opens a fresh one. The globe stays where it is and
+ * what he is saying right now shows above the typing box (Captions.jsx LiveWords), not here.
  *
- * It reads its data from a small store ChatView writes (createTalkStore), so the stage's memoised
- * window body does not re-render for every step or tick. The store holds:
- *   turns        lib/turns.js boxTurns (oldest first)
+ * It reads its data from a small store ChatView writes (createTalkStore), so ChatView's other
+ * changes do not re-render it for every step or tick. The store holds:
+ *   turns        lib/turns.js boxTurns (newest first)
  *   prompts, activities, voice, onStop     for the cards (as WorkStack passes them)
- *   live         the Live client (lib/live.js) or null: what he is saying right now
- *   coreState, light, liveSpeaking, amplitudeRef, onActivate     for the globe (Core)
- *   onDismiss    the ✕ on the solo box (the stage window has its own)
+ *   coreState    what Nandi is doing (the header's label)
+ *   onDismiss    the ✕
  */
-function TalkWindow({ store, solo = false }) {
+function TalkWindow({ store, leaving = false }) {
   const d = useSyncExternalStore(store.subscribe, store.get)
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), TICK_MS)
     return () => clearInterval(id)
   }, [])
-  const partial = useLivePartial(d.live)
 
-  // The column follows the newest line unless he scrolled up to read (checked after every
-  // render: a card grows with its steps and its "needs your OK" line).
+  // The column stays on the newest exchange (the top) unless he scrolled down to read (checked
+  // after every render: a card grows with its steps and its "needs your OK" line).
   const colRef = useRef(null)
   const followRef = useRef(true)
   useEffect(() => {
     const el = colRef.current
-    if (el && followRef.current) el.scrollTop = el.scrollHeight
+    if (el && followRef.current && el.scrollTop !== 0) el.scrollTop = 0
   })
   const onScroll = () => {
     const el = colRef.current
-    if (el) followRef.current = el.scrollHeight - el.clientHeight - el.scrollTop < FOLLOW_PX
+    if (el) followRef.current = el.scrollTop < FOLLOW_PX
   }
 
   const label = (CORE_STATES[d.coreState] || CORE_STATES.idle).label
   return (
-    <div className={`talk${solo ? ' talk--solo' : ''}`} role="log" aria-label="Nandi">
-      {solo && (
-        <header className="talk__head">
-          <i className="talk__dot" aria-hidden="true" />
-          <h2 className="talk__title">Nandi</h2>
-          <span className="talk__state">{label}</span>
-          <button type="button" className="talk__close" onClick={d.onDismiss} title="Close (it comes back when the conversation moves)"
-            aria-label="Close the Nandi box">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-          </button>
-        </header>
-      )}
-      <div className="talk__body">
-        <div className="talk__globe">
-          <Core state={d.coreState} mode="slot" amplitudeRef={d.amplitudeRef} light={d.light}
-            liveSpeaking={d.liveSpeaking} onActivate={d.onActivate} />
-        </div>
-        <div className="talk__col" ref={colRef} onScroll={onScroll}>
-          {d.turns.map(t => <TalkTurn key={t.id} t={t} d={d} now={now} />)}
-          {partial && <p className="talk__partial">“{partial}…”</p>}
-          {!d.turns.length && !partial && <p className="talk__empty">{label}</p>}
-        </div>
+    <div className={`talk${leaving ? ' talk--leaving' : ''}`} role="log" aria-label="Nandi, this conversation">
+      <header className="talk__head">
+        <i className={`talk__dot talk__dot--${d.coreState || 'idle'}`} aria-hidden="true" />
+        <h2 className="talk__title">Nandi</h2>
+        <span className="talk__state">{label}</span>
+        <button type="button" className="talk__close" onClick={d.onDismiss} title="Close (it comes back when the conversation moves)"
+          aria-label="Close the conversation box">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </header>
+      <div className="talk__col" ref={colRef} onScroll={onScroll}>
+        {d.turns.map((t, i) => <TalkTurn key={t.id} t={t} d={d} now={now} newest={i === 0} />)}
+        {!d.turns.length && <p className="talk__empty">{label}</p>}
       </div>
     </div>
   )
@@ -84,19 +75,28 @@ function TalkWindow({ store, solo = false }) {
 
 export default memo(TalkWindow)
 
-/** One exchange in the box: his line, the card, her line. */
-function TalkTurn({ t, d, now }) {
+/** One exchange in the box: his words, the command, the card, her words. */
+function TalkTurn({ t, d, now, newest }) {
   if (t.single) {
     const l = t.single
-    return l.who === 'nandi'
-      ? <p className="talk__nandi talk__nandi--short">{l.text}</p>
-      : <p className="talk__you talk__you--aside">{l.text}</p>
+    return (
+      <div className={`talk__turn${newest ? ' talk__turn--newest' : ''}`}>
+        {l.who === 'nandi'
+          ? <p className="talk__nandi talk__nandi--short">{l.text}</p>
+          : <p className="talk__you talk__you--aside">{l.text}</p>}
+      </div>
+    )
   }
   const nandi = t.nandi
   const long = !!(nandi && nandi.panel && !nandi.live)
   return (
-    <div className="talk__turn">
+    <div className={`talk__turn${newest ? ' talk__turn--newest' : ''}`}>
       {t.you && <p className="talk__you">{t.you.text}</p>}
+      {t.command && (
+        <p className="talk__command" title="What Nandi took from your words and sent to the brain">
+          <span className="talk__command-label">Command</span>{t.command}
+        </p>
+      )}
       {t.card && (
         <WorkCard card={t.card} now={now} onStop={d.onStop} waitingOn={waitingPrompt(t.card, d.prompts)}
           line={progressLine(t.card, d.activities)} voice={d.voice} hold />
@@ -125,18 +125,6 @@ function plain(text) {
   return String(text || '')
     .split('\n').filter(l => !/^\s*\|/.test(l) && !/^\s*[-:| ]+$/.test(l)).join(' ')
     .replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`>]+/g, '').replace(/\s+/g, ' ').trim()
-}
-
-/** What he is saying right now, from Live (its partial transcript), or '' without Live. */
-function useLivePartial(client) {
-  const [partial, setPartial] = useState('')
-  useEffect(() => {
-    if (!client) { setPartial(''); return undefined }
-    const on = (s) => setPartial((s.partial || '').trim())
-    on(client.getState())
-    return client.subscribe(on)
-  }, [client])
-  return partial
 }
 
 /** A tiny store for the box's data: ChatView writes it, the box reads it. */

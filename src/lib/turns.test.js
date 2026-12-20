@@ -99,7 +99,7 @@ test('a notification, a job without a request, an earlier visit’s pair', () =>
   assert.equal(turns[1].single.role, 'activity')
 })
 
-test('the box shows the recent turns oldest first, anything still moving, and Live’s own lines only', () => {
+test('the box shows the recent turns newest first, anything still moving, and Live’s own lines only', () => {
   const turns = buildTurns({
     messages: [
       { role: 'user', text: 'old', ts: T - 60_000 }, { role: 'ai', id: 'answer-r0', text: 'old answer', ts: T - 59_000 },
@@ -112,5 +112,19 @@ test('the box shows the recent turns oldest first, anything still moving, and Li
     ],
     cards: [card('r1', { startedAt: T - 30_000, seenAt: T - 30_000 })],   // still running
   })
-  assert.deepEqual(boxTurns(turns, T - 1000).map(t => t.id), ['req:r1', 'l1', 'req:r2'])
+  assert.deepEqual(boxTurns(turns, T - 1000).map(t => t.id), ['req:r2', 'l1', 'req:r1'])
+})
+
+test('Live: the command Nandi took from his words shows when it differs from them', () => {
+  const liveTasks = [
+    { id: 'r1', text: 'Turn the lights off', words: 'lights off please', status: 'done', answer: 'Done.' },
+    { id: 'r2', text: 'Play music', words: 'play music', status: 'done', answer: 'Playing.' },
+  ]
+  const turns = buildTurns({ liveTasks })
+  const byId = Object.fromEntries(turns.map(t => [t.id, t]))
+  assert.equal(byId['req:r1'].command, 'Turn the lights off')
+  assert.equal(byId['req:r2'].command, '')                     // the same words: nothing extra to show
+  // A typed message has no command of its own.
+  const typed = buildTurns({ messages: [{ role: 'user', text: 'lights off', ts: T }] })
+  assert.equal(typed[0].command, '')
 })

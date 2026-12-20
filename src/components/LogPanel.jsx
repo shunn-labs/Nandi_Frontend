@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { LOGS_WS } from '../lib/endpoints.js'
 import { searchLogs } from '../lib/filesApi.js'
+import { followsTop, logRows } from '../lib/logOrder.js'
 
 // This panel used to carry its own hardcoded server list, headed by production,
 // and pick between them with a health probe. That bypassed endpoints.js
@@ -47,9 +48,10 @@ function storedRow(line, id) {
 }
 
 /**
- * The brain's live log, shown in the console's Logs tab. The stream starts
- * when the page opens; "Earlier" brings what was logged before that from the
- * brain's log store, 200 lines at a time, above the live lines.
+ * The brain's live log, shown in the console's Logs tab, newest line on top
+ * (lib/logOrder.js), so the tab opens on what just happened. The stream starts
+ * when the page opens; "Earlier" (at the bottom) brings what was logged before
+ * that from the brain's log store, 200 lines at a time, below the live lines.
  *
  * onLatest(msg)  called with each new line, for the folded console's status line
  * active         the tab is showing: the log store is asked once whether it exists
@@ -178,15 +180,23 @@ export default function LogPanel({ onLatest, active }) {
     }
   }, [])
 
-  // Follow new lines unless the user has scrolled up to read.
+  // New lines arrive on top: stay on them unless the user has scrolled down to read. The tab is
+  // hidden while another one shows (its scroll cannot follow then), so it goes back to the newest
+  // line each time it is opened.
   useEffect(() => {
     const el = bodyRef.current
-    if (el && followRef.current) el.scrollTop = el.scrollHeight
+    if (el && followRef.current) el.scrollTop = 0
   }, [logs])
+  useEffect(() => {
+    const el = bodyRef.current
+    if (!active || !el) return
+    followRef.current = true
+    el.scrollTop = 0
+  }, [active])
 
   const onScroll = () => {
     const el = bodyRef.current
-    followRef.current = el.scrollHeight - el.clientHeight - el.scrollTop < 80
+    followRef.current = followsTop(el.scrollTop)
   }
 
   // Is there a log store to ask? One line is asked for the first time the tab
@@ -214,10 +224,8 @@ export default function LogPanel({ onLatest, active }) {
       const rows = lines.filter(l => !shown.has(`${l.ts}\n${l.msg}`)).reverse()
         .map(l => storedRow(l, `earlier-${earlierSeq.current++}`))
       if (!rows.length) { setNote('Nothing earlier in the log store.'); return }
+      // Older than everything shown: they go at the bottom, under the button he pressed.
       setEarlier(prev => [...rows, ...prev])
-      // Stay at the top, on the lines that were just added.
-      followRef.current = false
-      if (bodyRef.current) bodyRef.current.scrollTop = 0
     } catch (err) {
       setNote(`Could not load earlier logs (${err.message}).`)
     } finally {
@@ -231,22 +239,15 @@ export default function LogPanel({ onLatest, active }) {
     setNote('')
   }
 
-  const rows = earlier.length ? [...earlier, ...logs] : logs
+  const rows = logRows(logs, earlier)
 
   return (
     <div className="console__pane" ref={bodyRef} onScroll={onScroll}>
       <div className="logs__head">
         <span className={`logs__dot${connected ? '' : ' logs__dot--off'}`} />
-        {connected ? 'Streaming brain logs' : 'Log stream not connected'}
-        {store && (
-          <button className="logs__clear" onClick={loadEarlier} disabled={loading}
-            title="Load what the brain logged before the oldest line here">
-            {loading ? 'Loading…' : 'Earlier'}
-          </button>
-        )}
+        {connected ? 'Streaming brain logs · newest first' : 'Log stream not connected'}
         <button className="logs__clear" onClick={clear}>Clear</button>
       </div>
-      {note && <div className="console__empty">{note}</div>}
       {rows.length === 0 ? (
         <div className="console__empty">Waiting for activity…</div>
       ) : (
@@ -256,6 +257,15 @@ export default function LogPanel({ onLatest, active }) {
             <span className="log-entry__msg">{log.msg}</span>
           </div>
         ))
+      )}
+      {note && <div className="console__empty">{note}</div>}
+      {store && (
+        <div className="logs__foot">
+          <button className="logs__clear" onClick={loadEarlier} disabled={loading}
+            title="Load what the brain logged before the oldest line here">
+            {loading ? 'Loading…' : 'Earlier'}
+          </button>
+        </div>
       )}
     </div>
   )
