@@ -1084,7 +1084,9 @@ kbd {
   transition: border-color var(--transition);
 }
 .chat-input-bar:focus-within { border-color: var(--border-light); }
-.chat-input-bar--listening { border-color: var(--cyan); }
+/* Dictating: the mic and the bar turn blue (the mic's resting colour is cyan). */
+.chat-input-bar { --dictate: #2f6bff; --dictate-soft: rgba(47, 107, 255, 0.16); }
+.chat-input-bar--listening { border-color: var(--dictate); }
 .chat-input-bar__mic {
   position: relative; display: grid; place-items: center; flex-shrink: 0;
   width: 44px; height: 44px; border: none; border-radius: 50%;
@@ -1096,15 +1098,15 @@ kbd {
   content: ""; position: absolute; inset: -4px; border-radius: 50%;
   border: 2px solid var(--cyan); opacity: 0; pointer-events: none;
 }
-.chat-input-bar__mic--on::after { animation: mic-ring 1.4s ease-out infinite; }
-/* The button breathes with your voice (MicWave writes --lvl). */
-.chat-input-bar__mic--on { box-shadow: 0 0 0 calc(var(--lvl, 0) * 9px) var(--cyan-soft); transition: transform 0.15s, box-shadow 60ms linear; }
+.chat-input-bar__mic--on::after { animation: mic-ring 1.4s ease-out infinite; border-color: var(--dictate); }
+/* The button breathes with your voice (ChatInput writes --lvl ten times a second). */
+.chat-input-bar__mic--on { background: var(--dictate); color: #fff;
+  box-shadow: 0 0 0 calc(var(--lvl, 0) * 9px) var(--dictate-soft); transition: transform 0.15s, box-shadow 60ms linear; }
 .chat-input-bar__mic:disabled { opacity: 0.6; cursor: default; }
 .chat-input-bar--busy { border-color: var(--border-light); }
-/* While recording: your voice as a sliding dotted line, the time, and cancel. */
-.chat-input-bar__rec { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 44px; padding-left: 6px; }
-.chat-input-bar__rec--busy { color: var(--text-muted); font-size: 13.5px; }
-.chat-input-bar__wave { flex: 1; min-width: 0; height: 30px; }
+/* While dictating: the time and ✕, beside the words. */
+.chat-input-bar__dict { flex-shrink: 0; display: flex; align-items: center; gap: 2px; height: 44px; padding-left: 4px; }
+.chat-input-bar__dict--busy { color: var(--text-muted); font-size: 13px; padding-right: 6px; }
 .chat-input-bar__time { font: 400 12px var(--font-mono); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .mic-wave { display: block; }
 @keyframes mic-ring { 0% { transform: scale(0.95); opacity: 0.55; } 100% { transform: scale(1.35); opacity: 0; } }
@@ -1118,7 +1120,7 @@ kbd {
 .chat-input-bar__icon-btn--on { color: var(--cyan); }
 .chat-input-bar__icon-btn:disabled { opacity: 0.4; cursor: default; }
 .chat-input-bar__textarea {
-  flex: 1; min-width: 0; min-height: 26px; max-height: 160px; padding: 11px 4px 10px 8px;
+  flex: 1; min-width: 0; min-height: 26px; max-height: 168px; padding: 11px 4px 10px 8px;
   background: none; border: none; outline: none; resize: none;
   color: var(--text-primary); font: 400 16px/1.5 var(--font-body);
 }

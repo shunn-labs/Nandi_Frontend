@@ -66,14 +66,14 @@ export function Toggle({ value, onChange, label, disabled = false }) {
  *
  * `focus` = 'live': the Live button opened Settings because a key is missing (the Live section scrolls into view).
  *
- * `autoSend` stays local: ChatInput reads the key at the moment it needs it, so
- * there is no second copy to fall out of step. The voice settings (language,
- * audio server) work the same way: they are read when a request starts, so a
- * change applies to the next one.
+ * The voice settings (language, audio server) stay local: they are read when a
+ * request starts, so a change applies to the next one.
  *
- * Voice on this page is Live (its own section) and the Talk button, whose
- * answers are read out; typed messages are answered in text, and Nandi never
- * speaks first here. So there is no "Auto-speak" or "Nandi may speak first" any more.
+ * Voice on this page is Live (its own section) and the bar: a message typed or
+ * dictated there gets its short answer read out once (not while Live is on), and
+ * Nandi never speaks first here. So there is no "Auto-speak" or "Nandi may speak
+ * first" any more, and no "Auto-send after speech": dictated words wait in the box
+ * for Enter.
  */
 export default function SettingsPanel({
   onClose,
@@ -92,9 +92,6 @@ export default function SettingsPanel({
   focus = '',
   live = null,
 }) {
-  const [autoSend, setAutoSend] = useState(() => {
-    return localStorage.getItem('nandi_auto_send_stt') !== 'false'
-  })
   const [voiceLang, setVoiceLangValue] = useState(getVoiceLang)
   const [audioBase, setAudioBase] = useState(AUDIO_BASE)
   const [audioDraft, setAudioDraft] = useState(getAudioBaseOverride)
@@ -119,10 +116,6 @@ export default function SettingsPanel({
       setAsking(false)
     }
   }
-
-  useEffect(() => {
-    localStorage.setItem('nandi_auto_send_stt', autoSend)
-  }, [autoSend])
 
   const changeVoiceLang = (e) => {
     setVoiceLang(e.target.value)
@@ -202,16 +195,6 @@ export default function SettingsPanel({
           {/* Voice */}
           <div>
             <div className="settings-section__label">Voice</div>
-            <div className="settings-row">
-              <span className="settings-row__label">
-                Auto-send after speech
-                <span className="settings-row__hint">
-                  The Talk button (or hold Space): once your voice passes the Voice ID check, your words go at once
-                  and Nandi reads the answer aloud. Off: they wait in the box and go as a typed message, answered in text.
-                </span>
-              </span>
-              <Toggle value={autoSend} onChange={setAutoSend} />
-            </div>
             <div className="settings-row">
               <span className="settings-row__label">Notification sound</span>
               <Toggle value={chime} onChange={onChimeChange} />

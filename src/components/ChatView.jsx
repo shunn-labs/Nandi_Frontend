@@ -227,10 +227,10 @@ export default function ChatView({ onLogout }) {
   const voiceLevelRef = useRef(0)
   // ── Spoken turns ───────────────────────────────────────
   // Nandi's voices on this page: Live (its own engine), and the answer to a
-  // spoken turn — the Talk button, hold Space, the core (the desktop app's
-  // globe). Typed messages are answered in text only, and this page never
-  // starts talking by itself. The requests sent by a spoken turn: their
-  // replies are read out.
+  // message sent from the bar — typed or dictated (the mic, hold Space), or the
+  // core (the desktop app's globe): its short reply is read out once (not while
+  // Live is on: say() leaves the voice to Live). This page never starts talking
+  // by itself. The requests whose replies are read out:
   const spokenTurnsRef = useRef(new Set())
   // ── Live audio ─────────────────────────────────────────
   const [streamsOpen, setStreamsOpen] = useState(false)
@@ -575,8 +575,8 @@ export default function ChatView({ onLogout }) {
         text: panel ? (speech || firstSentence(replyText)) : replyText, short: panel,
       }))
 
-      // Read out only when it answers a spoken turn (the Talk button, hold Space, the core):
-      // a typed message gets its answer in text.
+      // Read out when it answers a message from the bar (typed or dictated) or the core; a
+      // message from elsewhere (a card's button, a routine) gets its answer in text.
       const spokenTurn = spokenTurnsRef.current.delete(requestId)
       if (spokenTurn && spoken.trim()) say(spoken)
     })
@@ -840,7 +840,7 @@ export default function ChatView({ onLogout }) {
   }, [])
 
   // ── Sending ────────────────────────────────────────────
-  // `spoken`: one spoken turn (the Talk button, hold Space, the core): its reply is read out.
+  // `spoken`: its reply is read out (the bar sends every message so: typed or dictated).
   const handleSend = useCallback((text, attachments, { spoken = false } = {}) => {
     if (!text && attachments.length === 0) return
     stopSpeech()
@@ -1545,12 +1545,12 @@ export default function ChatView({ onLogout }) {
         else { setConsoleTab('logs'); setConsoleOpen(true) }
         return
       }
-      // Enter sends what is waiting in the bar (a transcript left there when
-      // auto-send is off) even though the focus is not in the text box. A
-      // focused button or link keeps Enter for itself.
+      // Enter sends what is waiting in the bar (dictated words) even though the focus is not in
+      // the text box; while dictating it stops and sends. A focused button or link keeps Enter
+      // for itself.
       if (e.key === 'Enter' && !e.shiftKey) {
         const tag = document.activeElement?.tagName
-        if (micPhaseRef.current !== 'idle' || tag === 'BUTTON' || tag === 'A') return
+        if (tag === 'BUTTON' || tag === 'A') return
         if (chatInputRef.current?.send()) e.preventDefault()
         return
       }
