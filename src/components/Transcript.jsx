@@ -121,6 +121,11 @@ function Turn({ t, onOpen }) {
         </Row>
       ))}
       {t.jobs.map(a => <Row key={a.id} who={cardLabel(a)} whoClass="tr__who--card">{activityLine(a)}</Row>)}
+      {(t.lines || []).map((l, i) => (
+        <Row key={`line-${i}`} ts={l.ts} who="Nandi" textClass="tr__text--aside">
+          {l.text}<span className="tr__via" title="Said through Nandi Live while it worked">live</span>
+        </Row>
+      ))}
       {t.pending && !t.card && !you && <Row who="You">…</Row>}
       {t.pending && !t.card && <Row who="Nandi"><i className="msg__thinking">Thinking…</i></Row>}
       {nandi && <NandiRow m={nandi} ts={nandi.ts} onOpen={onOpen} />}

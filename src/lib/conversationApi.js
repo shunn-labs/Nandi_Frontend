@@ -9,12 +9,19 @@
 //
 //    GET /api/conversation/recent?limit=60
 //      → { session_id, messages: [{ role: "human"|"assistant", content,
-//                                   turn_id, client_id, created_at }] }  oldest first
+//                                   turn_id, request_id, client_id, created_at,
+//                                   steps? }] }  oldest first
+//  request_id joins a turn to its Live task and its card (lib/turns.js); `steps`
+//  (on an answer: [{label, call, ok, result, ms?}]) are the tool calls it made,
+//  which the Transcript shows (lib/work.js cardFromSteps).
 // ═══════════════════════════════════════════════════════════
 
 import { API_BASE } from './endpoints.js'
 
 const LIMIT = 60
+
+/** What the brain added to a command Live sent ("… (His exact words: …)"): not part of what was said. */
+const EXACT_WORDS = /\s*\(His exact words: [\s\S]*\)\s*$/
 
 /**
  * The recent conversation as transcript messages, marked `history` (they never
@@ -37,17 +44,20 @@ export async function loadRecentConversation(limit = LIMIT) {
       .map((m, i) => {
         const ts = Date.parse(m.created_at) || 0
         const id = `hist-${m.turn_id || ts}-${m.role}-${i}`
-        return m.role === 'human'
-          ? { role: 'user', id, text: m.content, ts, history: true }
-          : { role: 'ai', id, text: m.content, ts, history: true, fromServer: true, errors: [], panel: false }
+        const requestId = typeof m.request_id === 'string' ? m.request_id : ''
+        if (m.role === 'human') {
+          // A Live command carries his exact words for the brain; the Transcript shows the command.
+          const text = m.content.replace(EXACT_WORDS, '').trim() || m.content
+          return { role: 'user', id, text, ts, history: true, requestId }
+        }
+        const ai = { role: 'ai', id, text: m.content, ts, history: true, fromServer: true, errors: [], panel: false, requestId }
+        if (Array.isArray(m.steps) && m.steps.length) ai.steps = m.steps
+        return ai
       })
   } catch {
     return []
   }
 }
-
-/** What the brain added to a command Live sent ("… (His exact words: …)"): not part of what was said. */
-const EXACT_WORDS = /\s*\(His exact words: [\s\S]*\)\s*$/
 
 /**
  * The last `n` lines of the conversation for Live's judge, oldest first: [{ who: "owner"|"nandi", text }],

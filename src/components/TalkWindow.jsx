@@ -75,12 +75,16 @@ function TalkWindow({ store, leaving = false }) {
 
 export default memo(TalkWindow)
 
-/** One exchange in the box: his words, the command, the card, her words. */
+/**
+ * One command in the box, as one card: the command Nandi sent to the brain (his words, small, under
+ * it when they differ), the tools as they run with their arguments and ✓ / ✗, any Allow card it asked,
+ * then Nandi: what she said while working ("On it…") and her reply.
+ */
 function TalkTurn({ t, d, now, newest }) {
   if (t.single) {
     const l = t.single
     return (
-      <div className={`talk__turn${newest ? ' talk__turn--newest' : ''}`}>
+      <div className={`talk__turn talk__turn--single${newest ? ' talk__turn--newest' : ''}`}>
         {l.who === 'nandi'
           ? <p className="talk__nandi talk__nandi--short">{l.text}</p>
           : <p className="talk__you talk__you--aside">{l.text}</p>}
@@ -89,13 +93,17 @@ function TalkTurn({ t, d, now, newest }) {
   }
   const nandi = t.nandi
   const long = !!(nandi && nandi.panel && !nandi.live)
+  const command = t.command || (t.you && t.you.text) || ''
+  const heard = t.command && t.you ? t.you.text : ''
+  const lines = (t.lines || []).filter(l => l.text && !(nandi && nandi.text && nandi.text.includes(l.text)))
   return (
     <div className={`talk__turn${newest ? ' talk__turn--newest' : ''}`}>
-      {t.you && <p className="talk__you">{t.you.text}</p>}
-      {t.command && (
-        <p className="talk__command" title="What Nandi took from your words and sent to the brain">
-          <span className="talk__command-label">Command</span>{t.command}
-        </p>
+      {command && (
+        <div className="talk__ask">
+          <span className="talk__tag talk__tag--cmd" title="What Nandi sent to the brain">Command</span>
+          <p className="talk__cmd">{command}</p>
+          {heard && <p className="talk__heard" title="What you said">“{heard}”</p>}
+        </div>
       )}
       {t.card && (
         <WorkCard card={t.card} now={now} onStop={d.onStop} waitingOn={waitingPrompt(t.card, d.prompts)}
@@ -107,12 +115,18 @@ function TalkTurn({ t, d, now, newest }) {
       {t.pending && !t.card && (
         <p className="talk__thinking"><span className="wcard__dots" aria-hidden="true"><i /><i /><i /></span>Thinking</p>
       )}
-      {nandi && (
-        <div className={`talk__nandi${nandi.isError ? ' talk__nandi--error' : ''}`}>
-          {nandi.thinking ? <i className="msg__thinking">{nandi.progress || 'Thinking…'}</i>
-            : long ? <>{nandi.spoken || firstSentence(plain(nandi.text), 200)} <span className="talk__note">the whole answer is in its window</span></>
-            : nandi.live ? nandi.text
-            : <Markdown>{nandi.text}</Markdown>}
+      {(nandi || lines.length > 0) && (
+        <div className="talk__reply">
+          <span className="talk__tag talk__tag--nandi">Nandi</span>
+          {lines.map((l, i) => <p key={i} className="talk__aside">{l.text}</p>)}
+          {nandi && (
+            <div className={`talk__nandi${nandi.isError ? ' talk__nandi--error' : ''}`}>
+              {nandi.thinking ? <i className="msg__thinking">{nandi.progress || 'Thinking…'}</i>
+                : long ? <>{nandi.spoken || firstSentence(plain(nandi.text), 200)} <span className="talk__note">the whole answer is in its window</span></>
+                : nandi.live ? nandi.text
+                : <Markdown>{nandi.text}</Markdown>}
+            </div>
+          )}
         </div>
       )}
       {!nandi && t.shown && <p className="talk__card">Shown in its window</p>}

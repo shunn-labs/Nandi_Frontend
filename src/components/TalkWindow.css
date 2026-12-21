@@ -36,27 +36,34 @@
   flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin;
   padding: 4px 14px 6px; display: flex; flex-direction: column;
 }
-/* One exchange; a line between them. The newest (on top) comes in from above. */
-.talk__turn { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; }
-.talk__turn + .talk__turn { border-top: 1px solid var(--border); }
-.talk__turn--newest { animation: talk-turn-in 0.34s cubic-bezier(.2,.8,.2,1) both; }
+/* One command = one card; the newest (on top) comes in from above, the earlier ones sit under it. */
+.talk__turn {
+  display: flex; flex-direction: column; gap: 9px; padding: 12px 12px 13px; margin: 8px 0 0;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--bg-raised, var(--panel));
+}
+.talk__turn--single { padding: 8px 12px; gap: 4px; }
+.talk__turn--newest { border-color: var(--cyan-dim, var(--border)); animation: talk-turn-in 0.34s cubic-bezier(.2,.8,.2,1) both; }
 @keyframes talk-turn-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 .talk__turn:not(.talk__turn--newest) { opacity: 0.86; }
 .talk__turn .wcard { animation: wcard-in 0.42s cubic-bezier(0.2, 0.9, 0.25, 1.15) both; }
 
-/* his words: a soft bubble on the right; the command under it; hers: plain, on the left */
+/* the tags: Command (his) and Nandi (hers) */
+.talk__tag {
+  display: inline-block; font: 600 10.5px var(--font-mono); letter-spacing: 0.07em; text-transform: uppercase;
+}
+.talk__tag--cmd { color: var(--cyan-dim, var(--cyan)); }
+.talk__tag--nandi { color: var(--text-secondary); }
+.talk__ask, .talk__reply { display: flex; flex-direction: column; gap: 3px; }
+.talk__cmd { margin: 0; font: 600 15.5px/1.45 var(--font-body); color: var(--text-primary); overflow-wrap: anywhere; }
+.talk__heard { margin: 0; font: 400 12.5px/1.4 var(--font-body); color: var(--text-muted); overflow-wrap: anywhere; }
+.talk__aside { margin: 0; font: 400 13.5px/1.45 var(--font-body); color: var(--text-secondary); font-style: italic; }
+
+/* a line on its own (Live's quick line, a line of his that was no command) */
 .talk__you {
-  margin: 0; align-self: flex-end; max-width: 88%; padding: 8px 13px; border-radius: 14px 14px 4px 14px;
-  background: var(--hover); color: var(--text-primary); font: 500 15px/1.45 var(--font-body); overflow-wrap: anywhere;
+  margin: 0; align-self: flex-end; max-width: 88%; padding: 6px 11px; border-radius: 14px 14px 4px 14px;
+  background: var(--hover); color: var(--text-primary); font: 500 14px/1.45 var(--font-body); overflow-wrap: anywhere;
 }
-.talk__you--aside { opacity: 0.75; font-weight: 400; font-size: 14px; }
-.talk__command {
-  margin: -2px 0 0; align-self: flex-end; max-width: 88%; text-align: right;
-  font: 400 13px/1.45 var(--font-body); color: var(--text-secondary); overflow-wrap: anywhere;
-}
-.talk__command-label {
-  margin-right: 6px; font: 500 10.5px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--cyan-dim);
-}
+.talk__you--aside { opacity: 0.75; font-weight: 400; }
 .talk__nandi {
   margin: 0; max-width: 96%; font: 400 15.5px/1.55 var(--font-body); color: var(--text-primary); overflow-wrap: anywhere;
 }

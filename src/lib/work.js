@@ -37,7 +37,7 @@ export const FOLD_OK_MS = 10000         // a card that went well folds this long
 export const FOLD_FAILED_MS = 15000     // one that failed or was cut short stays longer
 export const LEAVE_MS = 450             // its fold animation (WorkStack.css .wcard--leaving)
 export const MAX_SHOWN = 3              // full cards at once; older running ones become pills
-export const KEEP_DONE = 30             // finished cards kept for the console
+export const KEEP_DONE = 300            // finished cards kept (the console's Transcript shows their steps)
 const TITLE_MAX = 120
 const CALL_MAX = 200                    // a step's call and result lines (the brain clips them at 160)
 
@@ -45,7 +45,7 @@ const asText = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null)
 
 const TASK_STATES = new Set(['running', 'done'])
-const STEP_STATES = new Set(['running', 'ok', 'failed', 'unknown', 'stopped'])
+const STEP_STATES = new Set(['running', 'ok', 'failed', 'unknown', 'stopped', 'kept'])
 const SOURCES = new Set(['live', 'voice', 'chat', 'scheduled'])
 
 /** Nothing known yet. */
@@ -287,6 +287,33 @@ export function duration(ms) {
 
 const SOURCE_LABEL = { live: 'Said to Live', voice: 'Spoken', chat: 'Typed', scheduled: 'Scheduled' }
 export const sourceLabel = (source) => SOURCE_LABEL[source] || 'Typed'
+
+/**
+ * A finished card rebuilt from the steps the brain saved with an answer (GET /api/conversation/recent:
+ * [{label, call, ok: true | false | null, result, ms?}]), so the Transcript shows what Nandi did after
+ * a reload too. A step saved before ✓ / ✗ were kept is 'kept' (shown without a mark). null when none.
+ */
+export function cardFromSteps(id, steps, ts = 0, source = 'chat') {
+  const list = Array.isArray(steps) ? steps.filter(x => x && (x.call || x.label)) : []
+  if (!id || !list.length) return null
+  const out = list.map((x, i) => {
+    const state = x.ok === true ? 'ok' : x.ok === false ? 'failed' : 'kept'
+    const result = asText(x.result).slice(0, CALL_MAX)
+    return {
+      id: `${id}-s${i}`, label: asText(x.label), domain: '', title: asText(x.label) || asText(x.call),
+      call: asText(x.call || x.label).slice(0, CALL_MAX), result, state,
+      startedAt: null, ms: num(x.ms), error: state === 'failed' ? result : '', canStop: false, stopping: false,
+    }
+  })
+  const at = num(ts) ?? 0
+  return {
+    id: asText(id), seq: 0, state: 'done',
+    status: out.some(x => x.state === 'failed') ? (out.every(x => x.state === 'failed') ? 'error' : 'partial') : 'ok',
+    title: 'Earlier', source: SOURCES.has(source) ? source : 'chat', device: '',
+    startedAt: at, endedAt: null, canStop: false, stopping: false, steps: out,
+    doneAt: at, asked: null, boxed: true, seenAt: at, changedAt: at, saved: true,
+  }
+}
 
 /** The line under a finished card. */
 export function cardEnd(card) {
