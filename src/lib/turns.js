@@ -17,7 +17,7 @@
 //
 //  Plain logic, no browser (tests: turns.test.js). components/Transcript.jsx
 //  draws the turns newest first; components/TalkWindow.jsx the recent ones,
-//  oldest first.
+//  newest first too (a new command goes on top, the earlier ones move down).
 // ═══════════════════════════════════════════════════════════
 
 const asText = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -38,6 +38,7 @@ function newTurn(id, ts) {
     id, ts,
     source: '',        // live | voice | chat | scheduled (lib/work.js sourceLabel)
     you: null,         // his line: a 'user' message, or {text, live: true, ts} from Live
+    command: '',       // what Live took from his words and sent to the brain, when it differs from them
     nandi: null,       // her line: an 'ai' message, or {text, live: true, ts} from Live
     shown: null,       // what the brain wrote to be shown for a Live task (its Answer card)
     card: null,        // the task card (lib/work.js)
@@ -117,6 +118,9 @@ export function buildTurns({ messages = [], liveLines = [], cards = [], liveTask
     const t = turnFor(task.id)
     const words = asText(task.words).trim() || asText(task.text).trim()
     if (!t.you && words) t.you = { role: 'user', text: words, live: true, ts: 0 }
+    // The command Live pulled out of his words (its judge): shown under them when it says something else.
+    const command = asText(task.text).trim()
+    if (command && t.you && norm(command) !== norm(t.you.text)) t.command = command
     t.source = 'live'
     const said = asText(task.answer).trim()
     if (!t.nandi && said) t.nandi = { role: 'ai', text: said, live: true, ts: 0 }
@@ -149,13 +153,14 @@ export function buildTurns({ messages = [], liveLines = [], cards = [], liveTask
 }
 
 /**
- * The turns the Nandi box shows, oldest first: those since the box came up (`since`), and any
- * still moving. Of the lines that stand alone, only Live's own conversation — what she said, what
- * it heard for her — belongs in the box; notifications and room talk have their own places.
+ * The turns the Nandi box shows, newest first (as buildTurns gives them): those since the box came
+ * up (`since`), and any still moving. Of the lines that stand alone, only Live's own conversation —
+ * what she said, what it heard for her — belongs in the box; notifications and room talk have
+ * their own places.
  */
 export function boxTurns(turns, since) {
   return turns.filter(t => {
     if (t.single) return t.ts >= since && t.single.role === 'live' && (t.single.who === 'nandi' || t.single.to === 'nandi')
     return t.ts >= since || t.pending || (t.card && t.card.state === 'running')
-  }).reverse()
+  })
 }

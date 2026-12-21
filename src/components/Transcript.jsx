@@ -109,6 +109,11 @@ function Turn({ t, onOpen }) {
   return (
     <section className={`turn turn--${t.source || 'chat'}`} aria-label="One exchange">
       {you && <YouRow m={you} ts={you.ts || t.ts} />}
+      {t.command && (
+        <Row who="Command" whoClass="tr__who--cmd" textClass="tr__text--cmd">
+          <span title="What Nandi Live took from your words and sent to the brain">{t.command}</span>
+        </Row>
+      )}
       {t.card && <Steps card={t.card} />}
       {t.prompts.map(p => (
         <Row key={p.id} who={cardLabel(p)} whoClass="tr__who--card">
@@ -160,8 +165,8 @@ function Single({ m, ts, onOpen }) {
 
 /**
  * The whole conversation in the console, turn by turn, the newest on top (lib/turns.js): what he
- * said, what Nandi did for it — each tool call as the brain made it, ✓ or ✗, how long, one line of
- * what came back — and what she said. A line between turns. Live's lines are in it too, and the
+ * said, the command Live took from it (when it differs), what Nandi did for it — each tool call as
+ * the brain made it, ✓ or ✗, how long, one line of what came back — and what she said. A line between turns. Live's lines are in it too, and the
  * recent conversation the brain keeps (marked "earlier"). Every answer and every notification has
  * "Open", which brings its card back on the stage (onOpen).
  */

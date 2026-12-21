@@ -31,6 +31,33 @@ export function setAmbientDelay(seconds) {
   return n
 }
 
+// ── How long the Nandi box stays after the conversation goes quiet ──────────
+// The owner's parameter (lib/talkBox.js): the quiet time counts only while
+// nothing is going on — no task running, no reply pending, no card waiting,
+// nobody talking.
+const TALK_LINGER_KEY = 'nandi_talk_linger'
+export const TALK_LINGER_DEFAULT = 12
+
+/** Seconds of quiet before the box folds. */
+export const TALK_LINGER_CHOICES = [5, 8, 12, 20, 30, 60].map(s => ({ value: s, label: `${s} seconds` }))
+
+export function getTalkLinger() {
+  try {
+    const raw = localStorage.getItem(TALK_LINGER_KEY)
+    if (raw === null) return TALK_LINGER_DEFAULT
+    const n = Number(raw)
+    return TALK_LINGER_CHOICES.some(c => c.value === n) ? n : TALK_LINGER_DEFAULT
+  } catch {
+    return TALK_LINGER_DEFAULT
+  }
+}
+
+export function setTalkLinger(seconds) {
+  const n = TALK_LINGER_CHOICES.some(c => c.value === Number(seconds)) ? Number(seconds) : TALK_LINGER_DEFAULT
+  try { localStorage.setItem(TALK_LINGER_KEY, String(n)) } catch { /* kept for this session only */ }
+  return n
+}
+
 // ── Which camera "Share camera" opens: the side used last on this device ──
 const FACING_KEY = 'nandi_camera_facing'
 

@@ -10,7 +10,7 @@ import { VOICE_LANGUAGES, getVoiceLang, setVoiceLang } from '../lib/voicePrefs.j
 import { watchPermission, requestMediaAccess } from '../lib/mediaPermission.js'
 import { THEMES, SCHEMES } from '../lib/themes.js'
 import { isSoundEnabled, setSoundEnabled, playChime } from '../lib/chime.js'
-import { AMBIENT_CHOICES } from '../lib/uiPrefs.js'
+import { AMBIENT_CHOICES, TALK_LINGER_CHOICES } from '../lib/uiPrefs.js'
 import { isDesktop, desktop, canOpenDesktopSettings, openDesktopSettings, talkShortcut } from '../lib/desktop.js'
 import LiveSettings from './LiveSettings.jsx'
 import VoiceIdSettings from './VoiceIdSettings.jsx'
@@ -61,7 +61,8 @@ export function Toggle({ value, onChange, label, disabled = false }) {
  * written to a key nothing read: the toggle moved and nothing happened).
  *
  * `theme` (accent) and `scheme` (light / dark) are owned by ChatView too: the menu, the command palette and the T key
- * change it as well. So is `ambientDelay`: ChatView's idle timer reads it.
+ * change it as well. So is `ambientDelay`: ChatView's idle timer reads it. And `talkLinger`: how long
+ * the conversation box at the top right stays once everything is quiet (lib/talkBox.js).
  *
  * `focus` = 'live': the Live button opened Settings because a key is missing (the Live section scrolls into view).
  *
@@ -86,6 +87,8 @@ export default function SettingsPanel({
   onOpenAudioStreams,
   ambientDelay,
   onAmbientDelayChange,
+  talkLinger,
+  onTalkLingerChange,
   focus = '',
   live = null,
 }) {
@@ -347,6 +350,24 @@ export default function SettingsPanel({
                   onChange={(e) => onAmbientDelayChange(Number(e.target.value))}
                 >
                   {AMBIENT_CHOICES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+                </select>
+              </div>
+            )}
+            {onTalkLingerChange && (
+              <div className="settings-row">
+                <label className="settings-row__label" htmlFor="settings-talk-linger">
+                  Conversation box closes after
+                  <span className="settings-row__hint">
+                    The box at the top right goes this long after everything is quiet: no task running, no reply or card waiting, nobody talking. The whole conversation stays in the Transcript.
+                  </span>
+                </label>
+                <select
+                  id="settings-talk-linger"
+                  className="settings-select"
+                  value={talkLinger}
+                  onChange={(e) => onTalkLingerChange(Number(e.target.value))}
+                >
+                  {TALK_LINGER_CHOICES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
                 </select>
               </div>
             )}

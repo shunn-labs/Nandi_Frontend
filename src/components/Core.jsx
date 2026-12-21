@@ -36,10 +36,10 @@ import { TINT_RGB, asidePlace } from '../lib/globe.js'
  *                   ambient      bigger, in the middle
  *                   aside        task cards take the middle (WorkStack): smaller,
  *                                on the left (above them on a narrow screen)
- *                   slot         inside the Nandi box (TalkWindow): the canvas is
- *                                the box's globe slot, the core fills it
- *                   hidden       the Nandi box has its own globe: this one fades out
- *                                where it is, and comes back when the box folds
+ *                   slot         inside a small slot: the canvas is the slot, the core
+ *                                fills it (the Nandi box used to have one; nothing uses
+ *                                it now)
+ *                   hidden       fades out where it is, and comes back after
  *   dockRef       the element whose box the core sits in when docked. Its
  *                 rect is measured on resize, never per frame.
  *   amplitudeRef  ref holding Nandi's current voice level (0..1). A ref, so
@@ -51,6 +51,10 @@ import { TINT_RGB, asidePlace } from '../lib/globe.js'
  *                 its pill stay clear of them (it moves up, and only shrinks if
  *                 that is not enough) — the voice panel is much taller than the
  *                 chat bar, and the captions float above whichever is there.
+ *   sideTakenRef  optional ref: { right, top } pixels the Nandi box takes at the top right of
+ *                 the canvas (right on a wide screen, top on a phone). In the middle the
+ *                 core moves only as far as it must to stay clear of the box (not at all
+ *                 on a wide screen), so the box never covers it.
  *   onActivate    called when the core itself is clicked (centre / ambient / aside;
  *                 when docked the slot is a button of its own)
  *   light         Live's state, the dots' tint: off | connecting | asleep | awake (lib/globe.js liveLight)
@@ -101,6 +105,7 @@ const PILL_SPACE = 18 + 32 + 10
 const BREATH = 1.04
 const TOP_ROOM = 10
 const MIN_CENTER_R = 36
+const SIDE_GAP = 24                  // between the core in the middle and the Nandi box
 
 /** Where the core sits in the middle of a w × h canvas whose bottom `taken` pixels are the dock
  *  and the captions: { y, r }. Its usual place when everything fits; else higher, and smaller
@@ -133,13 +138,13 @@ function readColours() {
   }
 }
 
-export default function Core({ state, mode = 'center', dockRef, amplitudeRef, anchorRefs, bottomTakenRef, onActivate,
-  light = 'off', liveSpeaking = false }) {
+export default function Core({ state, mode = 'center', dockRef, amplitudeRef, anchorRefs, bottomTakenRef, sideTakenRef,
+  onActivate, light = 'off', liveSpeaking = false }) {
   const canvasRef = useRef(null)
   // Everything the animation loop reads lives in refs, so props can change
   // without restarting the loop.
   const propsRef = useRef({})
-  propsRef.current = { state, mode, dockRef, amplitudeRef, anchorRefs, bottomTakenRef, light, liveSpeaking }
+  propsRef.current = { state, mode, dockRef, amplitudeRef, anchorRefs, bottomTakenRef, sideTakenRef, light, liveSpeaking }
   const geomRef = useRef({ x: 0, y: 0, r: 0 })
 
   useEffect(() => {
@@ -206,7 +211,22 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
       else if (p.mode === 'slot') { ty = h / 2; tr = Math.max(10, Math.min(w, h) * SLOT_R) }
       else if (p.mode === 'aside') { const a = asidePlace(w, h, p.bottomTakenRef?.current || 0); tx = a.x; ty = a.y; tr = a.r }
       else if (DOCKED.has(p.mode) && slot) { tx = slot.x; ty = slot.y; tr = Math.max(10, Math.min(slot.w, slot.h) * 0.34) }
-      else { const c = centerPlace(w, h, p.bottomTakenRef?.current || 0); ty = c.y; tr = c.r }
+      else {
+        // In the middle, as before. The Nandi box at the top right (across the top on a phone) moves
+        // it only as far as it must to stay clear, never past the middle of what is left: on a wide
+        // screen it does not move at all.
+        const side = p.sideTakenRef?.current || {}
+        const right = clamp(side.right || 0, 0, w * 0.6)
+        const top = clamp(side.top || 0, 0, h * 0.6)
+        const bottom = p.bottomTakenRef?.current || 0
+        let c = centerPlace(w, h, bottom)
+        if (top > 0 && c.y - c.r * BREATH - SIDE_GAP < top) {
+          const below = centerPlace(w, h - top, bottom)
+          c = { y: top + below.y, r: below.r }
+        }
+        tr = c.r; ty = c.y
+        if (right > 0) tx = Math.max((w - right) / 2, Math.min(w / 2, w - right - tr * BREATH - SIDE_GAP))
+      }
       if (!sim.init) Object.assign(sim, { x: tx, y: ty, r: tr, init: true })
       sim.x += (tx - sim.x) * k; sim.y += (ty - sim.y) * k; sim.r += (tr - sim.r) * k
       geomRef.current = { x: sim.x, y: sim.y, r: sim.r }
