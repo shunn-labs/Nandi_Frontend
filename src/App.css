@@ -1204,6 +1204,7 @@ kbd {
   font: 400 11.5px var(--font-mono); color: var(--text-muted);
 }
 .win--alert .win__source { color: var(--needs); }
+.win--slim .win__title, .win--slim .win__source { display: none; }
 .win__btns { display: flex; gap: 2px; flex-shrink: 0; margin-left: auto; }
 .win__btn {
   display: grid; place-items: center; width: 28px; height: 28px;
@@ -1212,7 +1213,47 @@ kbd {
 .win__btn:hover { color: var(--text-primary); background: var(--hover); }
 .win__body { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 16px; }
 .win__body:has(> .vbox),
-.win__body:has(> .fview) { padding: 0; overflow: hidden; }
+.win__body:has(> .fview),
+.win__body:has(> .win__fit > .vbox),
+.win__body:has(> .win__fit > .fview) { padding: 0; overflow: hidden; }
+/* A window sized to its content (Stage.jsx measures this wrapper's own height); its first size is
+   set at once, not animated from the size of its place. */
+.win__fit { display: flow-root; }
+.win[data-fitting] { transition: none; }
+
+/* Minimised: the window waits as a chip at the bottom right of the stage; a click brings it back. */
+.win--min { display: none; }
+.stage__tray {
+  position: absolute; right: 0; bottom: 0; z-index: 300; max-width: 100%;
+  display: flex; flex-wrap: wrap-reverse; justify-content: flex-end; gap: 6px;
+  pointer-events: none;
+}
+.stage__chip {
+  display: inline-flex; align-items: center; max-width: 260px; pointer-events: auto;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 999px; box-shadow: var(--shadow);
+  animation: win-in 0.24s cubic-bezier(.2,.8,.2,1);
+}
+.stage__chip--alert { border-color: var(--needs-edge); }
+.stage__chip-open {
+  display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 34px; padding: 0 4px 0 12px;
+  border: none; background: none; cursor: pointer; font: 500 13px var(--font-body); color: var(--text-primary);
+}
+.stage__chip-open > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stage__chip-x {
+  display: grid; place-items: center; width: 28px; height: 28px; margin-right: 3px;
+  border: none; border-radius: 50%; background: none; color: var(--text-muted); cursor: pointer;
+}
+.stage__chip-x:hover { color: var(--text-primary); background: var(--hover); }
+.stage--list .stage__tray { position: sticky; bottom: 0; padding-top: 6px; }
+
+/* Full screen. The button: the browser's own (the whole monitor; Esc leaves). By voice: the whole
+   Nandi window, with nothing else of Nandi showing (a browser allows the monitor only after a click). */
+.win:fullscreen { border: none; border-radius: 0; box-shadow: none; }
+.stage--fullwin { position: fixed; inset: 0; z-index: 1000; overflow: hidden; background: var(--bg-deep); }
+.stage--fullwin .win:not(.win--fullwin),
+.stage--fullwin .stage__tray { visibility: hidden; }
+.win--fullwin { border: none; border-radius: 0; box-shadow: none; }
+.stage--fullwin.stage--list .win--fullwin { position: fixed; inset: 0; max-height: none; height: auto; }
 .win .vbox { aspect-ratio: auto; height: 100%; }
 .win__grip {
   position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; z-index: 2;

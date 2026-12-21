@@ -23,7 +23,8 @@ import WorkStack from './WorkStack.jsx'
 import TalkWindow, { createTalkStore } from './TalkWindow.jsx'
 import LivePopup from './desktop/LivePopup.jsx'
 import useVisionBoxes from '../hooks/useVisionBoxes.js'
-import useStageItems, { isImageBox, isLiveBox } from '../hooks/useStageItems.js'
+import useStageItems, { isLiveBox } from '../hooks/useStageItems.js'
+import { WINDOW_DO, pickWindows } from '../lib/stageWindows.js'
 import { loadRecentConversation, loadRecentLines } from '../lib/conversationApi.js'
 import { getAmbientDelay, setAmbientDelay, getTalkLinger, setTalkLinger, normalizeUiControl } from '../lib/uiPrefs.js'
 import {
@@ -597,39 +598,19 @@ export default function ChatView({ onLogout }) {
     if (ids.length) stageRef.current?.expire(ids)
   }, [])
 
-  // "Remove this image", "close that card": the brain's screen__close tool.
-  //   front        the window on top (never a live camera or mic view)
-  //   last_answer / answers, last_image / images, files, notifications
-  //   all          everything except live views (like Clear)
-  //   file_ids     the windows showing those files
+  // "Remove this image", "close that card": the brain's screen__close tool (lib/stageWindows.js
+  // says which windows it means; "front" and "all" never take a live camera or mic view).
   const closeCards = useCallback((what, fileIds = []) => {
-    const list = itemsRef.current
-    const isLive = (i) => i.type === 'vision' && isLiveBox(i.data)
-    const isImage = (i) => i.type === 'vision' && isImageBox(i.data)
-    const isFile = (i) => i.type === 'vision' && i.data.type === 'file'
-    const newest = (arr) => (arr.length ? [arr.reduce((a, b) => (b.at >= a.at ? b : a))] : [])
-    const pick = fileIds.length
-      ? list.filter(i => i.type === 'vision' && (fileIds.includes(i.data.fileId) || fileIds.includes(i.data.file?.file_id)))
-      : []
-    switch (what) {
-      case 'front': {
-        const byId = new Map(list.map(i => [i.id, i]))
-        const order = stageRef.current?.order() || []
-        const top = [...order].reverse().map(id => byId.get(id)).find(i => i && !isLive(i))
-        if (top) pick.push(top)
-        break
-      }
-      case 'last_answer': pick.push(...newest(list.filter(i => i.type === 'answer'))); break
-      case 'answers': pick.push(...list.filter(i => i.type === 'answer')); break
-      case 'last_image': pick.push(...newest(list.filter(isImage))); break
-      case 'images': pick.push(...list.filter(isImage)); break
-      case 'files': pick.push(...list.filter(isFile)); break
-      case 'notifications': pick.push(...list.filter(i => i.type === 'notification')); break
-      case 'all': pick.push(...list.filter(i => !isLive(i))); break
-      default:
-    }
-    const ids = [...new Set(pick.map(i => i.id))]
+    const ids = pickWindows(itemsRef.current, what, { fileIds, order: stageRef.current?.order() || [] })
     if (ids.length) stageRef.current?.close(ids)
+  }, [])
+
+  // "Make the video full screen", "minimise it", "exit full screen": screen__control op=window.
+  // Live views count here ("make the camera full screen").
+  const windowCards = useCallback((what, act, fileIds = []) => {
+    if (!WINDOW_DO.includes(act)) return
+    const ids = pickWindows(itemsRef.current, what || 'front', { fileIds, order: stageRef.current?.order() || [], live: true })
+    stageRef.current?.windowDo(ids, act)
   }, [])
 
   // "Open" in the transcript: the answer's (or notification's) card comes back with a fresh time.
@@ -801,6 +782,9 @@ export default function ChatView({ onLogout }) {
         break
       case 'close_cards':
         closeCards(asText(f.what), Array.isArray(f.file_ids) ? f.file_ids.map(asText).filter(Boolean) : [])
+        break
+      case 'window':
+        windowCards(asText(f.what), asText(f.do), Array.isArray(f.file_ids) ? f.file_ids.map(asText).filter(Boolean) : [])
         break
       case 'navigate':
       case 'ui_set': {
@@ -1537,8 +1521,12 @@ export default function ChatView({ onLogout }) {
       if (k.paletteOpen || k.settingsOpen) return
 
       if (e.key === 'Escape') {
+        // The browser's own full screen: its Esc is the browser's.
+        if (document.fullscreenElement) return
         // Esc while dictating throws the recording away.
         if (micPhaseRef.current === 'recording') { spaceHeldRef.current = false; chatInputRef.current?.cancelMic(); return }
+        // A window full screen by voice: Esc leaves that first.
+        if (stageRef.current?.leaveFull()) return
         if (e.shiftKey) { k.stopAllJobs(); return }
         if (k.speaking || isSpeechBusy()) { stopSpeech(); return }
         const now = performance.now()

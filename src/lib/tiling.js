@@ -17,10 +17,15 @@
 //  Too many windows, or a stage too small for them, falls back to a grid that
 //  scrolls.
 //
-//  Pure functions, no DOM: easy to test with node.
+//  That gives every window its place. The window itself then takes only what
+//  it needs of that place (fitRect): a picture or a video its own shape (no
+//  black bars), a card its content's height, a document the whole place.
+//
+//  Pure functions, no DOM: easy to test with node (tiling.test.js).
 // ═══════════════════════════════════════════════════════════
 
 export const HEAD = 40          // a window's title bar
+export const MIN_W = 184        // the narrowest window whose title bar still holds its dot and four buttons
 
 // Shapes are content width / content height (the title bar not counted).
 // A media window shows its picture with object-fit: contain, so it may take
@@ -214,4 +219,53 @@ export function layoutTiles(tiles, box, { gap = 10, pad = 0, head = HEAD, maxExa
   const g = grid(tiles, W, H, gap, head)
   place(g.rects)
   return { rects, contentH: g.contentH + 2 * pad, overflow: g.contentH > H }
+}
+
+// ── A window's own size inside its place ───────────────────────────────────
+// The rows above give every window a place. How much of it the window takes depends on what it
+// shows:
+//   media    the picture's own shape, as big as the place allows, with no black bars: a phone
+//            video comes out tall and narrow, a 16:9 one wide (and may be large). Never narrower
+//            than MIN_W, so the title bar keeps its four buttons
+//   content  a set width for its type, and the height its content needs, never more than the
+//            place (beyond that it scrolls inside): an answer, an Allow or choice card, a
+//            notification, a job, an audio clip
+//   fill     the whole place: a PDF, a document, anything without a size of its own
+// It sits in the middle of its place.
+
+/** Widths (px) of the windows sized to their content, by item type (useStageItems). */
+export const FIT_WIDTH = { answer: 640, prompt: 480, plan: 480, memoryPlan: 480, job: 480, notification: 460, audio: 420 }
+
+/** item (useStageItems' descriptor) → { mode: 'media' | 'content' | 'fill', w? } */
+export function fitOf(item) {
+  if (!item) return { mode: 'fill' }
+  if (item.kind === 'media') return { mode: 'media' }
+  if (item.type === 'vision') return item.kind === 'compact' ? { mode: 'content', w: FIT_WIDTH.audio } : { mode: 'fill' }
+  const w = FIT_WIDTH[item.type]
+  return w ? { mode: 'content', w } : { mode: 'fill' }
+}
+
+/**
+ * The window's rect inside its place.
+ *   slot    { x, y, w, h } from layoutTiles
+ *   fit     fitOf(item)
+ *   aspect  a picture's width / height (media)
+ *   need    the window's whole height for its content, title bar included, once measured (content);
+ *           until then the window takes the place's height
+ */
+export function fitRect(slot, fit, { aspect, need } = {}, head = HEAD) {
+  if (!slot) return slot
+  const centre = (w, h) => ({ x: slot.x + (slot.w - w) / 2, y: slot.y + (slot.h - h) / 2, w, h })
+  if (fit && fit.mode === 'media' && aspect > 0 && Number.isFinite(aspect)) {
+    // Never narrower than the title bar's buttons: a phone video in a short place gets thin side
+    // bars rather than losing its close button.
+    const w = Math.min(slot.w, Math.max(MIN_W, Math.max(0, slot.h - head) * aspect))
+    return centre(w, Math.min(slot.h, w / aspect + head))
+  }
+  if (fit && fit.mode === 'content') {
+    const w = Math.min(slot.w, Math.max(MIN_W, fit.w > 0 ? fit.w : slot.w))
+    const h = need > 0 ? Math.min(slot.h, need) : slot.h
+    return centre(w, h)
+  }
+  return { x: slot.x, y: slot.y, w: slot.w, h: slot.h }
 }
