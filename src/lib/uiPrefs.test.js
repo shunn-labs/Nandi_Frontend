@@ -1,7 +1,7 @@
-// Small per-device screen preferences (lib/uiPrefs.js): the Nandi box's quiet time.
+// Small per-device screen preferences (lib/uiPrefs.js): the Nandi box's quiet time, the Space key.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { TALK_LINGER_CHOICES, TALK_LINGER_DEFAULT, getTalkLinger, setTalkLinger } from './uiPrefs.js'
+import { SPACE_MODE_CHOICES, TALK_LINGER_CHOICES, TALK_LINGER_DEFAULT, getSpaceMode, getTalkLinger, setSpaceMode, setTalkLinger } from './uiPrefs.js'
 
 function withStorage(initial, fn) {
   const had = Object.prototype.hasOwnProperty.call(globalThis, 'localStorage')
@@ -46,4 +46,16 @@ test('no storage at all (blocked site data): the default, and no error', () => {
     if (had) globalThis.localStorage = old
     else delete globalThis.localStorage
   }
+})
+
+test('the Space key: tap to start and tap to stop by default; hold when chosen; kept on this device', () => {
+  assert.deepEqual(SPACE_MODE_CHOICES.map(c => c.value), ['tap', 'hold'])
+  withStorage({}, (data) => {
+    assert.equal(getSpaceMode(), 'tap')
+    assert.equal(setSpaceMode('hold'), 'hold')
+    assert.equal(data.get('nandi_space_mode'), 'hold')
+    assert.equal(getSpaceMode(), 'hold')
+    assert.equal(setSpaceMode('wiggle'), 'tap')
+  })
+  withStorage({ nandi_space_mode: 'sometimes' }, () => assert.equal(getSpaceMode(), 'tap'))
 })

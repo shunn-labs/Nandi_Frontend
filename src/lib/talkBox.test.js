@@ -91,3 +91,36 @@ test('closed by hand: down until something newer happens', () => {
   const b = talkActivity({ cards: [{ state: 'running', changedAt: T + 200 }] })
   assert.equal(talkIsUp(b, T + 300, T + 50), true)                // a new step arrived
 })
+
+test('a second command restarts the quiet time: the box goes 12 s after the last move, not the first', () => {
+  // Command 1 at T, its task done and answered by T + 3 s.
+  const cmd1 = [{ role: 'user', ts: T }, { role: 'ai', ts: T + 3000 }]
+  const card1 = { state: 'done', changedAt: T + 2500, doneAt: T + 2500 }
+  const first = talkActivity({ messages: cmd1, cards: [card1] })
+  assert.equal(talkFoldsAt(first), T + 15_000)
+  // Command 2 at T + 6 s: running until T + 8 s, answered at T + 9 s.
+  const sent = talkActivity({ messages: [...cmd1, { role: 'user', ts: T + 6000 }, { role: 'ai', thinking: true, ts: T + 6000 }],
+    cards: [card1, { state: 'running', changedAt: T + 7000, doneAt: 0 }] })
+  assert.equal(talkIsUp(sent, T + 15_500, 0, TALK_LINGER_MS, true), true)   // past the first fold: still up
+  assert.equal(talkFoldsAt(sent), 0)                                         // nothing counts while it works
+  const answered = talkActivity({ messages: [...cmd1, { role: 'user', ts: T + 6000 }, { role: 'ai', ts: T + 9000 }],
+    cards: [card1, { state: 'done', changedAt: T + 8000, doneAt: T + 8000 }] })
+  assert.equal(talkIsUp(answered, T + 13_000, 0, TALK_LINGER_MS, true), true)
+  assert.equal(talkIsUp(answered, T + 20_999, 0, TALK_LINGER_MS, true), true)
+  assert.equal(talkIsUp(answered, T + 21_000, 0, TALK_LINGER_MS, true), false)
+  assert.equal(talkFoldsAt(answered), T + 21_000)                            // 12 s after the second answer
+  // She reads the second answer out until T + 11 s: 12 s from the end of her voice.
+  const spoken = talkActivity({ messages: [...cmd1, { role: 'user', ts: T + 6000 }, { role: 'ai', ts: T + 9000 }],
+    cards: [card1, { state: 'done', changedAt: T + 8000, doneAt: T + 8000 }], busy: false, busyAt: T + 11_000 })
+  assert.equal(talkFoldsAt(spoken), T + 23_000)
+})
+
+test('Live: a second command heard restarts the quiet time the same way', () => {
+  const lines = [
+    { who: 'you', to: 'nandi', text: 'lights off', ts: T },
+    { who: 'nandi', text: 'Done.', ts: T + 2000 },
+  ]
+  assert.equal(talkFoldsAt(talkActivity({ liveLines: lines })), T + 14_000)
+  const more = [...lines, { who: 'you', to: 'nandi', text: 'and the fan', ts: T + 7000 }, { who: 'nandi', text: 'Fan off.', ts: T + 9000 }]
+  assert.equal(talkFoldsAt(talkActivity({ liveLines: more })), T + 21_000)
+})

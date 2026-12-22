@@ -18,15 +18,16 @@ export const MIC_CONSTRAINTS = { audio: { echoCancellation: true, noiseSuppressi
 /**
  * Opens the mic. onFrames(frames) gets each batch as 10 ms Int16Array frames; onEnded() when the
  * track ends by itself (unplugged, permission taken back). Resolves with { stop(), sampleRate, label } (label: the device's name, voice ID's mic profile).
+ * constraints: Live's (above) unless a caller needs others (the typing box's dictation cleans the sound).
  */
-export async function openMic({ onFrames, onEnded = () => {} }) {
+export async function openMic({ onFrames, onEnded = () => {}, constraints = MIC_CONSTRAINTS }) {
   const md = globalThis.navigator && navigator.mediaDevices
   if (!md || !md.getUserMedia) {
     const e = new Error('this browser gives the page no microphone (it needs https)')
     e.name = 'NotSupportedError'
     throw e
   }
-  const stream = await md.getUserMedia(MIC_CONSTRAINTS)
+  const stream = await md.getUserMedia(constraints)
   const track = stream.getAudioTracks()[0]
   const AC = globalThis.AudioContext || globalThis.webkitAudioContext
   let ctx = null

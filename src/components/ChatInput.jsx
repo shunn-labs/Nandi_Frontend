@@ -1,12 +1,15 @@
-import React, { useState, useRef, useCallback, useEffect, forwardRef, useImperativeHandle } from 'react'
+import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, forwardRef, useImperativeHandle } from 'react'
 import Attachment, { filesOf, namePasted } from './Attachment.jsx'
 import { IconPaperclip, IconMic, IconSend, IconCamera } from './Icons.jsx'
 import { MAX_RECORD_MS } from '../lib/audioRecorder.js'
 import { Dictation, joinWords } from '../lib/dictation.js'
 import { stopSpeech, isSpeechBusy } from '../lib/speechBus.js'
+import { getSpaceMode } from '../lib/uiPrefs.js'
 
 // The box grows with what is in it up to six lines, then scrolls.
 const MAX_BOX_PX = 168
+// Taller than this, the text has wrapped past one line.
+const ONE_LINE_PX = 50
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
@@ -14,10 +17,11 @@ const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
  * The compact, voice-first bar: a big mic button first, then the text box,
  * attach, and Send only once there is something to send.
  *
- * The mic (the button, or hold Space) is live dictation (lib/dictation.js): it
- * turns blue, and your words appear in the box as you speak, a second or two
- * behind; the box grows, then scrolls. Press the mic again (or let go of Space)
- * to stop: the words wait in the box to be edited. Enter sends, also while
+ * The mic (the button, or the Space key: tap, or hold — Settings) is live
+ * dictation (lib/dictation.js): it turns blue, and your words appear in the box
+ * once steady, a second or so behind, never swapped. The bar turns into two rows:
+ * the words across its whole width, the buttons under them; the box grows, then
+ * scrolls. Press the mic (or Space) again to stop: the words wait in the box. Enter sends, also while
  * still dictating. Esc or ✕ throws the dictation away. Without a live ticket
  * from the voice server the words come when you stop, from one recording (with
  * the voice check, as before).
@@ -71,6 +75,11 @@ const ChatInput = forwardRef(function ChatInput({
   const sendOnStopRef = useRef(false)
   const recording = phase === 'recording'
   const transcribing = phase === 'transcribing'
+  // Two rows — the words across the whole width on top, the buttons under them — from the moment
+  // dictation starts or typed text wraps, until the box is empty again (switching back and forth on
+  // every wrap would itself flicker).
+  const [wrapped, setWrapped] = useState(false)
+  const tall = wrapped || phase !== 'idle'
 
   const setPhase = useCallback((next) => {
     phaseRef.current = next
@@ -89,13 +98,15 @@ const ChatInput = forwardRef(function ChatInput({
   }, [recording])
 
   // The box grows with its text up to six lines; while dictating it keeps the newest words in view.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const ta = textareaRef.current
     if (!ta) return
     ta.style.height = 'auto'
     ta.style.height = Math.min(ta.scrollHeight, MAX_BOX_PX) + 'px'
     if (phaseRef.current !== 'idle') ta.scrollTop = ta.scrollHeight
-  }, [text, phase])
+    if (!text && phase === 'idle') { if (wrapped) setWrapped(false) }
+    else if (!wrapped && (phase !== 'idle' || ta.scrollHeight > ONE_LINE_PX)) setWrapped(true)
+  }, [text, phase, wrapped])
 
   const handleAttachChange = useCallback((ready, isUploading) => {
     setAttachments(ready)
@@ -262,11 +273,11 @@ const ChatInput = forwardRef(function ChatInput({
         </div>
       )}
 
-      <div className={`chat-input-bar${recording ? ' chat-input-bar--listening' : ''}${transcribing ? ' chat-input-bar--busy' : ''}`}>
+      <div className={`chat-input-bar${tall ? ' chat-input-bar--tall' : ''}${recording ? ' chat-input-bar--listening' : ''}${transcribing ? ' chat-input-bar--busy' : ''}`}>
         <button
           ref={micBtnRef}
           className={`chat-input-bar__mic${recording ? ' chat-input-bar__mic--on' : ''}`}
-          title={recording ? 'Stop dictating (Enter sends)' : transcribing ? 'Writing the last words…' : 'Dictate (or hold Space)'}
+          title={recording ? 'Stop dictating (Enter sends)' : transcribing ? 'Writing the last words…' : `Dictate (or ${getSpaceMode() === 'tap' ? 'tap' : 'hold'} Space)`}
           aria-label={recording ? 'Stop dictating' : 'Dictate'}
           aria-pressed={recording}
           onClick={(e) => {

@@ -32,7 +32,7 @@ const realWarn = console.warn
 console.warn = () => {}
 test.after(() => { console.warn = realWarn })
 
-const { Dictation, PauseCommitter, fetchTicket, joinWords, wavBlob } = await import('./dictation.js')
+const { DICTATION_MIC, Dictation, PauseCommitter, SteadyWords, fetchTicket, joinWords, wavBlob } = await import('./dictation.js')
 
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms))
 const tone = (amp) => { const f = new Int16Array(160); for (let i = 0; i < 160; i++) f[i] = i % 2 ? amp : -amp; return f }
@@ -83,12 +83,16 @@ test('live: the words show as they come, a pause fixes them, stopping fixes the 
   r.mic.onFrames(frames(LOUD, 600))
   assert.equal(ws.chunks.length, 6)                         // 100 ms per message
   ws.hear({ message_type: 'partial_transcript', text: 'remind me to' })
-  assert.equal(r.texts.at(-1), 'remind me to')
+  assert.equal(r.texts.length, 0)                           // one guess alone shows nothing yet
+  ws.hear({ message_type: 'partial_transcript', text: 'remind me to call' })
+  assert.equal(r.texts.at(-1), 'remind me to')              // agreed twice; "call" may still grow
   r.mic.onFrames(frames(QUIET, 800))                        // a pause: what was said is fixed
   assert.equal(ws.commits.length, 1)
   ws.hear({ message_type: 'committed_transcript_with_timestamps', text: 'Remind me to call the plumber.' })
+  assert.equal(r.texts.at(-1), 'Remind me to call the plumber.')
   r.mic.onFrames(frames(LOUD, 300))
   ws.hear({ message_type: 'partial_transcript', text: 'tomorrow at' })
+  ws.hear({ message_type: 'partial_transcript', text: 'tomorrow at ten' })
   assert.equal(r.texts.at(-1), 'Remind me to call the plumber. tomorrow at')
   const stopping = r.d.stop()
   await tick()
@@ -140,6 +144,7 @@ test('the socket drops halfway: the live words stay and the rest comes from a cl
   const ws = FakeSocket.last
   r.mic.onFrames(frames(LOUD, 300))
   ws.hear({ message_type: 'partial_transcript', text: 'turn on' })
+  ws.hear({ message_type: 'partial_transcript', text: 'turn on the' })
   r.mic.onFrames(frames(QUIET, 800))
   ws.hear({ message_type: 'committed_transcript_with_timestamps', text: 'Turn on' })
   r.d.session.isClosed = true                               // the connection went
@@ -156,6 +161,44 @@ test('cancel throws it all away', async () => {
   r.d.cancel()
   assert.ok(r.mic.stopped && FakeSocket.last.closed)
   assert.equal(r.clips.length, 0)
+})
+
+test('steady words: a guess the transcriber revises never shows, and a shown word never changes', () => {
+  const w = new SteadyWords()
+  const shown = []
+  for (const g of ['remind', 'remind me', 'remind me two', 'remind me to call', 'remind me to call the']) {
+    w.partial(g)
+    shown.push(w.text)
+  }
+  assert.deepEqual(shown, ['', 'remind', 'remind me', 'remind me', 'remind me to call'])
+  assert.equal(w.finish('Remind me to call the plumber.'), 'Remind me to call the plumber.')   // capitals and full stop
+  assert.equal(w.text, '')                                  // the next phrase starts clean
+})
+
+test('steady words: case and punctuation do not count; a final answer never swaps a shown word', () => {
+  const w = new SteadyWords()
+  w.partial('Okay, Nandi. check')
+  w.partial('okay nandi check the')
+  assert.equal(w.text, 'okay nandi check')
+  w.partial('okay Andy check the vault')                     // it changed its mind about a shown word
+  w.partial('okay Andy check the vault scan')
+  assert.equal(w.text, 'okay nandi check')                 // nothing swapped, nothing added
+  assert.equal(w.finish('Okay Andy, check the vault scan.'), 'okay nandi check the vault scan.')
+})
+
+test('a long sentence is fixed after 12 s between two words, or at 15 s anyway', () => {
+  const p = new PauseCommitter()
+  assert.equal(frames(QUIET, 200).some(f => p.feed(f)), false)
+  assert.equal(frames(LOUD, 12500).some(f => p.feed(f)), false)   // still talking: wait for a gap
+  assert.equal(p.feed(QUIET()), true)                       // the first quieter moment after 12 s
+  const q = new PauseCommitter()
+  frames(QUIET, 200).forEach(f => q.feed(f))
+  const due = frames(LOUD, 16000).map(f => q.feed(f))
+  assert.equal(due.indexOf(true), 1479)                     // 15 s after the start (20 quiet frames + 1480 loud)
+})
+
+test('the dictation mic asks the browser to clean the sound', () => {
+  assert.deepEqual(DICTATION_MIC, { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
 })
 
 test('a pause after speech fixes the words once; silence alone never does', () => {

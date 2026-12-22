@@ -1084,6 +1084,11 @@ kbd {
   transition: border-color var(--transition);
 }
 .chat-input-bar:focus-within { border-color: var(--border-light); }
+/* Two rows while dictating or once the text wraps: the words across the whole width, the buttons
+   under them (the mic left, the rest right). */
+.chat-input-bar--tall { flex-wrap: wrap; row-gap: 2px; border-radius: 22px; }
+.chat-input-bar--tall .chat-input-bar__textarea { order: -1; flex: 1 0 100%; padding: 8px 12px 2px; }
+.chat-input-bar--tall .chat-input-bar__mic { margin-right: auto; }
 /* Dictating: the mic and the bar turn blue (the mic's resting colour is cyan). */
 .chat-input-bar { --dictate: #2f6bff; --dictate-soft: rgba(47, 107, 255, 0.16); }
 .chat-input-bar--listening { border-color: var(--dictate); }

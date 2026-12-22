@@ -6,8 +6,13 @@
 //       (POST {AUDIO_BASE}/v1/stt/realtime-token): the ElevenLabs key stays on the server;
 //    2. the mic (live/web/mic.js, 16 kHz) streams straight to ElevenLabs' realtime Scribe with
 //       it, over the same socket Live uses (live/web/scribe.js ScribeSession);
-//    3. the words heard so far show as they come; a pause fixes them in place, and stopping
+//    3. a word shows once it is steady: given the same twice in a row by the transcriber, and
+//       not the last word of its newest guess (it may still be growing). A shown word is never
+//       swapped, so the box does not flicker; the words run half a second to a second behind.
+//       A pause fixes the phrase (it may gain its capitals and punctuation then), and stopping
 //       fixes the rest.
+//  The mic opens with the browser's noise suppression and automatic volume on (Live's own mic
+//  keeps them off: it measures the room itself).
 //  Without a ticket (an older voice server, no key, the day's minutes used up), or when the
 //  socket drops, the audio is kept and goes to /v1/stt as one clip when you stop, the old way
 //  (with the voice check).
@@ -31,11 +36,65 @@ export const FINAL_WAIT_MS = 2500
 /** The longest stretch of audio kept for the one-clip fallback. */
 export const MAX_KEPT_S = 300
 const CHUNK_FRAMES = ScribeProtocol.CHUNK_FRAMES      // 100 ms per message
+/** The dictation mic: the browser cleans the sound (Live's mic.js default leaves it raw). */
+export const DICTATION_MIC = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }
 const START_FLOOR_DB = -55
 
 /** The non-empty pieces, trimmed, joined by one space. */
 export function joinWords(...parts) {
   return parts.map(p => String(p || '').trim()).filter(Boolean).join(' ')
+}
+
+const wordsOf = (text) => String(text || '').trim().split(/\s+/).filter(Boolean)
+/** A word as compared: no case, no punctuation ("Plumber," = "plumber"). */
+export const normWord = (w) => String(w).toLowerCase().replace(/[^\p{L}\p{N}']+/gu, '')
+const sameWords = (a, b) => a.length === b.length && a.every((w, i) => normWord(w) === normWord(b[i]))
+
+/**
+ * The words of one phrase that are safe to show. The transcriber's "so far" guess changes as you
+ * speak; a word is shown once two guesses in a row agree on it (and on everything before it) and it
+ * is not the newest guess's last word. Shown words only ever grow.
+ *   partial(text) → true when more words became steady
+ *   finish(text)  → the phrase to keep: the transcriber's final words, or, where they would swap a
+ *                   word already shown, the shown words with the final ones after them
+ */
+export class SteadyWords {
+  constructor({ agree = 2 } = {}) {
+    this.agree = agree
+    this.reset()
+  }
+
+  reset() {
+    this.recent = []
+    this.shown = []
+  }
+
+  get text() {
+    return this.shown.join(' ')
+  }
+
+  partial(text) {
+    const words = wordsOf(text)
+    this.recent.push(words)
+    if (this.recent.length > this.agree) this.recent.shift()
+    if (this.recent.length < this.agree) return false
+    let n = 0
+    for (; n < words.length - 1; n++) {
+      const k = normWord(words[n])
+      if (!this.recent.every(r => n < r.length && normWord(r[n]) === k)) break
+    }
+    if (n <= this.shown.length) return false
+    if (!sameWords(this.shown, words.slice(0, this.shown.length))) return false   // a shown word was revised: wait for the pause
+    this.shown.push(...words.slice(this.shown.length, n))
+    return true
+  }
+
+  finish(text) {
+    const words = wordsOf(text)
+    const kept = sameWords(this.shown, words.slice(0, this.shown.length)) ? words : [...this.shown, ...words.slice(this.shown.length)]
+    this.reset()
+    return kept.join(' ')
+  }
 }
 
 /** A one-use ElevenLabs ticket from the voice server: { token, model }. Throws with `status`. */
@@ -55,12 +114,13 @@ export async function fetchTicket({ fetch = globalThis.fetch, base = AUDIO_BASE,
 }
 
 /**
- * When to fix the words so far: after some speech, a pause (700 ms under the room's level + 10 dB),
- * or 20 s without one. feed(frame) → true when it is time.
+ * When to fix the words so far: after some speech, a pause (700 ms under the room's level + 10 dB);
+ * in a long sentence, after 12 s at the next quieter moment (between words), or at 15 s anyway.
+ * feed(frame) → true when it is time.
  */
 export class PauseCommitter {
-  constructor({ quietMs = 700, minSpeechMs = 250, maxMs = 20000, frameMs = 10, marginDb = 10, minDb = -50 } = {}) {
-    Object.assign(this, { quietMs, minSpeechMs, maxMs, frameMs, marginDb, minDb })
+  constructor({ quietMs = 700, minSpeechMs = 250, maxMs = 12000, graceMs = 3000, frameMs = 10, marginDb = 10, minDb = -50 } = {}) {
+    Object.assign(this, { quietMs, minSpeechMs, maxMs, graceMs, frameMs, marginDb, minDb })
     this.floor = null
     this.reset()
   }
@@ -85,7 +145,8 @@ export class PauseCommitter {
     } else {
       this.quiet += this.frameMs
     }
-    const due = this.speech >= this.minSpeechMs && (this.quiet >= this.quietMs || this.since >= this.maxMs)
+    const long = this.since >= this.maxMs && (!voiced || this.since >= this.maxMs + this.graceMs)
+    const due = this.speech >= this.minSpeechMs && (this.quiet >= this.quietMs || long)
     if (due) this.reset()
     return due
   }
@@ -119,7 +180,7 @@ function rms(frames) {
   return n ? Math.sqrt(s / n) / 32768 : 0
 }
 
-const openPageMic = (opts) => import('./live/web/mic.js').then(m => m.openMic(opts))
+const openPageMic = (opts) => import('./live/web/mic.js').then(m => m.openMic({ ...opts, constraints: DICTATION_MIC }))
 
 /**
  * One dictation, from the mic press to stop() or cancel().
@@ -136,7 +197,8 @@ export class Dictation {
     this.onNotice = onNotice
     this.deps = { openMic: openPageMic, fetchTicket, transcribe: transcribeClip, WebSocket: globalThis.WebSocket, ...deps }
     this.fixed = ''
-    this.tail = ''
+    this.tail = ''                  // the newest raw guess (kept for a stop with no final answer)
+    this.steady = new SteadyWords()
     this.session = null
     this.live = false               // the words come back as you speak
     this.buf = []                   // frames for the next message (100 ms)
@@ -155,7 +217,7 @@ export class Dictation {
   }
 
   get text() {
-    return joinWords(this.fixed, this.tail)
+    return joinWords(this.fixed, this.steady.text)
   }
 
   /** Opens the mic at once; the live words follow as soon as the ticket and socket are there. */
@@ -239,9 +301,9 @@ export class Dictation {
     const kind = m && m.message_type
     if (kind === 'partial_transcript') {
       this.tail = String(m.text || '').trim()
-      this.onText(this.text)
+      if (this.steady.partial(this.tail)) this.onText(this.text)
     } else if (kind === 'committed_transcript_with_timestamps') {
-      this.fixed = joinWords(this.fixed, m.text)
+      this.fixed = joinWords(this.fixed, this.steady.finish(m.text))
       this.tail = ''
       this.commitsOut = Math.max(0, this.commitsOut - 1)
       this.onText(this.text)
@@ -272,8 +334,8 @@ export class Dictation {
           this.waiters.push(() => { clearTimeout(t); resolve() })
         })
       }
-      // words still only partial when the time is up stay as they were shown
-      this.fixed = this.text
+      // no final answer in time: the shown words stand, and the rest of the newest guess follows them
+      this.fixed = joinWords(this.fixed, this.steady.finish(this.tail))
       this.tail = ''
     }
     this.session?.close()
