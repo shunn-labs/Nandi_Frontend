@@ -26,7 +26,7 @@ import useVisionBoxes from '../hooks/useVisionBoxes.js'
 import useStageItems, { isLiveBox } from '../hooks/useStageItems.js'
 import { WINDOW_DO, pickWindows } from '../lib/stageWindows.js'
 import { loadRecentConversation, loadRecentLines } from '../lib/conversationApi.js'
-import { getAmbientDelay, setAmbientDelay, getTalkLinger, setTalkLinger, normalizeUiControl } from '../lib/uiPrefs.js'
+import { getAmbientDelay, setAmbientDelay, getTalkLinger, setTalkLinger, getSpaceMode, normalizeUiControl } from '../lib/uiPrefs.js'
 import {
   ensureConnection,
   onAuthFailure,
@@ -227,7 +227,7 @@ export default function ChatView({ onLogout }) {
   const voiceLevelRef = useRef(0)
   // ── Spoken turns ───────────────────────────────────────
   // Nandi's voices on this page: Live (its own engine), and the answer to a
-  // message sent from the bar — typed or dictated (the mic, hold Space), or the
+  // message sent from the bar — typed or dictated (the mic, the Space key), or the
   // core (the desktop app's globe): its short reply is read out once (not while
   // Live is on: say() leaves the voice to Live). This page never starts talking
   // by itself. The requests whose replies are read out:
@@ -1449,6 +1449,8 @@ export default function ChatView({ onLogout }) {
   const openStreams = useCallback(() => setStreamsOpen(true), [])
   const autoArrange = useCallback(() => stageRef.current?.autoArrange(), [])
 
+  // How the Space key dictates (Settings → Space key), read at each render for the hints.
+  const spaceHint = getSpaceMode() === 'tap' ? 'tap Space' : 'hold Space'
   const menuItems = [
     { label: 'Settings', onSelect: () => setSettingsOpen(true) },
     { label: consoleOpen ? 'Close console' : 'Open console', hint: 'Ctrl `', onSelect: () => setConsoleOpen(o => !o) },
@@ -1468,7 +1470,7 @@ export default function ChatView({ onLogout }) {
 
   const commands = [
     { label: 'Ask Nandi', hint: '/', onSelect: () => chatInputRef.current?.focus() },
-    { label: 'Talk', hint: isDesktop ? 'click the core' : 'hold Space', onSelect: isDesktop ? spokenTurn : toggleMic },
+    { label: 'Talk', hint: isDesktop ? 'click the core' : spaceHint, onSelect: isDesktop ? spokenTurn : toggleMic },
     { label: 'Stop Nandi talking', hint: 'Space', onSelect: stopSpeech },
     { label: 'Open live audio streams', onSelect: openStreams },
     { label: micShare.on ? 'Stop sharing this microphone' : 'Share this microphone', onSelect: () => toggleMicShare(!micShare.on) },
@@ -1555,7 +1557,9 @@ export default function ChatView({ onLogout }) {
         return
       }
       // Space: while Nandi talks (or is about to), a press only stops her —
-      // that press never starts the mic, even held. Otherwise hold to talk.
+      // that press never starts the mic, even held. Otherwise it dictates, as
+      // Settings → Space key says: tap (press to start, press again to stop;
+      // the words wait in the box for Enter) or hold (stops on letting go).
       // A focused button takes Space itself (the browser clicks it).
       if (e.code === 'Space' && document.activeElement?.tagName !== 'BUTTON') {
         e.preventDefault()
@@ -1563,6 +1567,10 @@ export default function ChatView({ onLogout }) {
         if (isSpeechBusy()) {
           stopSpeech()
           spaceStoppedRef.current = true
+          return
+        }
+        if (getSpaceMode() === 'tap') {
+          if (!spaceStoppedRef.current) chatInputRef.current?.toggleMic()
           return
         }
         if (!spaceStoppedRef.current && !spaceHeldRef.current) {
@@ -1686,7 +1694,7 @@ export default function ChatView({ onLogout }) {
               {liveUi.on && liveUi.listening
                 ? (liveUi.asleep ? <>Say “Hey Nandi”, or tap the globe, to wake Live</>
                   : <>Live is listening · tap the globe to put it to sleep</>)
-                : <>Click the core or hold <kbd>Space</kbd> to talk · tap either to stop Nandi</>}
+                : <>Click the core or {spaceHint.split(' ')[0]} <kbd>Space</kbd> to talk · tap either to stop Nandi</>}
             </p>
           )}
           {/* Under the core while it is in the middle; in the dock otherwise. */}
@@ -1714,7 +1722,7 @@ export default function ChatView({ onLogout }) {
               aria-label={liveUi.on && liveUi.listening ? (liveUi.asleep ? 'Wake Nandi Live' : 'Put Nandi Live to sleep')
                 : speaking ? 'Stop Nandi talking' : 'Talk to Nandi'}
               title={liveUi.on && liveUi.listening ? (liveUi.asleep ? 'Live is asleep: click to wake it' : 'Live is awake: click to put it to sleep')
-                : speaking ? 'Stop talking (Space)' : 'Talk (or hold Space)'} />
+                : speaking ? 'Stop talking (Space)' : `Talk (or ${spaceHint})`} />
 
             <div className="dock__rest" ref={restRef}>
               {/* The dock's task lines live in the Nandi box while it is up. With Live on, his words show

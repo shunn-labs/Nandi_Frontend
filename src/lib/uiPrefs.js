@@ -58,6 +58,31 @@ export function setTalkLinger(seconds) {
   return n
 }
 
+// ── The Space key and dictation ──
+// tap: press once to start dictating, press again to stop (the words wait in the box for Enter).
+// hold: dictate while the key is held, stop on letting go. Read at each key press (ChatView).
+const SPACE_MODE_KEY = 'nandi_space_mode'
+export const SPACE_MODE_DEFAULT = 'tap'
+export const SPACE_MODE_CHOICES = [
+  { value: 'tap', label: 'Tap to start, tap again to stop' },
+  { value: 'hold', label: 'Hold to talk, let go to stop' },
+]
+
+export function getSpaceMode() {
+  try {
+    const raw = localStorage.getItem(SPACE_MODE_KEY)
+    return SPACE_MODE_CHOICES.some(c => c.value === raw) ? raw : SPACE_MODE_DEFAULT
+  } catch {
+    return SPACE_MODE_DEFAULT
+  }
+}
+
+export function setSpaceMode(mode) {
+  const m = SPACE_MODE_CHOICES.some(c => c.value === mode) ? mode : SPACE_MODE_DEFAULT
+  try { localStorage.setItem(SPACE_MODE_KEY, m) } catch { /* kept for this session only */ }
+  return m
+}
+
 // ── Which camera "Share camera" opens: the side used last on this device ──
 const FACING_KEY = 'nandi_camera_facing'
 

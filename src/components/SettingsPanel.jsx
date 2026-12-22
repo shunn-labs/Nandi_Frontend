@@ -10,7 +10,7 @@ import { VOICE_LANGUAGES, getVoiceLang, setVoiceLang } from '../lib/voicePrefs.j
 import { watchPermission, requestMediaAccess } from '../lib/mediaPermission.js'
 import { THEMES, SCHEMES } from '../lib/themes.js'
 import { isSoundEnabled, setSoundEnabled, playChime } from '../lib/chime.js'
-import { AMBIENT_CHOICES, TALK_LINGER_CHOICES } from '../lib/uiPrefs.js'
+import { AMBIENT_CHOICES, SPACE_MODE_CHOICES, TALK_LINGER_CHOICES, getSpaceMode, setSpaceMode } from '../lib/uiPrefs.js'
 import { isDesktop, desktop, canOpenDesktopSettings, openDesktopSettings, talkShortcut } from '../lib/desktop.js'
 import LiveSettings from './LiveSettings.jsx'
 import VoiceIdSettings from './VoiceIdSettings.jsx'
@@ -66,8 +66,8 @@ export function Toggle({ value, onChange, label, disabled = false }) {
  *
  * `focus` = 'live': the Live button opened Settings because a key is missing (the Live section scrolls into view).
  *
- * The voice settings (language, audio server) stay local: they are read when a
- * request starts, so a change applies to the next one.
+ * The voice settings (language, audio server, the Space key) stay local: they are read when a
+ * request starts or a key is pressed, so a change applies to the next one.
  *
  * Voice on this page is Live (its own section) and the bar: a message typed or
  * dictated there gets its short answer read out once (not while Live is on), and
@@ -93,6 +93,7 @@ export default function SettingsPanel({
   live = null,
 }) {
   const [voiceLang, setVoiceLangValue] = useState(getVoiceLang)
+  const [spaceMode, setSpaceModeValue] = useState(getSpaceMode)
   const [audioBase, setAudioBase] = useState(AUDIO_BASE)
   const [audioDraft, setAudioDraft] = useState(getAudioBaseOverride)
   const [audioError, setAudioError] = useState('')
@@ -198,6 +199,22 @@ export default function SettingsPanel({
             <div className="settings-row">
               <span className="settings-row__label">Notification sound</span>
               <Toggle value={chime} onChange={onChimeChange} />
+            </div>
+            <div className="settings-row">
+              <label className="settings-row__label" htmlFor="settings-space-mode">
+                Space key
+                <span className="settings-row__hint">
+                  Dictation into the typing box: your words show as you speak and wait there; Enter sends.
+                </span>
+              </label>
+              <select
+                id="settings-space-mode"
+                className="settings-select"
+                value={spaceMode}
+                onChange={(e) => setSpaceModeValue(setSpaceMode(e.target.value))}
+              >
+                {SPACE_MODE_CHOICES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </select>
             </div>
             <div className="settings-row">
               <label className="settings-row__label" htmlFor="settings-voice-lang">Voice language</label>
