@@ -1,7 +1,7 @@
 // The conversation as turns (lib/turns.js): the chat, Live and the brain's cards joined by request id.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { boxTurns, buildTurns, requestOf } from './turns.js'
+import { boxTurns, buildTurns, liveTaskTime, requestOf } from './turns.js'
 
 const T = 1_700_000_000_000
 const card = (id, extra = {}) => ({ id, state: 'running', status: '', title: `Task ${id}`, source: 'live', startedAt: T, seenAt: T,
@@ -110,7 +110,7 @@ test('the box shows the recent turns newest first, anything still moving, and Li
       { id: 'l1', role: 'live', who: 'nandi', text: 'Is that all?', to: '', ts: T - 50 },
       { id: 'l2', role: 'live', who: 'you', text: 'hmm', to: 'ignored', ts: T - 40 },
     ],
-    cards: [card('r1', { startedAt: T - 30_000, seenAt: T - 30_000 })],   // still running
+    cards: [card('r1', { source: 'chat', startedAt: T - 30_000, seenAt: T - 30_000 })],   // still running (typed)
   })
   assert.deepEqual(boxTurns(turns, T - 1000).map(t => t.id), ['req:r2', 'l1', 'req:r1'])
 })
@@ -127,4 +127,98 @@ test('Live: the command Nandi took from his words shows when it differs from the
   // A typed message has no command of its own.
   const typed = buildTurns({ messages: [{ role: 'user', text: 'lights off', ts: T }] })
   assert.equal(typed[0].command, '')
+})
+
+test('Live: what she says while a command is with the brain stays in that command, not above it', () => {
+  const made = 1766390000                                   // live-<seconds>-<n>
+  const id = `live-${made}-1`
+  const at = made * 1000
+  const liveTasks = [{ id, text: 'Turn off the bedroom lights', words: 'nandi turn the bedroom lights off', status: 'done',
+    answer: 'The bedroom light is off. Anything else?' }]
+  const liveLines = [
+    { id: 'h1', role: 'live', who: 'you', text: 'nandi turn the bedroom lights off', to: 'nandi', ts: at + 300 },
+    { id: 's1', role: 'live', who: 'nandi', text: 'On it.', to: '', ts: at + 900 },
+    // her answer, said sentence by sentence
+    { id: 's2', role: 'live', who: 'nandi', text: 'The bedroom light is off.', to: '', ts: at + 6000 },
+    { id: 's3', role: 'live', who: 'nandi', text: 'Anything else?', to: '', ts: at + 7000 },
+  ]
+  const cards = [card(id, { state: 'done', status: 'ok', seenAt: at + 1200, steps: [{ id: 'x', call: 'home.turn_off({})', state: 'ok' }] })]
+  const turns = buildTurns({ liveTasks, liveLines, cards }, at + 8000)
+  assert.equal(turns.length, 1)                             // nothing floats above the command
+  const t = turns[0]
+  assert.equal(t.ts, at + 300)                              // dated by when he said it
+  assert.equal(t.command, 'Turn off the bedroom lights')
+  assert.equal(t.card.id, id)
+  assert.deepEqual(t.lines.map(l => l.text), ['On it.'])
+  assert.equal(t.nandi.ts, at + 6000)
+})
+
+test('Live: a quick next command does not take the previous command\'s "On it"', () => {
+  const made = 1766390000
+  const at = made * 1000
+  const liveTasks = [
+    { id: `live-${made + 1}-2`, text: 'Weather tomorrow', words: 'and the weather tomorrow', status: 'running' },
+    { id: `live-${made}-1`, text: 'Lights off', words: 'lights off', status: 'running' },
+  ]
+  const liveLines = [
+    { id: 'h1', role: 'live', who: 'you', text: 'lights off', to: 'nandi', ts: at + 300 },
+    { id: 's1', role: 'live', who: 'nandi', text: 'On it.', to: '', ts: at + 900 },
+    { id: 'h2', role: 'live', who: 'you', text: 'and the weather tomorrow', to: 'nandi', ts: at + 1500 },
+  ]
+  const turns = buildTurns({ liveTasks, liveLines }, at + 3000)
+  assert.deepEqual(turns.map(t => t.id), [`req:live-${made + 1}-2`, `req:live-${made}-1`])
+  assert.deepEqual(turns[0].lines, [])
+  assert.deepEqual(turns[1].lines.map(l => l.text), ['On it.'])
+})
+
+test('Live: a line she says after the answer, or with no command open, stands on its own', () => {
+  const made = 1766390000
+  const at = made * 1000
+  const liveTasks = [{ id: `live-${made}-1`, text: 'Lights off', words: 'lights off', status: 'done', answer: 'Done.' }]
+  const liveLines = [
+    { id: 'h1', role: 'live', who: 'you', text: 'lights off', to: 'nandi', ts: at + 100 },
+    { id: 's1', role: 'live', who: 'nandi', text: 'Done.', to: '', ts: at + 3000 },
+    { id: 's2', role: 'live', who: 'nandi', text: 'By the way, it is raining outside.', to: '', ts: at + 20_000 },
+  ]
+  const turns = buildTurns({ liveTasks, liveLines }, at + 30_000)
+  assert.deepEqual(turns.map(t => t.id), ['s2', `req:live-${made}-1`])
+  assert.deepEqual(turns[1].lines, [])
+})
+
+test('Live: commands are ordered by when he gave them; the newer one is on top', () => {
+  const a = 1766390000
+  const b = a + 40
+  const liveTasks = [
+    { id: `live-${b}-2`, text: 'Weather tomorrow', words: 'weather tomorrow', status: 'running' },
+    { id: `live-${a}-1`, text: 'Lights off', words: 'lights off', status: 'done', answer: 'Done.' },
+  ]
+  const turns = buildTurns({ liveTasks }, b * 1000 + 5000)
+  assert.deepEqual(turns.map(t => t.id), [`req:live-${b}-2`, `req:live-${a}-1`])
+  assert.equal(liveTaskTime(`live-${a}-1`), a * 1000)
+  assert.equal(liveTaskTime('r1'), 0)
+})
+
+test('an earlier visit: the steps the brain saved come back as the turn\'s card, joined by request id', () => {
+  const at = T - 3_600_000
+  const messages = [
+    { role: 'user', id: 'hist-1-human-0', text: 'Turn off the bedroom lights', ts: at, history: true, requestId: 'live-1766390000-1' },
+    { role: 'ai', id: 'hist-1-assistant-1', text: 'It is offline.', ts: at + 4000, history: true, requestId: 'live-1766390000-1',
+      steps: [{ label: 'home.list', call: 'home.list({})', ok: true, result: '3 devices', ms: 120 },
+        { label: 'home.off', call: 'home.off({"room":"bed"})', ok: false, result: 'device offline' }] },
+    { role: 'user', id: 'hist-2-human-2', text: 'weather?', ts: at + 9000, history: true, requestId: '' },
+    { role: 'ai', id: 'hist-2-assistant-3', text: 'Sunny.', ts: at + 12_000, history: true, requestId: '',
+      steps: [{ label: 'w.get', call: 'w.get({})', ok: null, result: 'sunny' }] },
+  ]
+  // The Live task restored from this browser: his own words win over the command the brain kept.
+  const liveTasks = [{ id: 'live-1766390000-1', text: 'Turn off the bedroom lights', words: 'bedroom lights off please', status: 'done', answer: 'It is offline.' }]
+  const turns = buildTurns({ messages, liveTasks }, T)
+  assert.equal(turns.length, 2)
+  const [w, l] = turns
+  assert.deepEqual(w.card.steps.map(x => x.state), ['kept'])          // saved before ✓ / ✗ were kept
+  assert.equal(l.id, 'req:live-1766390000-1')
+  assert.equal(l.you.text, 'bedroom lights off please')
+  assert.equal(l.command, 'Turn off the bedroom lights')
+  assert.deepEqual(l.card.steps.map(x => [x.call, x.state, x.result]),
+    [['home.list({})', 'ok', '3 devices'], ['home.off({"room":"bed"})', 'failed', 'device offline']])
+  assert.equal(l.card.state, 'done')
 })
