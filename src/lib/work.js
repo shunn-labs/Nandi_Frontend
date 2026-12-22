@@ -37,7 +37,7 @@ export const FOLD_OK_MS = 10000         // a card that went well folds this long
 export const FOLD_FAILED_MS = 15000     // one that failed or was cut short stays longer
 export const LEAVE_MS = 450             // its fold animation (WorkStack.css .wcard--leaving)
 export const MAX_SHOWN = 3              // full cards at once; older running ones become pills
-export const KEEP_DONE = 30             // finished cards kept for the console
+export const KEEP_DONE = 300            // finished cards kept (the console's Transcript shows their steps)
 const TITLE_MAX = 120
 const CALL_MAX = 200                    // a step's call and result lines (the brain clips them at 160)
 
@@ -45,7 +45,7 @@ const asText = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : null)
 
 const TASK_STATES = new Set(['running', 'done'])
-const STEP_STATES = new Set(['running', 'ok', 'failed', 'unknown', 'stopped'])
+const STEP_STATES = new Set(['running', 'ok', 'failed', 'unknown', 'stopped', 'kept'])
 const SOURCES = new Set(['live', 'voice', 'chat', 'scheduled'])
 
 /** Nothing known yet. */
@@ -99,6 +99,9 @@ function cardOf(f, prev, now) {
           : Math.min(now, endedAt ?? now),
     // Stop pressed here, not yet confirmed by a frame (cleared by the next frame or a refused ack).
     asked: prev && state === 'running' ? prev.asked : null,
+    // The Nandi box showed it finished and took it along when it folded (foldWithBox): it is not
+    // shown again on its own, even within its fold time.
+    boxed: !!(prev && prev.boxed) && state === 'done',
     // By this screen's clock (the brain's started_at is its own clock): when this screen first saw
     // the card, and when it last changed. The Nandi box follows changedAt (lib/talkBox.js).
     seenAt: prev && prev.seenAt ? prev.seenAt : now,
@@ -188,6 +191,7 @@ export function foldMs(card) {
 /** running | leaving (its fold animation) | gone (in the console only). */
 export function cardPhase(card, now) {
   if (card.state !== 'done') return 'running'
+  if (card.boxed) return 'gone'
   const left = card.doneAt + foldMs(card) - now
   if (left > 0) return 'up'
   return left > -LEAVE_MS ? 'leaving' : 'gone'
@@ -208,12 +212,29 @@ export function shownCards(state, now = Date.now()) {
 export function nextChangeAt(state, now = Date.now()) {
   let next = 0
   for (const c of Object.values(state.cards)) {
-    if (c.state !== 'done') continue
+    if (c.state !== 'done' || c.boxed) continue
     for (const t of [c.doneAt + foldMs(c), c.doneAt + foldMs(c) + LEAVE_MS]) {
       if (t > now && (!next || t < next)) next = t
     }
   }
   return next
+}
+
+/**
+ * The Nandi box folded at `at` (by itself, or by its ✕). The finished cards it showed leave with it:
+ * they do not come back in the middle of the screen for the rest of their own fold time, because the
+ * box clears completely. A card still running stays as it is (the box does not fold while one runs,
+ * but its ✕ can close it). The console's Activity tab keeps them all.
+ */
+export function foldWithBox(state, at) {
+  let changed = false
+  const cards = {}
+  for (const [id, c] of Object.entries(state.cards)) {
+    const take = c.state === 'done' && !c.boxed && c.doneAt && c.doneAt <= at && cardPhase(c, at) !== 'gone'
+    cards[id] = take ? { ...c, boxed: true } : c
+    if (take) changed = true
+  }
+  return changed ? { ...state, cards } : state
 }
 
 /** The finished cards, newest first: the console's Activity tab. */
@@ -266,6 +287,33 @@ export function duration(ms) {
 
 const SOURCE_LABEL = { live: 'Said to Live', voice: 'Spoken', chat: 'Typed', scheduled: 'Scheduled' }
 export const sourceLabel = (source) => SOURCE_LABEL[source] || 'Typed'
+
+/**
+ * A finished card rebuilt from the steps the brain saved with an answer (GET /api/conversation/recent:
+ * [{label, call, ok: true | false | null, result, ms?}]), so the Transcript shows what Nandi did after
+ * a reload too. A step saved before ✓ / ✗ were kept is 'kept' (shown without a mark). null when none.
+ */
+export function cardFromSteps(id, steps, ts = 0, source = 'chat') {
+  const list = Array.isArray(steps) ? steps.filter(x => x && (x.call || x.label)) : []
+  if (!id || !list.length) return null
+  const out = list.map((x, i) => {
+    const state = x.ok === true ? 'ok' : x.ok === false ? 'failed' : 'kept'
+    const result = asText(x.result).slice(0, CALL_MAX)
+    return {
+      id: `${id}-s${i}`, label: asText(x.label), domain: '', title: asText(x.label) || asText(x.call),
+      call: asText(x.call || x.label).slice(0, CALL_MAX), result, state,
+      startedAt: null, ms: num(x.ms), error: state === 'failed' ? result : '', canStop: false, stopping: false,
+    }
+  })
+  const at = num(ts) ?? 0
+  return {
+    id: asText(id), seq: 0, state: 'done',
+    status: out.some(x => x.state === 'failed') ? (out.every(x => x.state === 'failed') ? 'error' : 'partial') : 'ok',
+    title: 'Earlier', source: SOURCES.has(source) ? source : 'chat', device: '',
+    startedAt: at, endedAt: null, canStop: false, stopping: false, steps: out,
+    doneAt: at, asked: null, boxed: true, seenAt: at, changedAt: at, saved: true,
+  }
+}
 
 /** The line under a finished card. */
 export function cardEnd(card) {

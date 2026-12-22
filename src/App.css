@@ -1071,23 +1071,30 @@ kbd {
 /* ── Compact, voice-first bar ── */
 .voice__bar {
   position: relative; flex: none;
-  width: min(380px, 100%);
+  width: clamp(320px, 44vw, 580px);
   display: flex; flex-direction: column; gap: 6px;
   pointer-events: auto;
 }
 .chat-input-bar {
-  display: flex; align-items: flex-end; gap: 4px;
-  padding: 6px 8px 6px 6px;
+  display: flex; align-items: flex-end; gap: 6px;
+  padding: 7px 10px 7px 7px;
   background: var(--glass); backdrop-filter: blur(14px);
   border: 1px solid var(--border); border-radius: 26px;
   box-shadow: var(--shadow);
   transition: border-color var(--transition);
 }
 .chat-input-bar:focus-within { border-color: var(--border-light); }
-.chat-input-bar--listening { border-color: var(--cyan); }
+/* Two rows while dictating or once the text wraps: the words across the whole width, the buttons
+   under them (the mic left, the rest right). */
+.chat-input-bar--tall { flex-wrap: wrap; row-gap: 2px; border-radius: 22px; }
+.chat-input-bar--tall .chat-input-bar__textarea { order: -1; flex: 1 0 100%; padding: 8px 12px 2px; }
+.chat-input-bar--tall .chat-input-bar__mic { margin-right: auto; }
+/* Dictating: the mic and the bar turn blue (the mic's resting colour is cyan). */
+.chat-input-bar { --dictate: #2f6bff; --dictate-soft: rgba(47, 107, 255, 0.16); }
+.chat-input-bar--listening { border-color: var(--dictate); }
 .chat-input-bar__mic {
   position: relative; display: grid; place-items: center; flex-shrink: 0;
-  width: 40px; height: 40px; border: none; border-radius: 50%;
+  width: 44px; height: 44px; border: none; border-radius: 50%;
   background: var(--cyan); color: var(--on-cyan); cursor: pointer;
   transition: transform 0.15s;
 }
@@ -1096,21 +1103,21 @@ kbd {
   content: ""; position: absolute; inset: -4px; border-radius: 50%;
   border: 2px solid var(--cyan); opacity: 0; pointer-events: none;
 }
-.chat-input-bar__mic--on::after { animation: mic-ring 1.4s ease-out infinite; }
-/* The button breathes with your voice (MicWave writes --lvl). */
-.chat-input-bar__mic--on { box-shadow: 0 0 0 calc(var(--lvl, 0) * 9px) var(--cyan-soft); transition: transform 0.15s, box-shadow 60ms linear; }
+.chat-input-bar__mic--on::after { animation: mic-ring 1.4s ease-out infinite; border-color: var(--dictate); }
+/* The button breathes with your voice (ChatInput writes --lvl ten times a second). */
+.chat-input-bar__mic--on { background: var(--dictate); color: #fff;
+  box-shadow: 0 0 0 calc(var(--lvl, 0) * 9px) var(--dictate-soft); transition: transform 0.15s, box-shadow 60ms linear; }
 .chat-input-bar__mic:disabled { opacity: 0.6; cursor: default; }
 .chat-input-bar--busy { border-color: var(--border-light); }
-/* While recording: your voice as a sliding dotted line, the time, and cancel. */
-.chat-input-bar__rec { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 40px; padding-left: 6px; }
-.chat-input-bar__rec--busy { color: var(--text-muted); font-size: 13.5px; }
-.chat-input-bar__wave { flex: 1; min-width: 0; height: 30px; }
+/* While dictating: the time and ✕, beside the words. */
+.chat-input-bar__dict { flex-shrink: 0; display: flex; align-items: center; gap: 2px; height: 44px; padding-left: 4px; }
+.chat-input-bar__dict--busy { color: var(--text-muted); font-size: 13px; padding-right: 6px; }
 .chat-input-bar__time { font: 400 12px var(--font-mono); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .mic-wave { display: block; }
 @keyframes mic-ring { 0% { transform: scale(0.95); opacity: 0.55; } 100% { transform: scale(1.35); opacity: 0; } }
 .chat-input-bar__icon-btn {
   display: grid; place-items: center; flex-shrink: 0;
-  width: 32px; height: 40px; border: none; border-radius: 8px;
+  width: 36px; height: 44px; border: none; border-radius: 8px;
   background: none; color: var(--text-muted); cursor: pointer;
 }
 .chat-input-bar__icon-btn:hover { color: var(--text-primary); }
@@ -1118,19 +1125,46 @@ kbd {
 .chat-input-bar__icon-btn--on { color: var(--cyan); }
 .chat-input-bar__icon-btn:disabled { opacity: 0.4; cursor: default; }
 .chat-input-bar__textarea {
-  flex: 1; min-width: 0; min-height: 24px; max-height: 120px; padding: 10px 4px 9px 6px;
+  flex: 1; min-width: 0; min-height: 26px; max-height: 168px; padding: 11px 4px 10px 8px;
   background: none; border: none; outline: none; resize: none;
-  color: var(--text-primary); font: 400 14px/1.45 var(--font-body);
+  color: var(--text-primary); font: 400 16px/1.5 var(--font-body);
 }
 .chat-input-bar__textarea::placeholder { color: var(--text-muted); }
 .voice__bar .att-strip { padding: 0 4px; }
+
+/* What he is saying right now through Live (Captions.jsx LiveWords): just above the typing box, in
+   full-strength words. It floats (outside the dock's height), so the windows do not move as he
+   speaks; ChatView keeps the core clear of it. */
+.live-words {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 10px);
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 9px 14px; border-radius: 16px;
+  background: var(--glass); backdrop-filter: blur(14px);
+  border: 1px solid var(--border); box-shadow: var(--shadow);
+  pointer-events: none; z-index: 2;
+  animation: live-words-in 0.18s ease-out;
+}
+.live-words__text {
+  flex: 1; min-width: 0; overflow-wrap: anywhere;
+  font: 500 18px/1.4 var(--font-body); color: var(--text-primary);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.live-words__caret {
+  display: inline-block; width: 2px; height: 1.05em; margin-left: 3px; vertical-align: -0.15em;
+  background: var(--cyan); animation: live-caret 1s steps(2) infinite;
+}
+.live-words--final .live-words__text { color: var(--text-secondary); }
+.live-words__note { flex-shrink: 0; font: 400 11px var(--font-mono); color: var(--text-muted); white-space: nowrap; }
+@keyframes live-words-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes live-caret { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .live-words, .live-words__caret { animation: none; } }
 .voice__bar .chat-input-error { margin-bottom: 0; }
 
 /* ── The stage: pop-up windows that share the space (Stage.jsx) ──
    Windows are placed with inline transform / width / height (tiled, moved or
    maximised); the transitions make every re-flow glide. */
 .stage {
-  position: absolute; top: 6px; left: 16px; right: 16px;
+  position: absolute; top: calc(6px + var(--talk-top, 0px)); left: 16px; right: calc(16px + var(--talk-right, 0px));
   bottom: calc(var(--dock-h, 52px) + 30px);
   z-index: 1; overflow: hidden; scrollbar-width: thin;
 }
@@ -1177,6 +1211,7 @@ kbd {
   font: 400 11.5px var(--font-mono); color: var(--text-muted);
 }
 .win--alert .win__source { color: var(--needs); }
+.win--slim .win__title, .win--slim .win__source { display: none; }
 .win__btns { display: flex; gap: 2px; flex-shrink: 0; margin-left: auto; }
 .win__btn {
   display: grid; place-items: center; width: 28px; height: 28px;
@@ -1185,7 +1220,47 @@ kbd {
 .win__btn:hover { color: var(--text-primary); background: var(--hover); }
 .win__body { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 16px; }
 .win__body:has(> .vbox),
-.win__body:has(> .fview) { padding: 0; overflow: hidden; }
+.win__body:has(> .fview),
+.win__body:has(> .win__fit > .vbox),
+.win__body:has(> .win__fit > .fview) { padding: 0; overflow: hidden; }
+/* A window sized to its content (Stage.jsx measures this wrapper's own height); its first size is
+   set at once, not animated from the size of its place. */
+.win__fit { display: flow-root; }
+.win[data-fitting] { transition: none; }
+
+/* Minimised: the window waits as a chip at the bottom right of the stage; a click brings it back. */
+.win--min { display: none; }
+.stage__tray {
+  position: absolute; right: 0; bottom: 0; z-index: 300; max-width: 100%;
+  display: flex; flex-wrap: wrap-reverse; justify-content: flex-end; gap: 6px;
+  pointer-events: none;
+}
+.stage__chip {
+  display: inline-flex; align-items: center; max-width: 260px; pointer-events: auto;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 999px; box-shadow: var(--shadow);
+  animation: win-in 0.24s cubic-bezier(.2,.8,.2,1);
+}
+.stage__chip--alert { border-color: var(--needs-edge); }
+.stage__chip-open {
+  display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 34px; padding: 0 4px 0 12px;
+  border: none; background: none; cursor: pointer; font: 500 13px var(--font-body); color: var(--text-primary);
+}
+.stage__chip-open > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stage__chip-x {
+  display: grid; place-items: center; width: 28px; height: 28px; margin-right: 3px;
+  border: none; border-radius: 50%; background: none; color: var(--text-muted); cursor: pointer;
+}
+.stage__chip-x:hover { color: var(--text-primary); background: var(--hover); }
+.stage--list .stage__tray { position: sticky; bottom: 0; padding-top: 6px; }
+
+/* Full screen. The button: the browser's own (the whole monitor; Esc leaves). By voice: the whole
+   Nandi window, with nothing else of Nandi showing (a browser allows the monitor only after a click). */
+.win:fullscreen { border: none; border-radius: 0; box-shadow: none; }
+.stage--fullwin { position: fixed; inset: 0; z-index: 1000; overflow: hidden; background: var(--bg-deep); }
+.stage--fullwin .win:not(.win--fullwin),
+.stage--fullwin .stage__tray { visibility: hidden; }
+.win--fullwin { border: none; border-radius: 0; box-shadow: none; }
+.stage--fullwin.stage--list .win--fullwin { position: fixed; inset: 0; max-height: none; height: auto; }
 .win .vbox { aspect-ratio: auto; height: 100%; }
 .win__grip {
   position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; z-index: 2;
@@ -1265,6 +1340,8 @@ kbd {
 .toast__action:hover { background: var(--hover); }
 /* With windows up, the dock owns the bottom edge: notices drop in from the top. */
 .screen--stage .toasts { bottom: auto; top: 10px; }
+/* The Nandi box has the top right: the toasts stay at the bottom right, above the dock. */
+.screen--talk .toasts, .screen--stage.screen--talk .toasts { top: auto; bottom: calc(var(--dock-h, 52px) + 34px); }
 
 /* ── Ambient mode ── */
 .ambient-clock {
@@ -1331,8 +1408,12 @@ kbd {
 .tr__who { font-weight: 400; color: var(--text-muted); }
 .tr__who--user { color: var(--text-secondary); }
 .tr__who--card { color: var(--needs); }
-.tr__text { min-width: 0; overflow-wrap: anywhere; font: 400 13px/1.6 var(--font-body); color: var(--text-secondary); }
-.tr__text--user { color: var(--text-primary); }
+.tr__text { min-width: 0; overflow-wrap: anywhere; font: 400 14px/1.6 var(--font-body); color: var(--text-primary); }
+.tr__text--user { color: var(--text-primary); font-weight: 500; }
+/* What Live took from his words and sent to the brain (only when it says something else). */
+.tr__who--cmd { color: var(--text-muted); }
+.tr__text--cmd { color: var(--text-secondary); font-size: 13.5px; }
+.tr__text--cmd::before { content: '→ '; color: var(--cyan-dim); }
 .tr__tag { margin-left: 6px; font: 400 11px var(--font-mono); color: var(--cyan-dim); }
 /* Turn by turn (lib/turns.js): a line between turns; the steps of a task as one row. */
 .tr__sep { border: 0; border-top: 1px solid var(--border); margin: 5px 0; }
@@ -1358,6 +1439,9 @@ kbd {
 .logs__head { display: flex; align-items: center; gap: 8px; padding-bottom: 4px; color: var(--text-muted); }
 .logs__dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
 .logs__dot--off { background: var(--text-muted); }
+/* "Earlier" sits under the oldest line: the lines it brings go there. */
+.logs__foot { display: flex; padding-top: 6px; }
+.logs__foot .logs__clear { margin-left: 0; padding: 0; text-decoration: underline; text-underline-offset: 3px; }
 .logs__clear {
   margin-left: auto; padding: 0 6px; border: none; background: none;
   color: var(--text-muted); font: inherit; cursor: pointer;
@@ -1480,7 +1564,7 @@ kbd {
   .screen--stage .dock__rest { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); }
   .dock__end { max-width: 100%; padding-bottom: 0; }
   .dock__end .job-strip__text { max-width: 40vw; }
-  .stage { left: 10px; right: 10px; top: 4px; bottom: calc(var(--dock-h, 52px) + 56px); }
+  .stage { left: 10px; right: calc(10px + var(--talk-right, 0px)); top: calc(4px + var(--talk-top, 0px)); bottom: calc(var(--dock-h, 52px) + 56px); }
 }
 
 @media (max-width: 640px) {

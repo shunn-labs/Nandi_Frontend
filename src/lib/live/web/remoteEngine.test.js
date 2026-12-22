@@ -217,6 +217,27 @@ test("the panel's buttons go to the server; its messages come back unchanged", a
   assert.deepEqual(r.server.json('token'), [{ t: 'token', token: 'jwt-2' }])
 })
 
+test("a Dak offer (spec L-016) goes to Live on the server; a server without offers refuses it", async () => {
+  const r = rig()
+  assert.equal(await r.engine.offer({ offer_id: 'dak-0', text: 'Shall I show you?' }), false, 'Live off')
+  await r.start()
+  const ws = r.server.ws
+  const o = { offer_id: 'dak-1', text: 'I have something for you from the backend. Shall I show you?', headlines: [], more: 0, wait_s: 60 }
+  const took = r.engine.offer(o)
+  await settle()
+  const call = r.server.json('call').at(-1)
+  assert.deepEqual([call.method, call.args], ['offer', [o]])
+  ws.recv({ t: 'result', id: call.id, value: true })
+  assert.equal(await took, true)
+  const old = r.engine.offer({ ...o, offer_id: 'dak-2' })
+  await settle()
+  ws.recv({ t: 'result', id: r.server.json('call').at(-1).id, error: 'unknown call offer' })
+  assert.equal(await old, false, 'an older voice server: the page answers no_answer')
+  const outcome = { kind: 'dak', offer_id: 'dak-1', outcome: 'shown', seq: 9, ts: 1 }
+  ws.recv({ t: 'm', m: outcome })
+  assert.deepEqual(r.msgs.at(-1), outcome, 'its outcome comes back as a message, unchanged')
+})
+
 test('Off, and a connection that drops: the page lets go and says why', async () => {
   const r = rig()
   await r.start()

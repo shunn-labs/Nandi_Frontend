@@ -10,7 +10,7 @@ import { VOICE_LANGUAGES, getVoiceLang, setVoiceLang } from '../lib/voicePrefs.j
 import { watchPermission, requestMediaAccess } from '../lib/mediaPermission.js'
 import { THEMES, SCHEMES } from '../lib/themes.js'
 import { isSoundEnabled, setSoundEnabled, playChime } from '../lib/chime.js'
-import { AMBIENT_CHOICES } from '../lib/uiPrefs.js'
+import { AMBIENT_CHOICES, SPACE_MODE_CHOICES, TALK_LINGER_CHOICES, getSpaceMode, setSpaceMode } from '../lib/uiPrefs.js'
 import { isDesktop, desktop, canOpenDesktopSettings, openDesktopSettings, talkShortcut } from '../lib/desktop.js'
 import LiveSettings from './LiveSettings.jsx'
 import VoiceIdSettings from './VoiceIdSettings.jsx'
@@ -61,18 +61,19 @@ export function Toggle({ value, onChange, label, disabled = false }) {
  * written to a key nothing read: the toggle moved and nothing happened).
  *
  * `theme` (accent) and `scheme` (light / dark) are owned by ChatView too: the menu, the command palette and the T key
- * change it as well. So is `ambientDelay`: ChatView's idle timer reads it.
+ * change it as well. So is `ambientDelay`: ChatView's idle timer reads it. And `talkLinger`: how long
+ * the conversation box at the top right stays once everything is quiet (lib/talkBox.js).
  *
  * `focus` = 'live': the Live button opened Settings because a key is missing (the Live section scrolls into view).
  *
- * `autoSend` stays local: ChatInput reads the key at the moment it needs it, so
- * there is no second copy to fall out of step. The voice settings (language,
- * audio server) work the same way: they are read when a request starts, so a
- * change applies to the next one.
+ * The voice settings (language, audio server, the Space key) stay local: they are read when a
+ * request starts or a key is pressed, so a change applies to the next one.
  *
- * Voice on this page is Live (its own section) and the Talk button, whose
- * answers are read out; typed messages are answered in text, and Nandi never
- * speaks first here. So there is no "Auto-speak" or "Nandi may speak first" any more.
+ * Voice on this page is Live (its own section) and the bar: a message typed or
+ * dictated there gets its short answer read out once (not while Live is on), and
+ * Nandi never speaks first here. So there is no "Auto-speak" or "Nandi may speak
+ * first" any more, and no "Auto-send after speech": dictated words wait in the box
+ * for Enter.
  */
 export default function SettingsPanel({
   onClose,
@@ -86,13 +87,13 @@ export default function SettingsPanel({
   onOpenAudioStreams,
   ambientDelay,
   onAmbientDelayChange,
+  talkLinger,
+  onTalkLingerChange,
   focus = '',
   live = null,
 }) {
-  const [autoSend, setAutoSend] = useState(() => {
-    return localStorage.getItem('nandi_auto_send_stt') !== 'false'
-  })
   const [voiceLang, setVoiceLangValue] = useState(getVoiceLang)
+  const [spaceMode, setSpaceModeValue] = useState(getSpaceMode)
   const [audioBase, setAudioBase] = useState(AUDIO_BASE)
   const [audioDraft, setAudioDraft] = useState(getAudioBaseOverride)
   const [audioError, setAudioError] = useState('')
@@ -116,10 +117,6 @@ export default function SettingsPanel({
       setAsking(false)
     }
   }
-
-  useEffect(() => {
-    localStorage.setItem('nandi_auto_send_stt', autoSend)
-  }, [autoSend])
 
   const changeVoiceLang = (e) => {
     setVoiceLang(e.target.value)
@@ -200,18 +197,24 @@ export default function SettingsPanel({
           <div>
             <div className="settings-section__label">Voice</div>
             <div className="settings-row">
-              <span className="settings-row__label">
-                Auto-send after speech
-                <span className="settings-row__hint">
-                  The Talk button (or hold Space): once your voice passes the Voice ID check, your words go at once
-                  and Nandi reads the answer aloud. Off: they wait in the box and go as a typed message, answered in text.
-                </span>
-              </span>
-              <Toggle value={autoSend} onChange={setAutoSend} />
-            </div>
-            <div className="settings-row">
               <span className="settings-row__label">Notification sound</span>
               <Toggle value={chime} onChange={onChimeChange} />
+            </div>
+            <div className="settings-row">
+              <label className="settings-row__label" htmlFor="settings-space-mode">
+                Space key
+                <span className="settings-row__hint">
+                  Dictation into the typing box: your words show as you speak and wait there; Enter sends.
+                </span>
+              </label>
+              <select
+                id="settings-space-mode"
+                className="settings-select"
+                value={spaceMode}
+                onChange={(e) => setSpaceModeValue(setSpaceMode(e.target.value))}
+              >
+                {SPACE_MODE_CHOICES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </select>
             </div>
             <div className="settings-row">
               <label className="settings-row__label" htmlFor="settings-voice-lang">Voice language</label>
@@ -347,6 +350,24 @@ export default function SettingsPanel({
                   onChange={(e) => onAmbientDelayChange(Number(e.target.value))}
                 >
                   {AMBIENT_CHOICES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+                </select>
+              </div>
+            )}
+            {onTalkLingerChange && (
+              <div className="settings-row">
+                <label className="settings-row__label" htmlFor="settings-talk-linger">
+                  Conversation box closes after
+                  <span className="settings-row__hint">
+                    The box at the top right goes this long after everything is quiet: no task running, no reply or card waiting, nobody talking. The whole conversation stays in the Transcript.
+                  </span>
+                </label>
+                <select
+                  id="settings-talk-linger"
+                  className="settings-select"
+                  value={talkLinger}
+                  onChange={(e) => onTalkLingerChange(Number(e.target.value))}
+                >
+                  {TALK_LINGER_CHOICES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
                 </select>
               </div>
             )}

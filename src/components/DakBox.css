@@ -1,0 +1,61 @@
+/* ── The Dak box (DakBox.jsx) and the bell beside the clock (TopBar.jsx) ──────────
+   Only theme tokens, so every appearance and accent works. */
+
+.dak { display: flex; flex-direction: column; gap: 12px; }
+.dak__empty, .dak__error { margin: 0; color: var(--text-muted); line-height: 1.5; }
+.dak__error { color: var(--error); }
+
+.dak__group { display: flex; flex-direction: column; gap: 8px; }
+.dak__head {
+  margin: 0; font: 600 10.5px var(--font-display); letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.dak__item {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 10px 12px; border: 1px solid var(--border-light); border-left: 3px solid var(--cyan);
+  border-radius: 6px; background: var(--panel);
+}
+.dak__item--success { border-left-color: var(--log-green); }
+.dak__item--warning { border-left-color: var(--amber); }
+.dak__item--error { border-left-color: var(--red); }
+.dak__item--seen { border-left-color: var(--border-light); opacity: 0.78; }
+
+.dak__top { display: flex; align-items: center; gap: 8px; }
+.dak__chip {
+  font: 500 0.7rem var(--font-mono); letter-spacing: 0.02em; text-transform: uppercase;
+  color: var(--text-secondary); border: 1px solid var(--border-light); border-radius: 4px; padding: 1px 6px;
+}
+.dak__when { font: 400 12px var(--font-mono); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.dak__clear {
+  margin-left: auto; width: 22px; height: 22px; border: none; border-radius: 4px;
+  background: none; color: var(--text-muted); font-size: 16px; line-height: 1; cursor: pointer;
+}
+.dak__clear:hover { color: var(--text-primary); background: var(--hover); }
+
+.dak__title { margin: 0; font-size: 1rem; font-weight: 600; color: var(--text-primary); line-height: 1.35; }
+.dak__body { color: var(--text-secondary); max-height: 16em; overflow: auto; }
+.dak__body > :first-child { margin-top: 0; }
+.dak__body > :last-child { margin-bottom: 0; }
+
+.dak__files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.dak__files li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.dak__file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
+.dak__file small { color: var(--text-muted); }
+
+.dak__ask { display: flex; flex-direction: column; gap: 6px; }
+.dak__then { margin: 0; color: var(--text-muted); font-size: 0.9em; }
+.dak__yes { border-color: var(--cyan); color: var(--cyan); }
+
+.dak__foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--text-muted); }
+
+/* The bell: quiet until something waits, then a red dot (and the count when more than one). */
+.icon-btn.dak-bell { position: relative; }
+.icon-btn.dak-bell[aria-pressed="true"] { color: var(--text-primary); background: var(--hover); }
+.dak-bell__dot {
+  position: absolute; top: 5px; right: 5px; min-width: 8px; height: 8px; padding: 0;
+  border-radius: 999px; background: var(--red); box-shadow: 0 0 6px var(--red);
+  font: 700 9px/12px var(--font-mono); color: #fff; text-align: center;
+}
+.dak-bell__dot--count { top: 2px; right: 1px; min-width: 14px; height: 12px; padding: 0 3px; }
+.screen--ambient .dak-bell__dot { box-shadow: none; }

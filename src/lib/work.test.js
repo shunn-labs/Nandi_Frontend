@@ -3,8 +3,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   FOLD_FAILED_MS, FOLD_OK_MS, KEEP_DONE, LEAVE_MS, MAX_SHOWN, anyRunning, cardEnd, cardPhase, cardTone,
-  duration, historyCards, initialWork, markAsked, nextChangeAt, progressLine, runningCards, shownCards,
-  stepStopping, waitingPrompt, workLine, workReduce,
+  duration, foldWithBox, historyCards, initialWork, markAsked, nextChangeAt, progressLine, runningCards,
+  shownCards, stepStopping, waitingPrompt, workLine, workReduce,
 } from './work.js'
 
 const T = 1_700_000_000_000
@@ -214,4 +214,25 @@ test('cards keep their places: newest first, and two started together do not swa
   s = workReduce(s, frame('a', 7, { started_at: T, steps: [step('x', 'ok')] }), T + 5)
   s = workReduce(s, frame('b', 2, { started_at: T, steps: [step('y', 'failed')], state: 'done', status: 'error', ended_at: T + 6 }), T + 6)
   assert.deepEqual(order(), before)
+})
+
+test('the Nandi box takes the finished cards it showed along when it folds; running ones stay', () => {
+  // a done at T (in the box), b still running, c ends after the box folded
+  let s = run([frame('a', 1), frame('b', 1)], T)
+  s = workReduce(s, frame('a', 2, { state: 'done', status: 'ok', ended_at: T }), T)
+  const fold = T + 5000                                   // a box set to 5 s folds before a's own 10 s
+  assert.deepEqual(shownCards(s, fold).cards.map(c => c.id).sort(), ['a', 'b'])
+  s = foldWithBox(s, fold)
+  assert.deepEqual(shownCards(s, fold).cards.map(c => c.id), ['b'])        // a does not pop up again
+  assert.equal(cardPhase(s.cards.a, fold), 'gone')
+  assert.equal(nextChangeAt(s, fold), 0)                  // no timer for a card that left with the box
+  assert.deepEqual(historyCards(s).map(c => c.id), ['a'])                 // the Activity tab keeps it
+  // a late frame for a keeps it with the box; b, ending after the fold, shows its own time as usual
+  s = workReduce(s, frame('a', 3, { state: 'done', status: 'ok', ended_at: T }), fold + 100)
+  assert.equal(cardPhase(s.cards.a, fold + 100), 'gone')
+  s = workReduce(s, frame('b', 2, { state: 'done', status: 'error', ended_at: T + 6000 }), fold + 1000)
+  assert.equal(cardPhase(s.cards.b, fold + 1000), 'up')
+  // nothing to take: the same state back
+  const same = run([frame('x', 1)], T)
+  assert.equal(foldWithBox(same, fold), same)
 })

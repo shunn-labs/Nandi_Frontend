@@ -1,43 +1,47 @@
-import React, { useState, useRef, useCallback, useEffect, forwardRef, useImperativeHandle } from 'react'
+import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, forwardRef, useImperativeHandle } from 'react'
 import Attachment, { filesOf, namePasted } from './Attachment.jsx'
-import MicWave from './MicWave.jsx'
 import { IconPaperclip, IconMic, IconSend, IconCamera } from './Icons.jsx'
-import { startRecording, stopRecording, cancelRecording } from '../lib/audioRecorder.js'
+import { MAX_RECORD_MS } from '../lib/audioRecorder.js'
+import { Dictation, joinWords } from '../lib/dictation.js'
 import { stopSpeech, isSpeechBusy } from '../lib/speechBus.js'
+import { getSpaceMode } from '../lib/uiPrefs.js'
 
-// The recorder's RMS runs small (speech is ~0.02–0.2); this maps it to 0..1.
-const MIC_GAIN = 5
+// The box grows with what is in it up to six lines, then scrolls.
+const MAX_BOX_PX = 168
+// Taller than this, the text has wrapped past one line.
+const ONE_LINE_PX = 50
 
 const clock = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 /**
- * The compact, voice-first bar: a big mic button first, then a short text box,
+ * The compact, voice-first bar: a big mic button first, then the text box,
  * attach, and Send only once there is something to send.
  *
- * The mic (the Talk button, or hold Space) is press to start, press again to
- * stop and transcribe — it no longer stops by itself on a pause. While it
- * records, the text box gives way to a dotted wave of your voice, the time, and
- * ✕ to throw the recording away. The speech server checks the voice against the
- * owner's voiceprint (lib/audioRecorder.js): someone else's recording is refused
- * with "Not authorized…" on the line above the bar, and nothing is sent.
+ * The mic (the button, or the Space key: tap, or hold — Settings) is live
+ * dictation (lib/dictation.js): it turns blue, and your words appear in the box
+ * once steady, a second or so behind, never swapped. The bar turns into two rows:
+ * the words across its whole width, the buttons under them; the box grows, then
+ * scrolls. Press the mic (or Space) again to stop: the words wait in the box. Enter sends, also while
+ * still dictating. Esc or ✕ throws the dictation away. Without a live ticket
+ * from the voice server the words come when you stop, from one recording (with
+ * the voice check, as before).
  *
- * A recording sent straight away is a spoken turn: its answer is read out. One
- * that only fills the text box ("Auto-send after speech" off) is sent later as
- * a typed message, and answered in text.
+ * Everything sent from here is answered aloud once, typed or dictated (not while
+ * Live is on: ChatView's say() leaves the voice to Live).
  *
  * Typing or starting the mic while Nandi is speaking (or about to) cuts her
  * voice off — her clips included. The mic button then listens at once; the
  * globe and Space only stop her (ChatView).
  *
- * onMicPhase(phase)         'idle' | 'recording' | 'transcribing'
+ * onMicPhase(phase)         'idle' | 'recording' (dictating) | 'transcribing' (the last words)
  * camera                    optional { on, onToggle }: the camera button (this device's camera,
  *                           shared with Nandi — the menu's "Share camera")
  * micBlocked()              optional: '' or why the mic may not start now (Live listens instead)
- * onSend(text, attachments, { spoken })   spoken: a spoken turn (the mic), its reply is read out
+ * onSend(text, attachments, { spoken })   spoken: its reply is read out
  * ref: focus(), toggleMic(opts), startMic(opts), stopMic(), cancelMic(),
- *      send() → true when something was sent (Enter pressed outside the text box)
- *      opts { spoken: true }: the desktop app's globe — the transcript is always sent at
- *      once, whatever "Auto-send after speech" says.
+ *      send() → true when something was sent or is about to be (Enter outside the text box;
+ *      while dictating, it stops and sends)
+ *      opts { spoken: true }: the desktop app's globe — the words go at once when it stops.
  */
 const ChatInput = forwardRef(function ChatInput({
   onSend,
@@ -48,23 +52,34 @@ const ChatInput = forwardRef(function ChatInput({
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState([])
   const [uploading, setUploading] = useState(false)
-  // idle → recording → transcribing → idle. phaseRef is the same value without
-  // waiting for a render: hold-Space can press and release within one frame.
+  // idle → recording (dictating) → transcribing (the last words) → idle. phaseRef is the same
+  // value without waiting for a render: hold-Space can press and release within one frame.
   const [phase, setPhaseState] = useState('idle')
   const phaseRef = useRef('idle')
   const [elapsed, setElapsed] = useState(0)
-  // Mic and STT failures were console-only: the button just stopped pulsing
-  // and nothing was transcribed, with no hint as to why.
+  // Mic and speech failures, said on the line above the bar.
   const [micError, setMicError] = useState('')
   const attachRef = useRef(null)
   const textareaRef = useRef(null)
   const micBtnRef = useRef(null)
-  const levelRef = useRef(0)
-  // The attachments at the moment the transcript comes back, not when the
-  // recording started.
+  // The latest text and attachments without waiting for a render (a dictation ends and sends at once).
+  const textRef = useRef(text)
+  textRef.current = text
   const attachmentsRef = useRef(attachments)
   attachmentsRef.current = attachments
+  const uploadingRef = useRef(uploading)
+  uploadingRef.current = uploading
+  // The dictation under way, what was in the box before it, and whether it goes when it stops.
+  const dictRef = useRef(null)
+  const baseRef = useRef('')
+  const sendOnStopRef = useRef(false)
   const recording = phase === 'recording'
+  const transcribing = phase === 'transcribing'
+  // Two rows — the words across the whole width on top, the buttons under them — from the moment
+  // dictation starts or typed text wraps, until the box is empty again (switching back and forth on
+  // every wrap would itself flicker).
+  const [wrapped, setWrapped] = useState(false)
+  const tall = wrapped || phase !== 'idle'
 
   const setPhase = useCallback((next) => {
     phaseRef.current = next
@@ -73,7 +88,7 @@ const ChatInput = forwardRef(function ChatInput({
 
   useEffect(() => { onMicPhase?.(phase) }, [phase, onMicPhase])
 
-  // The recording's clock (only this bar re-renders for it).
+  // The dictation's clock (only this bar re-renders for it).
   useEffect(() => {
     if (!recording) return undefined
     const started = Date.now()
@@ -82,111 +97,157 @@ const ChatInput = forwardRef(function ChatInput({
     return () => clearInterval(id)
   }, [recording])
 
-  // Auto-resize textarea
-  useEffect(() => {
+  // The box grows with its text up to six lines; while dictating it keeps the newest words in view.
+  useLayoutEffect(() => {
     const ta = textareaRef.current
     if (!ta) return
     ta.style.height = 'auto'
-    ta.style.height = Math.min(ta.scrollHeight, 120) + 'px'
-  }, [text])
+    ta.style.height = Math.min(ta.scrollHeight, MAX_BOX_PX) + 'px'
+    if (phaseRef.current !== 'idle') ta.scrollTop = ta.scrollHeight
+    if (!text && phase === 'idle') { if (wrapped) setWrapped(false) }
+    else if (!wrapped && (phase !== 'idle' || ta.scrollHeight > ONE_LINE_PX)) setWrapped(true)
+  }, [text, phase, wrapped])
 
   const handleAttachChange = useCallback((ready, isUploading) => {
     setAttachments(ready)
     setUploading(isUploading)
   }, [])
 
-  const handleSend = useCallback(() => {
-    const trimmed = text.trim()
-    if (!trimmed && attachments.length === 0) return false
-    if (uploading) return false
-
-    onSend(trimmed, attachments)
+  // Typed or dictated, a message is answered aloud once (ChatView: not while Live is on).
+  const sendText = (value) => {
+    const trimmed = String(value || '').trim()
+    const atts = attachmentsRef.current
+    if (!trimmed && atts.length === 0) return false
+    if (uploadingRef.current) return false
+    onSend(trimmed, atts, { spoken: true })
     setText('')
+    textRef.current = ''
     setAttachments([])
     attachRef.current?.clear()
-
-    // Reset textarea height
     if (textareaRef.current) textareaRef.current.style.height = 'auto'
     return true
-  }, [text, attachments, uploading, onSend])
+  }
+  const handleSend = () => sendText(textRef.current)
 
-  const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      handleSend()
-    }
+  // ── Mic (live dictation) ────────────────────────────────
+  const setLevel = (lvl) => micBtnRef.current?.style.setProperty('--lvl', lvl.toFixed(2))
+
+  const showMicError = (err) => {
+    console.error('[mic] error:', err)
+    const denied = err?.name === 'NotAllowedError' || /permission/i.test(err?.message || '')
+    const noDevice = err?.name === 'NotFoundError'
+    // transcribe() says in words what failed (session expired, speech service down, server
+    // unreachable, not the owner's voice); anything else gets the raw reason.
+    setMicError(
+      denied
+        ? 'Microphone blocked. Allow mic access for this site, then try again.'
+        : noDevice
+          ? 'No microphone found.'
+          : err?.userMessage || `Could not transcribe: ${err?.message || 'unknown error'}`
+    )
   }
 
-  // ── Mic (STT) ───────────────────────────────────────────
   const startMic = async ({ spoken = false } = {}) => {
     if (phaseRef.current !== 'idle') return
     const blocked = micBlocked?.()
     if (blocked) { setMicError(blocked); return }
     if (isSpeechBusy()) stopSpeech()
     setMicError('')
-    levelRef.current = 0
+    const base = textRef.current
+    const d = new Dictation({
+      onText: (words) => { if (dictRef.current === d) setText(joinWords(base, words)) },
+      onLevel: (lvl) => { if (dictRef.current === d) setLevel(lvl) },
+      onNotice: (line) => { if (dictRef.current === d) setMicError(line) },
+    })
+    dictRef.current = d
+    baseRef.current = base
+    sendOnStopRef.current = spoken
     setPhase('recording')
     try {
-      const transcribed = await startRecording(
-        (rms) => { levelRef.current = Math.min(1, rms * MIC_GAIN) },
-        { onStop: () => setPhase('transcribing') },
-      )
-      if (transcribed) {
-        // The globe's turn always goes at once; otherwise the auto-send setting decides.
-        // Sent at once, it is a spoken turn: the answer is read out.
-        const autoSend = spoken || localStorage.getItem('nandi_auto_send_stt') !== 'false'
-        if (autoSend) {
-          onSend(transcribed, attachmentsRef.current, { spoken: true })
-          attachRef.current?.clear()
-        } else {
-          setText(prev => prev ? `${prev} ${transcribed}` : transcribed)
-        }
-      }
+      await d.start()
     } catch (err) {
-      console.error('[mic] error:', err)
-      const denied =
-        err?.name === 'NotAllowedError' || /permission/i.test(err?.message || '')
-      const noDevice = err?.name === 'NotFoundError'
-
-      // transcribe() says in words what failed (session expired, speech
-      // service down, server unreachable, not the owner's voice); anything
-      // else gets the raw reason.
-      setMicError(
-        denied
-          ? 'Microphone blocked. Allow mic access for this site, then try again.'
-          : noDevice
-            ? 'No microphone found.'
-            : err?.userMessage || `Could not transcribe: ${err?.message || 'unknown error'}`
-      )
-    } finally {
-      levelRef.current = 0
-      setPhase('idle')
+      if (dictRef.current === d) {
+        dictRef.current = null
+        d.cancel()
+        setLevel(0)
+        setPhase('idle')
+        showMicError(err)
+      }
+      return
     }
+    // A forgotten mic stops by itself (its words wait in the box).
+    setTimeout(() => { if (dictRef.current === d && phaseRef.current === 'recording') micRef.current.stopMic() }, MAX_RECORD_MS)
   }
 
-  // Stop and transcribe. The recorder copes with a stop that arrives while
-  // the microphone is still opening (a quick tap of Space).
-  const stopMic = () => { if (phaseRef.current === 'recording') stopRecording() }
-  const cancelMic = () => { if (phaseRef.current === 'recording') cancelRecording() }
+  // Stop: the last words come back (a second or two), then they wait in the box, or go at once
+  // when asked (Enter while dictating, the desktop globe).
+  const stopMic = async ({ send = false } = {}) => {
+    const d = dictRef.current
+    if (phaseRef.current !== 'recording' || !d) return
+    if (send) sendOnStopRef.current = true
+    setPhase('transcribing')
+    let words = d.text
+    try {
+      words = await d.stop()
+    } catch (err) {
+      showMicError(err)
+    }
+    if (dictRef.current !== d) return                      // thrown away meanwhile
+    dictRef.current = null
+    setLevel(0)
+    const full = joinWords(baseRef.current, words)
+    setText(full)
+    textRef.current = full
+    setPhase('idle')
+    if (sendOnStopRef.current) sendText(full)
+    sendOnStopRef.current = false
+  }
+
+  const cancelMic = () => {
+    const d = dictRef.current
+    if (!d || phaseRef.current === 'idle') return
+    dictRef.current = null
+    d.cancel()
+    setLevel(0)
+    setText(baseRef.current)
+    sendOnStopRef.current = false
+    setPhase('idle')
+  }
+
   const toggleMic = (opts) => {
     if (phaseRef.current === 'idle') startMic(opts)
     else if (phaseRef.current === 'recording') stopMic()
   }
 
-  // Read by the parent (core click, hold Space, Esc) through the ref. A ref
-  // keeps the latest handlers, which close over the current state.
+  // Enter: sends; while dictating it stops first and sends what was said.
+  const sendNow = () => {
+    if (phaseRef.current === 'recording') { stopMic({ send: true }); return true }
+    if (phaseRef.current === 'transcribing') { sendOnStopRef.current = true; return true }
+    return handleSend()
+  }
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      sendNow()
+    }
+  }
+
+  // Read by the parent (core click, hold Space, Esc, Enter) through the ref. A ref keeps the
+  // latest handlers, which close over the current state.
   const micRef = useRef(null)
-  micRef.current = { startMic, stopMic, cancelMic, toggleMic, send: handleSend }
+  micRef.current = { startMic, stopMic, cancelMic, toggleMic, send: sendNow }
   useImperativeHandle(ref, () => ({
     focus: () => textareaRef.current?.focus(),
-    // A transcript waiting in the box (auto-send off) goes with Enter even
-    // though the focus is not in the box (ChatView's key handler calls this).
-    send: () => (phaseRef.current === 'idle' ? micRef.current.send() : false),
+    send: () => micRef.current.send(),
     toggleMic: (opts) => micRef.current.toggleMic(opts),
     startMic: (opts) => micRef.current.startMic(opts),
     stopMic: () => micRef.current.stopMic(),
     cancelMic: () => micRef.current.cancelMic(),
   }), [])
+
+  // Stop listening when the bar goes away.
+  useEffect(() => () => { dictRef.current?.cancel(); dictRef.current = null }, [])
 
   const handleChange = (e) => {
     // Typing while Nandi talks means you want to cut in.
@@ -196,7 +257,6 @@ const ChatInput = forwardRef(function ChatInput({
 
   const hasContent = text.trim().length > 0 || attachments.length > 0
   const showSend = hasContent && phase === 'idle'
-  const transcribing = phase === 'transcribing'
 
   return (
     <>
@@ -213,16 +273,16 @@ const ChatInput = forwardRef(function ChatInput({
         </div>
       )}
 
-      <div className={`chat-input-bar${recording ? ' chat-input-bar--listening' : ''}${transcribing ? ' chat-input-bar--busy' : ''}`}>
+      <div className={`chat-input-bar${tall ? ' chat-input-bar--tall' : ''}${recording ? ' chat-input-bar--listening' : ''}${transcribing ? ' chat-input-bar--busy' : ''}`}>
         <button
           ref={micBtnRef}
           className={`chat-input-bar__mic${recording ? ' chat-input-bar__mic--on' : ''}`}
-          title={recording ? 'Stop and send' : transcribing ? 'Transcribing…' : 'Talk (or hold Space)'}
-          aria-label={recording ? 'Stop recording' : 'Talk'}
+          title={recording ? 'Stop dictating (Enter sends)' : transcribing ? 'Writing the last words…' : `Dictate (or ${getSpaceMode() === 'tap' ? 'tap' : 'hold'} Space)`}
+          aria-label={recording ? 'Stop dictating' : 'Dictate'}
           aria-pressed={recording}
           onClick={(e) => {
             // After a mouse click the button gives the focus up, so a later Enter
-            // sends the transcript instead of clicking the mic again.
+            // sends the words instead of clicking the mic again.
             if (e.detail > 0) e.currentTarget.blur()
             toggleMic()
           }}
@@ -231,11 +291,11 @@ const ChatInput = forwardRef(function ChatInput({
           <IconMic />
         </button>
 
-        {/* Hidden, not unmounted, while the mic is on: what was typed stays. */}
+        {/* While dictating, the words appear here as you speak (read-only until you stop). */}
         <textarea
           ref={textareaRef}
           className="chat-input-bar__textarea"
-          placeholder="Talk, or type to Nandi"
+          placeholder={recording ? 'Listening… speak, then Enter to send' : transcribing ? 'Writing…' : 'Talk, or type to Nandi'}
           aria-label="Message Nandi"
           value={text}
           onChange={handleChange}
@@ -249,18 +309,17 @@ const ChatInput = forwardRef(function ChatInput({
             attachRef.current?.addFiles(namePasted(files))
           }}
           rows={1}
-          hidden={phase !== 'idle'}
+          readOnly={phase !== 'idle'}
         />
         {recording && (
-          <div className="chat-input-bar__rec" role="status" aria-label="Recording — press the mic again to send">
-            <MicWave levelRef={levelRef} active pulseRef={micBtnRef} className="chat-input-bar__wave" />
+          <div className="chat-input-bar__dict" role="status" aria-label="Dictating — Enter sends, Esc throws it away">
             <span className="chat-input-bar__time">{clock(elapsed)}</span>
-            <button className="chat-input-bar__icon-btn" title="Cancel (Esc)" aria-label="Cancel recording" onClick={cancelMic}>
+            <button className="chat-input-bar__icon-btn" title="Throw away (Esc)" aria-label="Cancel dictation" onClick={cancelMic}>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
             </button>
           </div>
         )}
-        {transcribing && <div className="chat-input-bar__rec chat-input-bar__rec--busy" role="status">Transcribing…</div>}
+        {transcribing && <div className="chat-input-bar__dict chat-input-bar__dict--busy" role="status">writing…</div>}
 
         {/* This device's camera, shared with Nandi (a live window on the stage). */}
         {camera && (

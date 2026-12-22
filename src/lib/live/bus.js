@@ -16,7 +16,8 @@
 
 import { liveData } from './types.js'
 
-const TRANSIENT = new Set(['level', 'meter', 'partial', 'state', 'answer', 'speed'])
+// 'dak' (spec L-016): an offer's outcome is for the page that drives Live now, never replayed to a page opened later
+const TRANSIENT = new Set(['level', 'meter', 'partial', 'state', 'answer', 'speed', 'dak'])
 
 export class LiveBus {
   constructor({ keep = 300, wallMs = () => Date.now(), onError = (e) => console.error('[live] bus listener failed:', e) } = {}) {

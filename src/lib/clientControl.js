@@ -20,6 +20,8 @@
 //    routines_changed         a routine was saved, run, switched off or deleted
 //    navigate / ui_set        the brain opens a part of the app or changes a setting
 //                             (screen__control, or POST /api/clients/{id}/control)
+//    window                   minimise / maximise / full screen / restore windows on the
+//                             stage: {what, do} (screen__control op=window; lib/stageWindows.js)
 //  Subscribe with onUiFrame(); answer with sendDisplay(). A frame is routed by its
 //  `action`; the few the brain sends with `type` instead are read the same way.
 //
@@ -88,8 +90,10 @@ const UI_ACTIONS = new Set([
   'devices', 'event', 'ui_snapshot', 'notification', 'notifications', 'tasks_changed',
   'routines_changed',
   'close_cards',   // "remove this image" — the brain's screen__close tool (ChatView resolves it)
+  'window',        // "make the video full screen", "minimise it" — screen__control op=window (Stage.windowDo)
   'navigate', 'ui_set',   // the brain driving this app (ChatView applies them)
   'talk_say', 'talk_cancel', 'talk_closed',   // talk mode (ChatView → lib/talk.js)
+  'dak_state', 'dak_offer',   // the owner's Dak: the bell's count, and an offer for Live (lib/dak.js)
   'show_secret',   // a key's value after his Allow tap: SecretCard, never a chat message
 ])
 const uiListeners = new Set()

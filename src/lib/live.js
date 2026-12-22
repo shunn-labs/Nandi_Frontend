@@ -192,7 +192,8 @@ export async function testLiveKeys() {
  *   channel        () → a BroadcastChannel-like { postMessage, onmessage, close }, or null
  *   locks          navigator.locks (a page that follows waits on the lock to see the driver go)
  *
- * Returns { getState, subscribe, onLevel, onAnswer, start, stop, resume, wake, sleep, cancelAll, needsYou, echoCheck, dispose }.
+ * Returns { getState, subscribe, onLevel, onAnswer, onDak, start, stop, resume, wake, sleep, cancelAll, needsYou, offer,
+ * echoCheck, dispose }.
  */
 export function createLiveClient({
   brain = null, createEngine = loadBrowserEngine, audioAllowed = browserAudioAllowed, channel = browserChannel,
@@ -210,6 +211,7 @@ export function createLiveClient({
   const subs = new Set()
   const levelSubs = new Set()
   const answerSubs = new Set()
+  const dakSubs = new Set()
   /** What the brain wrote for a task, to the page's Answer card: once per task id. */
   const answered = new Set()
   function toAnswerSubs(msg) {
@@ -220,6 +222,16 @@ export function createLiveClient({
     if (answered.size > 50) answered.delete(answered.values().next().value)
     for (const fn of [...answerSubs]) {
       try { fn({ id, text, asked: asText(msg.asked) }) } catch (err) { console.error('[live] answer listener failed:', err) }
+    }
+  }
+
+  /** An offer's outcome (spec L-016): { offer_id, outcome: shown | later | no_answer | action_yes, item_id? }. */
+  function toDakSubs(msg) {
+    const ev = { offer_id: asText(msg.offer_id), outcome: asText(msg.outcome) }
+    if (!ev.offer_id || !ev.outcome) return
+    if (msg.item_id != null) ev.item_id = asText(msg.item_id)
+    for (const fn of [...dakSubs]) {
+      try { fn(ev) } catch (err) { console.error('[live] dak listener failed:', err) }
     }
   }
 
@@ -319,6 +331,10 @@ export function createLiveClient({
       if (role === 'driver') post({ t: 'msg', msg })
       return
     }
+    if (msg.kind === 'dak') {                         // an offer's outcome: for this page only (it took the offer)
+      toDakSubs(msg)
+      return
+    }
     let next = liveReduce(state, msg)
     if (msg.type === 'hello_ok' && next.on) next = { ...next, conn: 'open' }
     set(next)
@@ -398,6 +414,24 @@ export function createLiveClient({
     onAnswer(fn) {
       answerSubs.add(fn)
       return () => { answerSubs.delete(fn) }
+    },
+    /** How the brain's Dak offers ended (spec L-016): fn({ offer_id, outcome, item_id? }). */
+    onDak(fn) {
+      dakSubs.add(fn)
+      return () => { dakSubs.delete(fn) }
+    },
+    /**
+     * The brain's Dak offer (a dak_offer frame, spec L-016), to Live on this page → true when Live took it
+     * (its outcome comes through onDak). False: not this page's Live (off, starting, another page drives it,
+     * asleep, an older pack or voice server): the page answers "no_answer".
+     */
+    async offer(o) {
+      if (role !== 'driver' || !engine || typeof engine.offer !== 'function') return false
+      try {
+        return !!(await engine.offer(o))
+      } catch {
+        return false
+      }
     },
     /** The Live button, on (or the tap after a reload): the mic, the speech detector, the keys, then listening. */
     start() {
