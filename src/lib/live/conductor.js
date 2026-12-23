@@ -84,8 +84,11 @@
 //      began before the card came up, or a bare "haan" to something else Nandi has just said;
 //    the brain's own words are said (`say`), and when it asked something back (`about`) the next line is for
 //      that card. "changed": his words replaced the card, and run as the new command;
+//    what he goes on saying just after a card closed ("yes, I allow it" … "you can proceed") goes to the door
+//      with that card's id: the brain uses it up when it says the same once more, else it is an ordinary line;
 //    asleep on that device, Live wakes for the question without a chime, and goes back to sleep without a word
-//      card_sleep_s after that is over, unless he has gone on talking to Nandi.
+//      card_sleep_s after that is over, unless he has gone on talking to Nandi. Awake only for that, it takes
+//      no Dak offer.
 //
 //  Injected (README.md): voice { speaking, overlaps, textsBetween, lastText,
 //  stop, say(text, signal), clip(key, signal) }, judge { lastError,
@@ -116,6 +119,8 @@ const LISTEN_MAX_S = 120
 const TALK_ON_S = 10
 /** The brain keeps a question's turn this much longer than the time to answer: not said by then, it is dropped. */
 const ASK_SPARE_S = 8
+/** A sentence that begins this soon after a card closed may be the rest of his answer to it. */
+const CARD_DONE_S = 6
 
 /** Voice ID's timings for a pack older than v8 (spec L-011). */
 export const VOICE_ID_DEFAULTS = Object.freeze({ followS: 20, refuseEveryS: 60, minSpeechS: 1.0 })
@@ -258,6 +263,8 @@ export class Conductor {
     this.cardAsk = null
     /** The card he was asked about last, while his answer is waited for: { id, words, from, until, listenS } (null = none). */
     this.cardAsked = null
+    /** The card that closed last: { id, from (its question began, or it came up), at } (null = none, or his words replaced it). */
+    this.cardDone = null
     /** Awake only to ask about a card: { at } = when that was last under way (null = awake for him). */
     this.cardWake = null
     /** This line's voice for the door: { verdict, score, via } (null: no voice ID here, or not checked). */
@@ -658,7 +665,7 @@ export class Conductor {
     // a bare "haan" too: the brain's voice door decides (only his voice approves there)
     if (!forced && this.doorAnswerable(text, now, line) && (named || !this.cardKnown(line) || !this.nodsElsewhere(line))) {
       // spec L-017: the brain may need a second to read it; should it say "not about a card", Haiku's answer is there
-      if (this.earlyJudge == null && !stop && this.cardKnown(line) && this.rules.wordCount(text) > DOOR_ALONE_WORDS) {
+      if (this.earlyJudge == null && !stop && this.cardLine(line) && this.rules.wordCount(text) > DOOR_ALONE_WORDS) {
         this.startEarly(line, named, now)
       }
       const r = await this.askDoor(text, line.lang, this.heardVoice, signal, line)
@@ -760,7 +767,7 @@ export class Conductor {
     if (this.rules.isPresence(text) || this.rules.isBusyOn(text) || this.rules.isNotForYou(text)) return false
     if (this.mode === LiveMode.BUSY && (!named || this.rules.isBusyOff(text))) return false
     if (this.lastIgnored != null && this.rules.isWasForYou(text)) return false
-    if (this.doorAnswerable(text, now, line) && !(this.cardKnown(line) && this.rules.wordCount(text) > DOOR_ALONE_WORDS)) return false
+    if (this.doorAnswerable(text, now, line) && !(this.cardLine(line) && this.rules.wordCount(text) > DOOR_ALONE_WORDS)) return false
     if (!named && (this.rules.isFiller(text) || (this.mode === LiveMode.IDLE && this.rules.wordCount(text) < 2))) return false
     return true
   }
@@ -1042,7 +1049,7 @@ export class Conductor {
     const id = card != null && typeof card === 'object' ? String(card.id ?? '').slice(0, 80) : ''
     if (id !== '') {
       if (open) this.cardOpened(id, title, card)
-      else this.cardClosed(id)
+      else this.cardClosed(id, card.outcome)
       return
     }
     this.cardOpen = !!open                                       // spec L-013: a short line may answer it
@@ -1070,11 +1077,13 @@ export class Conductor {
   }
 
   /** Answered or gone, here or on any other screen: nothing more is asked about it. */
-  cardClosed(id) {
+  cardClosed(id, outcome = '') {
     this.cardsGone.add(id)
     if (this.cardsGone.size > 50) this.cardsGone.delete(this.cardsGone.values().next().value)
     const c = this.cards.get(id)
     this.cards.delete(id)
+    if (outcome === 'changed') this.cardDone = null              // what he goes on saying belongs to his new command
+    else if (c != null) this.cardDone = { id, from: this.cardAsked?.id === id ? this.cardAsked.from : c.at, at: this.clock() }
     if (this.cardAsk != null && this.cardAsk.id === id) this.cardAsk = null
     if (this.cardAsked != null && this.cardAsked.id === id) {
       const over = this.voice.speaking && LiveRules.norm(this.voice.lastText()) === this.cardAsked.words
@@ -1128,6 +1137,17 @@ export class Conductor {
     return false
   }
 
+  /** He went on talking just after a card closed, and no other card waits: this may be the rest of his answer. */
+  cardJust(line) {
+    const d = this.cardDone
+    return d != null && line != null && line.started >= d.from && line.started <= d.at + CARD_DONE_S && !this.cardKnown(line)
+  }
+
+  /** A line the brain may have to read for a card, open or just closed. */
+  cardLine(line) {
+    return this.cardKnown(line) || this.cardJust(line)
+  }
+
   /** This sentence began after a card's question did, and that card is still open. */
   cardAnswer(line) {
     const a = this.cardAsked
@@ -1162,11 +1182,11 @@ export class Conductor {
   /**
    * The brain's Dak offer (a dak_offer frame, from the page): said at his next quiet moment, then his answer.
    * o = { offer_id, text, headlines: [{ id, text, then }], more, wait_s }. → false when this Live cannot take
-   * it (an older pack, asleep, nothing to say): the page answers "no_answer" at once. A newer offer replaces one
-   * still open.
+   * it (an older pack, asleep, awake only for a card, nothing to say): the page answers "no_answer" at once, and
+   * the brain offers it at the next wake. A newer offer replaces one still open.
    */
   offer(o) {
-    if (this.dakPack == null || this.asleep || o == null || typeof o !== 'object') return false
+    if (this.dakPack == null || this.asleep || this.cardWake != null || o == null || typeof o !== 'object') return false
     const id = String(o.offer_id ?? '').trim().slice(0, 80)
     const text = String(o.text ?? '').trim().slice(0, 300)
     if (!id || !text) return false
@@ -1305,7 +1325,7 @@ export class Conductor {
   doorAnswerable(text, now, line = null) {
     if (!this.doorReady) return false
     const words = this.rules.wordCount(text)
-    if (this.cardKnown(line)) return words <= this.door.cardMaxWords
+    if (this.cardLine(line)) return words <= this.door.cardMaxWords
     if (words > this.door.answerMaxWords) return false
     return this.cardOpen || now < this.doorAskUntil ||
       (this.cards.size === 0 && this.tasks.openTasks().some(t => t.status === 'needs_you'))
@@ -1319,7 +1339,7 @@ export class Conductor {
     this.thinking++                                              // no report starts meanwhile
     let r = null
     try {
-      const card = this.cardAnswer(line) ? this.cardAsked.id : ''
+      const card = this.cardAnswer(line) ? this.cardAsked.id : this.cardJust(line) ? this.cardDone.id : ''
       r = await guard(this.tasks.control(text, lang === 'en' ? 'en' : 'hi', speaker, signal, card), signal)
     } catch (e) {
       if (isCancel(e)) throw e
@@ -1328,7 +1348,7 @@ export class Conductor {
       this.thinking--
     }
     if (r == null) return null
-    if (r.card != null && r.card.id) this.cardClosed(r.card.id)
+    if (r.card != null && r.card.id) this.cardClosed(r.card.id, r.card.outcome)
     return r.status !== 'none' || (r.card != null && r.card.outcome === 'changed') ? r : null
   }
 

@@ -278,6 +278,59 @@ test('new_words_that_replaced_the_card_run_as_the_command', () => runTest(async 
   }
 }))
 
+/** He says yes to p1 (the page closes the card too), and goes on `gap` seconds later. */
+async function goesOn(r, words, gap = 1.5) {
+  await asked(r)
+  await r.c.handle(r.at('yes I allow it'))
+  await r.pass(0.25)
+  r.c.needsYou('', false, { id: 'p1', outcome: 'accept' })
+  r.clock.advance(gap)
+  await r.c.handle(r.at(words))
+}
+
+test('the_rest_of_his_sentence_is_for_the_card_he_has_just_answered', () => runTest(async (s) => {
+  const again = v('nandi', 'quick_command', 0.95, '', 'Send Rahul a WhatsApp saying you are running late (confirmed)')
+  const r = rig(s, f => (f.words === 'yes I allow it' ? DONE : { status: 'answered', say: '' }), { verdicts: () => again })
+  await goesOn(r, 'you can proceed')
+  await s.runCurrent()
+  assert.deepEqual(r.b.door.calls.map(f => [f.words, f.card]), [['yes I allow it', 'p1'], ['you can proceed', 'p1']])
+  assert.deepEqual(r.m.voice.said, [ASK, DONE.say], 'nothing more is said')
+  assert.equal(r.b.tl.tasks.length, 0, 'and it is no second command')
+  assert.equal(last(lines(r.c)).what, 'door: answered')
+}))
+
+test('a_new_command_just_after_his_answer_runs', () => runTest(async (s) => {
+  const words = 'turn off the lights in the hall'
+  const r = rig(s, f => (f.words === 'yes I allow it' ? DONE : null), { verdicts: verdictMap([[words, v('nandi', 'quick_command', 0.95, 'Okay.', 'Turn off the hall lights')]]) })
+  await goesOn(r, words)
+  await s.runCurrent()
+  assert.equal(r.b.door.calls.length, 2, 'the brain had no use for it')
+  assert.deepEqual(r.b.tl.tasks.map(t => t.text), ['Turn off the hall lights'])
+  assert.equal(r.m.judge.calls.filter(c => c.line === words).length, 1, 'Haiku started beside the door, once')
+  r.clock.advance(20)
+  await r.c.handle(r.at(words))
+  assert.equal(r.b.door.calls.length, 2, 'later the door is not asked any more')
+}))
+
+test('after_words_that_replaced_a_card_nothing_is_for_that_card', () => runTest(async (s) => {
+  const r = rig(s, () => ({ status: 'none', card: { id: 'p1', outcome: 'changed' } }),
+    { verdicts: () => v('nandi', 'quick_command', 0.95, 'Okay.', 'Tell Priya instead') })
+  await asked(r)
+  await r.c.handle(r.at('no, tell Priya instead'))
+  await s.runCurrent()
+  r.clock.advance(1.5)
+  await r.c.handle(r.at('that I am late'))
+  assert.equal(r.b.door.calls.length, 1)
+}))
+
+test('with_another_card_open_the_brain_decides_which_one_he_means', () => runTest(async (s) => {
+  const r = rig(s, f => (f.words === 'yes I allow it' ? DONE : { status: 'answered', say: '' }))
+  r.c.needsYou('Send the photo to Priya', true, { id: 'p2' })
+  await goesOn(r, 'you can proceed')
+  assert.deepEqual(r.b.door.calls.map(f => f.card), ['p1', ''])
+  assert.equal(r.c.cards.size, 1)
+}))
+
 test('a_line_too_short_to_know_his_voice_goes_to_the_door_as_that', () => runTest(async (s) => {
   const ask = { status: 'refused', say: 'Say it in one full sentence, please.', about: 'p1', listenS: 20 }
   const r = rig(s, () => ask, { voices: { haan: { verdict: 'short', score: 0.2 } } })
@@ -342,6 +395,15 @@ test('woken_for_a_card_and_he_goes_on_talking_it_stays_awake', () => runTest(asy
   await r.c.handle(r.at('and what is the time'))
   await r.pass(60)
   assert.deepEqual(r.slept, [])
+}))
+
+test('awake_only_for_a_card_it_takes_no_dak_offer', () => runTest(async (s) => {
+  const offer = { offer_id: 'o1', text: 'I have something for you.', headlines: [], wait_s: 60 }
+  const r = woken(s, () => DONE)
+  await asked(r)
+  assert.equal(r.c.offer(offer), false, 'he did not wake it')
+  r.c.wake('word')
+  assert.equal(r.c.offer(offer), true, 'now he did')
 }))
 
 test('an_ordinary_wake_never_sleeps_by_itself', () => runTest(async (s) => {
