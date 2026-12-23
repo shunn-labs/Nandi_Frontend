@@ -723,10 +723,14 @@ export class LiveEngine {
     return !!(s && s.ready && s.conductor && s.conductor.offer(o))
   }
 
-  /** An Allow/Ask card opened on this screen (the running task waits for you), or was answered (it runs on). */
-  needsYou(title, open = true) {
+  /**
+   * A card that waits for you came up on this screen, or closed. card (spec L-017, a brain with Munshi): { id }, and
+   * with the brain's question for this device { id, say, listen_s }: Live asks it, and wakes for that if it is asleep.
+   */
+  async needsYou(title, open = true, card = null) {
+    if (open && card && card.say && this.asleep) await this.wake('card')
     const c = this.session && this.session.conductor
-    if (c) c.needsYou(title, open)
+    if (c) c.needsYou(title, open, card)
     else if (open) this.taskList.needsYou(title)
     else this.taskList.answered()
   }

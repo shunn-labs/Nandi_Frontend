@@ -1,8 +1,8 @@
-import React, { memo, useEffect, useState } from 'react'
+import React, { memo, useEffect, useState, useSyncExternalStore } from 'react'
 import {
   cardEnd, cardPhase, cardTone, duration, progressLine, shownCards, sourceLabel, stepStopping, waitingPrompt,
 } from '../lib/work.js'
-import { voiceHint } from '../lib/messages.js'
+import { answerRow, munshiView } from '../lib/munshiView.js'
 import './WorkStack.css'
 
 // While a card is up the stack redraws this often (timers, folding away).
@@ -30,8 +30,8 @@ const TICK_MS = 250
  *   prompts     the screen's prompt messages: a task waiting on an open card says so
  *   activities  the screen's job cards (MCP progress lines) for a running step's latest line
  *   live        the Live client (lib/live.js) or null: Live's own waiting commands, the spoken
- *               answer of a finished Live task, and "say allow" while Live is awake and hands
- *               spoken answers to the brain (its state's `door`)
+ *               answer of a finished Live task, and, with a brain without Munshi, "say allow" while
+ *               Live is awake and hands spoken answers to the brain (its state's `door`)
  *   onStop(requestId, stepId?)
  *   onShown(bool)  cards are up (ChatView moves the globe aside)
  */
@@ -151,12 +151,7 @@ export const WorkCard = memo(function WorkCard({ card, now = Date.now(), onStop,
         <p className="wcard__thinking"><span className="wcard__dots" aria-hidden="true"><i /><i /><i /></span>Thinking</p>
       )}
 
-      {waitingOn && !still && (
-        <p className="wcard__needs" role="status">
-          <span className="wcard__needs-dot" aria-hidden="true" />
-          {voice ? `Needs your OK · ${voiceHint(waitingOn)}` : 'Needs your OK on the card'}
-        </p>
-      )}
+      {waitingOn && !still && <Needs msg={waitingOn} voice={voice} />}
 
       {!running && (
         <footer className={`wcard__end wcard__end--${tone}`} aria-live="polite">
@@ -167,6 +162,17 @@ export const WorkCard = memo(function WorkCard({ card, now = Date.now(), onStop,
     </article>
   )
 })
+
+/** The open card this task waits on: how to answer it, or what Munshi is doing about it right now. */
+function Needs({ msg, voice }) {
+  const view = useSyncExternalStore(munshiView.subscribe, munshiView.get)
+  return (
+    <p className="wcard__needs" role="status">
+      <span className="wcard__needs-dot" aria-hidden="true" />
+      {voice || view.on ? `Needs you · ${answerRow(msg, view).text}` : 'Needs your OK on the card'}
+    </p>
+  )
+}
 
 function DockLine({ card, now, onStop, needs = false }) {
   const tone = cardTone(card)

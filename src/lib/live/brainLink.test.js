@@ -561,11 +561,18 @@ test('door: nothing is sent to a brain without it; with it, the words go over th
   assert.deepEqual(r, {
     type: 'control_result', requestId: f.request_id, status: 'stopped', sayKey: 'stopped', sayArgs: { what: 'Send Rahul a WhatsApp' },
     lang: 'en', card: null, stopped: [{ requestId: 'live-9-2', stepId: '', title: 'Send Rahul a WhatsApp' }], cancelLive: ['live-9-3'],
-    options: [],
+    options: [], say: '', about: '', listenS: 0,
   })
   assert.equal(server.requestCount, 2, 'no new connection for the door')
   await l.control({ words: 'stop' })
   assert.equal('speaker' in b.of('control')[1].o, false, 'no voice ID here: no speaker is sent')
+  assert.equal('card' in b.of('control')[1].o, false, 'he was not asked about a card')
+
+  // spec L-017: the card he was asked about goes along; the brain's own words, and what it asked back, come back
+  b.door = () => ({ status: 'ask', say: 'Which Rahul: Sharma or Verma?', about: 'p-7', listen_s: 20, lang: 'en', card: null })
+  const back = await l.control({ words: 'send it to him', lang: 'en', card: 'p-7' })
+  assert.equal(b.of('control')[2].o.card, 'p-7')
+  assert.deepEqual([back.status, back.say, back.about, back.listenS, back.card], ['ask', 'Which Rahul: Sharma or Verma?', 'p-7', 20, null])
 })
 
 test('door: answered at once while a task runs on the same connection; the task never sees the answer', async () => {

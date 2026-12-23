@@ -199,6 +199,10 @@ test("the panel's buttons go to the server; its messages come back unchanged", a
   await settle()
   const calls = r.server.json('call')
   assert.deepEqual(calls.slice(-3).map(c => [c.method, c.args]), [['cancelAll', []], ['needsYou', ['Allow: send WhatsApp?', true]], ['echoCheck', []]])
+  const card = { id: 'p1', say: 'Shall I tell Rahul?', lang: 'en', listen_s: 20 }                    // spec L-017
+  r.engine.needsYou('Send to Rahul', true, card)
+  await settle()
+  assert.deepEqual(r.server.json('call').at(-1).args, ['Send to Rahul', true, card])
   ws.recv({ t: 'result', id: calls.at(-1).id, value: { text: 'Echo: +4 dB over the room' } })
   assert.deepEqual(await echo, { text: 'Echo: +4 dB over the room' })
 

@@ -62,7 +62,8 @@ export function Toggle({ value, onChange, label, disabled = false }) {
  *
  * `theme` (accent) and `scheme` (light / dark) are owned by ChatView too: the menu, the command palette and the T key
  * change it as well. So is `ambientDelay`: ChatView's idle timer reads it. And `talkLinger`: how long
- * the conversation box at the top right stays once everything is quiet (lib/talkBox.js).
+ * the conversation box at the top right stays once everything is quiet (lib/talkBox.js). And `askCards`:
+ * with Live off, may Nandi ask about a card aloud here and listen for the answer (lib/munshi.js).
  *
  * `focus` = 'live': the Live button opened Settings because a key is missing (the Live section scrolls into view).
  *
@@ -89,6 +90,8 @@ export default function SettingsPanel({
   onAmbientDelayChange,
   talkLinger,
   onTalkLingerChange,
+  askCards,
+  onAskCardsChange,
   focus = '',
   live = null,
 }) {
@@ -200,6 +203,18 @@ export default function SettingsPanel({
               <span className="settings-row__label">Notification sound</span>
               <Toggle value={chime} onChange={onChimeChange} />
             </div>
+            {onAskCardsChange && (
+              <div className="settings-row">
+                <span className="settings-row__label">
+                  Ask about cards aloud
+                  <span className="settings-row__hint">
+                    With Live off: when Nandi needs your answer, it says what the card is about and listens for a moment.
+                    Off: the card comes up in silence, and its mic button still takes a spoken answer. Live always asks.
+                  </span>
+                </span>
+                <Toggle value={askCards} onChange={onAskCardsChange} label="Ask about cards aloud" />
+              </div>
+            )}
             <div className="settings-row">
               <label className="settings-row__label" htmlFor="settings-space-mode">
                 Space key

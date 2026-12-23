@@ -97,9 +97,10 @@ export const ChatProtocol = {
   /**
    * His words for the brain's voice door (spec L-013), cut to the brain's limits. speaker: the voice ID's
    * { verdict, score, via } for this line, or null where Live has no voice ID (the brain then refuses an
-   * approval: only his voice approves). tasks: Live's own open tasks, [{ id, text, status }].
+   * approval: only his voice approves). tasks: Live's own open tasks, [{ id, text, status }]. card: the card
+   * he was just asked about here (spec L-017; '' = none).
    */
-  control(requestId, words, lang, speaker, tasks, clientId, deviceName) {
+  control(requestId, words, lang, speaker, tasks, clientId, deviceName, card = '') {
     const o = {
       type: 'control', request_id: requestId, words: String(words ?? '').slice(0, 500), lang: lang || '',
       live_tasks: (tasks || []).slice(0, 20).map(t => ({ id: String(t.id), text: String(t.text ?? '').slice(0, 300),
@@ -107,6 +108,7 @@ export const ChatProtocol = {
       client_id: clientId, device_name: deviceName,
     }
     if (speaker) o.speaker = speaker
+    if (card) o.card = String(card).slice(0, 80)
     return JSON.stringify(o)
   },
 
@@ -149,6 +151,10 @@ export const ChatProtocol = {
           sayArgs: isObject(o.say_args) ? o.say_args : {},
           lang: str(o, 'lang'),
           card: isObject(o.card) ? { id: str(o.card, 'id'), outcome: str(o.card, 'outcome') } : null,
+          // spec L-017, a brain with Munshi: its line in words; the card it asked something back about, and for how long to listen
+          say: str(o, 'say').slice(0, 400),
+          about: str(o, 'about').slice(0, 80),
+          listenS: Number(o.listen_s) > 0 ? Number(o.listen_s) : 0,
           stopped: arr(o, 'stopped').filter(isObject)
             .map(x => ({ requestId: str(x, 'request_id'), stepId: str(x, 'step_id'), title: str(x, 'title') })),
           cancelLive: arr(o, 'cancel_live').map(asText).filter(x => x !== ''),
@@ -546,7 +552,7 @@ export class BrainLink {
    * the parsed control_result. Null when the brain has no door (an older brain), can't be reached, or
    * gives no answer within door_s (connection included): Live then goes on as before. Nothing is resent.
    */
-  async control({ words, lang = '', speaker = null, tasks = [] }, signal) {
+  async control({ words, lang = '', speaker = null, tasks = [], card = '' }, signal) {
     if (!this.canControl) return null
     const id = `live-door-${Math.round(this.clock() * 1000)}-${++this.controls}`
     const answer = deferred()
@@ -561,7 +567,7 @@ export class BrainLink {
           return null                                            // LinkDown / LinkRefused: nothing was sent
         }
         try {
-          if (!s.send(ChatProtocol.control(id, words, lang, speaker, tasks, this.clientId, this.deviceName), this.clock())) return null
+          if (!s.send(ChatProtocol.control(id, words, lang, speaker, tasks, this.clientId, this.deviceName, card), this.clock())) return null
           return await guard(answer.promise, sig)
         } finally {
           this.done()

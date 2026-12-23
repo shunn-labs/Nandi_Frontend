@@ -164,7 +164,8 @@ export function wavBlob(samples, rate = MIC_RATE) {
   return new Blob([head.buffer, bytes], { type: 'audio/wav' })
 }
 
-function joinFrames(frames) {
+/** 10 ms frames, one after another, as one stretch of samples. */
+export function joinFrames(frames) {
   let n = 0
   for (const f of frames) n += f.length
   const out = new Int16Array(n)

@@ -58,6 +58,8 @@ export function promptMessage(f) {
     answers: ANSWER_KINDS.has(asText(f.answers)) ? asText(f.answers) : '',
     canChange: f.can_change === true,
     ref: asText(f.ref),
+    // A key card this brain also opens by voice, when voice ID is sure it is him (Brain: manager/munshi).
+    byVoice: f.by_voice === true,
   }
 }
 
@@ -196,12 +198,19 @@ export function activityLine(a) {
 }
 
 /**
- * How to answer a card with words (the brain's card door, manager/voice_door.py): said to Nandi or
- * typed in the chat, on any of his devices. A card that shows a secret is answered by a tap only.
- * A card his words can change says so ("· or say what to change": a new card then comes).
+ * How to answer a card with words, said to Nandi or typed in the chat, on any of his devices.
+ * `munshi`: the brain's card manager (manager/munshi) understands his own words and asks back when it is
+ * not sure, so there is nothing to learn by heart. An older brain wants the fixed ones, and says so.
+ * A card that shows a secret is answered by a tap, or (`byVoice`) by a sentence long enough to know his
+ * voice. A card his words can change says so (a new card then comes).
  */
-export function voiceHint(msg) {
-  const how = msg.answers || answersOf(msg)
+export function voiceHint(msg, munshi = false) {
+  const how = answerKind(msg)
+  if (munshi) {
+    if (how === 'tap' && msg.byVoice) return 'Say it in a full sentence, so I know your voice, or tap'
+    if (how === 'text') return 'Say or type your answer'
+    if (how !== 'tap') return msg.canChange ? 'Answer in your own words, say what to change, or tap' : 'Answer in your own words, or tap'
+  }
   const change = msg.canChange ? ' · or say what to change' : ''
   switch (how) {
     case 'tap': return 'Tap to answer: this one is not answered by voice'
@@ -212,6 +221,9 @@ export function voiceHint(msg) {
     default: return `Answer in the box, or say it${change}`
   }
 }
+
+/** How a card is answered: allow | yesno | pick | steps | text | tap. */
+export const answerKind = (msg) => msg.answers || answersOf(msg)
 
 /** The answer kind from the card's shape, for a frame from a brain that does not send `answers`. */
 function answersOf(msg) {
