@@ -155,7 +155,7 @@ test('another page drives Live: this one follows, sees what it hears, and its St
 
   const calls = []
   const needsYou = ra.engine.needsYou.bind(ra.engine)
-  ra.engine.needsYou = (title, open) => { calls.push(['needs_you', title, open]); needsYou(title, open) }
+  ra.engine.needsYou = (title, open, card) => { calls.push(['needs_you', title, open, ...(card ? [card] : [])]); needsYou(title, open, card) }
   const cancelAll = ra.engine.cancelAll.bind(ra.engine)
   ra.engine.cancelAll = () => { calls.push(['cancel_all']); cancelAll() }
   b.client.needsYou('Allow the camera?', true)
@@ -163,6 +163,12 @@ test('another page drives Live: this one follows, sees what it hears, and its St
   await settle()
   assert.deepEqual(calls, [['needs_you', 'Allow the camera?', true], ['cancel_all']])
   assert.equal(b.client.getState().control, false, 'control stays with page A')
+  calls.length = 0
+  b.client.needsYou('Send to Rahul', true, { id: 'p1', say: 'Shall I tell Rahul?', lang: 'en', listen_s: 20, more: 'dropped' })   // spec L-017
+  b.client.needsYou('', false, { id: 'p1', outcome: 'accept' })
+  await settle()
+  assert.deepEqual(calls, [['needs_you', 'Send to Rahul', true, { id: 'p1', say: 'Shall I tell Rahul?', lang: 'en', listen_s: 20 }],
+    ['needs_you', '', false, { id: 'p1', outcome: 'accept' }]])
 
   b.client.stop()                                                // Off on the following page stops Live on page A
   await settle()

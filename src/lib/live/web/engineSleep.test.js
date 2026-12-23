@@ -106,6 +106,35 @@ test('the Wake button: nothing kept to replay, the chime at once; pressed again 
   assert.equal(r.of('line').at(-1).to, 'nandi')
 })
 
+test('asleep, and the brain asks about a card here (spec L-017): it wakes, asks without a chime, and sleeps again when that is over', async () => {
+  const r = await asleep()
+  r.engine.needsYou('Send to Rahul on WhatsApp', true, { id: 'p1' })
+  await r.feed(1)
+  assert.equal(r.state.asleep, true, 'a card alone does not wake it')
+  r.engine.needsYou('Send to Rahul on WhatsApp', true, { id: 'p1', say: 'Shall I tell Rahul you are late?', lang: 'en', listen_s: 20 })
+  await r.feed(1.5)
+  assert.deepEqual([r.state.asleep, r.of('sleep').at(-1).reason], [false, 'card'])
+  assert.deepEqual(r.of('said').map(m => m.text), ['Shall I tell Rahul you are late?'])
+  assert.deepEqual(r.speakers[0].played, [VOICE], 'the question, no chime')
+  await r.feed(3)
+  r.engine.needsYou('', false, { id: 'p1', outcome: 'accept' })     // tapped on the screen
+  await r.feed(6)
+  assert.equal(r.state.asleep, false)
+  await r.feed(4)
+  assert.deepEqual([r.state.asleep, r.of('sleep').at(-1).reason], [true, 'card'])
+  assert.deepEqual(r.speakers[0].played, [VOICE], 'and no goodnight')
+  assert.deepEqual(r.errors, [])
+})
+
+test('a card that closes while Live is waking for it is not asked about', async () => {
+  const r = await asleep()
+  r.engine.needsYou('Send to Rahul', true, { id: 'p1' })
+  r.engine.needsYou('Send to Rahul', true, { id: 'p1', say: 'Shall I tell Rahul?', lang: 'en', listen_s: 20 })
+  r.engine.needsYou('', false, { id: 'p1', outcome: 'accept' })
+  await r.feed(4)
+  assert.deepEqual(r.of('said'), [])
+})
+
 test('"Nandi, so jao": asleep at once with the saved goodnight and the sleep chime; then nothing is sent', async () => {
   const r = await awake()
   await r.say('Nandi, so jao.')

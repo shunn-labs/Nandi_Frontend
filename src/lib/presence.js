@@ -36,6 +36,11 @@
 //  listens), listening or speaking. Only the page that drives Live says so. The brain offers what waits in
 //  the owner's Dak (spec L-016) to ONE awake Live, and its wake referee knows a conversation runs here.
 //
+//  `asks` (Brain: manager/munshi): this page can say a card's question now and hear the answer. Live does it
+//  while it runs here; with Live off the page itself does (lib/munshi.js), when his setting allows it, the
+//  microphone is allowed and the page may play sound. The brain asks on ONE device, and never on one that
+//  says false here.
+//
 //  An older brain ignores all of it: unknown register fields, unknown frame type.
 //  Nothing here may throw into the socket: a failure is logged once, then skipped.
 // ═══════════════════════════════════════════════════════════
@@ -49,9 +54,10 @@ import { isDesktop, windowState, onWindowState } from './desktop.js'
 const SPEAK_FIRST = false
 
 // 'dak': this screen shows the owner's Dak (the bell and the box, lib/dak.js) and hands the brain's offers to Live
-const FEATURES = ['presence', 'speak_flag', 'talk', 'wake_claim', 'dak']
+// 'munshi': it asks about a card aloud when the brain tells it to (prompt_ask), and never by itself
+const FEATURES = ['presence', 'speak_flag', 'talk', 'wake_claim', 'dak', 'munshi']
 // A change in one of these sends a frame. Never last_input_s on its own.
-const TRIGGERS = ['visible', 'focused', 'app_front', 'voice', 'can_speak', 'can_listen', 'speak_on', 'listen_on', 'dnd']
+const TRIGGERS = ['visible', 'focused', 'app_front', 'voice', 'can_speak', 'can_listen', 'asks', 'speak_on', 'listen_on', 'dnd']
 const DEBOUNCE_MS = 2000
 const IDLE_MS = 60000
 // Input events arrive in bursts (a scroll, a sentence typed): look again at
@@ -131,8 +137,8 @@ export function registerFields() {
 // ── the presence frame ───────────────────────────────────────────────────
 
 let sender = null                                   // frame → true when it went out (clientControl's sendDisplay)
-// What the voice UI last said (setPresence); listen_on and dnd matter in talk mode only.
-const app = { voice: 'off', can_listen: false, hold: false, listen_on: false, dnd: false }
+// What the voice UI last said (setPresence); listen_on matters in talk mode only.
+const app = { voice: 'off', can_listen: false, hold: false, listen_on: false, dnd: false, asks: false, live_asks: false }
 let talkOn = false                                  // the brain switched talk mode on for this socket
 let lastInputAt = 0                                 // the last real input, ms; 0 = none since the page loaded
 let lastCheckAt = 0
@@ -180,6 +186,8 @@ function current() {
     can_speak: talkOn ? playable
       : SPEAK_FIRST && playable && !app.hold && (isDesktop || userActive() === true),
     can_listen: app.can_listen,
+    // A page nobody has touched yet may not play sound; the desktop app always may.
+    asks: app.live_asks || (app.asks && playable && !app.dnd && (isDesktop || userActive() !== false)),
   }
   if (talkOn) {
     now.speak_on = SPEAK_FIRST
@@ -211,9 +219,10 @@ function check() {
   const hid = sent.visible === true && !now.visible
   const mute = sent.can_speak === true && !now.can_speak
   const deaf = !now.visible && sent.can_listen === true && !now.can_listen
-  // Talk mode: a switch turned off, or Do Not Disturb on, goes at once too, so no
-  // talk is sent here meanwhile.
-  const off = (sent.speak_on === true && now.speak_on === false) || (sent.listen_on === true && now.listen_on === false)
+  // It can no longer ask about a card, a switch turned off, or Do Not Disturb on (the last two in
+  // talk mode): at once too, so the brain does not pick this screen meanwhile.
+  const off = (sent.asks === true && !now.asks)
+    || (sent.speak_on === true && now.speak_on === false) || (sent.listen_on === true && now.listen_on === false)
     || (sent.dnd === false && now.dnd === true)
   if (hid || mute || deaf || off) {
     sendNow()
@@ -238,9 +247,11 @@ export function sendPresence() {
 
 /**
  * What the voice UI knows: { voice: 'off'|'asleep'|'listening'|'speaking', can_listen: bool,
- * hold: bool, listen_on: bool, dnd: bool }. `hold`: a voice conversation here is awake (or
- * answering), so an alert chosen for this screen to speak would only wait: can_speak is
- * false meanwhile (not in talk mode). listen_on / dnd: see the header (talk mode only).
+ * hold: bool, listen_on: bool, dnd: bool, asks: bool, live_asks: bool }. `hold`: a voice
+ * conversation here is awake (or answering), so an alert chosen for this screen to speak would only
+ * wait: can_speak is false meanwhile (not in talk mode). listen_on / dnd: see the header (talk mode
+ * only). `live_asks`: Live runs on this page and can ask about a card (asleep too: it wakes for it);
+ * `asks`: with Live off, his setting and the microphone let the page itself do it.
  */
 export function setPresence(patch) {
   guard(() => {
@@ -249,6 +260,8 @@ export function setPresence(patch) {
     if (typeof patch?.hold === 'boolean') app.hold = patch.hold
     if (typeof patch?.listen_on === 'boolean') app.listen_on = patch.listen_on
     if (typeof patch?.dnd === 'boolean') app.dnd = patch.dnd
+    if (typeof patch?.asks === 'boolean') app.asks = patch.asks
+    if (typeof patch?.live_asks === 'boolean') app.live_asks = patch.live_asks
     check()
   })
 }

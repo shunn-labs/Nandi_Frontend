@@ -255,6 +255,12 @@ export function parsePack(input) {
          */
         doorS: dblOr(bt, 'door_s', 'brain.timing.', 3),
         doorFollowS: dblOr(bt, 'door_follow_s', 'brain.timing.', 20),
+        /**
+         * v14, cards asked aloud (spec L-017): the quiet a card's question waits for, and how long after it is
+         * over a Live that woke only to ask it goes back to sleep.
+         */
+        cardQuietS: dblOr(bt, 'card_quiet_s', 'brain.timing.', 0.5),
+        cardSleepS: dblOr(bt, 'card_sleep_s', 'brain.timing.', 8),
       },
       /**
        * Pack v10 (spec L-013), the voice door: what Nandi says after the brain acted on his words (by the
@@ -301,6 +307,8 @@ function voiceDoorOf(b) {
   }
   return {
     answerMaxWords: int(d, 'answer_max_words', 'brain.voice_door.'),
+    /** v14 (spec L-017): the longest line about a card the brain asks about itself (it reads whole sentences). */
+    cardMaxWords: intOr(d, 'card_max_words', 'brain.voice_door.', 40),
     noTargetWords: new Set(list(d, 'no_target_words', 'brain.voice_door.')),
     lines,
   }

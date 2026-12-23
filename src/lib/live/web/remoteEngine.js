@@ -520,8 +520,11 @@ export class RemoteEngine {
     this.call('cancelAll').catch(e => this.onError(e))
   }
 
-  needsYou(title, open = true) {
-    this.call('needsYou', [String(title || '').slice(0, 200), !!open]).catch(e => this.onError(e))
+  /** card (spec L-017): { id, say?, listen_s?, outcome? }; an older voice server ignores it. */
+  needsYou(title, open = true, card = null) {
+    const args = [String(title || '').slice(0, 200), !!open]
+    if (card) args.push(card)
+    this.call('needsYou', args).catch(e => this.onError(e))
   }
 
   /**

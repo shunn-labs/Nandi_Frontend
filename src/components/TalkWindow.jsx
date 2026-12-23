@@ -25,7 +25,7 @@ const PROMPT_STATUS = {
  * time (lib/talkBox.js), and the next command opens a fresh one. The globe stays where it is and
  * what he is saying right now shows above the typing box (Captions.jsx LiveWords), not here.
  *
- * It reads its data from a small store ChatView writes (createTalkStore), so ChatView's other
+ * It reads its data from a small store ChatView writes (lib/store.js), so ChatView's other
  * changes do not re-render it for every step or tick. The store holds:
  *   turns        lib/turns.js boxTurns (newest first)
  *   prompts, activities, voice, onStop     for the cards (as WorkStack passes them)
@@ -139,22 +139,4 @@ function plain(text) {
   return String(text || '')
     .split('\n').filter(l => !/^\s*\|/.test(l) && !/^\s*[-:| ]+$/.test(l)).join(' ')
     .replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`>]+/g, '').replace(/\s+/g, ' ').trim()
-}
-
-/** A tiny store for the box's data: ChatView writes it, the box reads it. */
-export function createTalkStore(initial) {
-  let value = initial
-  const subs = new Set()
-  return {
-    get: () => value,
-    set: (v) => {
-      if (v === value) return
-      value = v
-      for (const fn of [...subs]) fn()
-    },
-    subscribe: (fn) => {
-      subs.add(fn)
-      return () => { subs.delete(fn) }
-    },
-  }
 }

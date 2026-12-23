@@ -809,11 +809,32 @@ body {
 .prompt-card__field small { color: var(--text-muted); }
 .activity-card__progress { width: 100%; height: 4px; margin-top: 6px; accent-color: var(--cyan); }
 .prompt-card__outcome { margin-top: 10px; font-size: 0.85rem; color: var(--text-secondary); }
-/* With Live awake: what to say to answer it. */
+/* How to answer it with words, and what Nandi is doing about it right now (AnswerRow.jsx). */
 .prompt-card__voice {
-  display: flex; align-items: center; gap: 6px; margin-top: 8px;
-  font-size: 0.8rem; color: var(--cyan);
+  display: flex; align-items: center; gap: 8px; margin-top: 10px;
+  font-size: 0.8rem; line-height: 1.35; color: var(--cyan);
 }
+.prompt-card__voice > svg { flex: none; }
+.prompt-card__how { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.prompt-card__said { color: var(--text-secondary); quotes: '“' '”'; }
+.prompt-card__mic {
+  flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  border: 1px solid var(--cyan-dim); border-radius: 50%; background: transparent; color: inherit; cursor: pointer;
+  transition: background var(--transition), border-color var(--transition);
+}
+.prompt-card__mic:hover { background: var(--bg-hover); border-color: var(--cyan); }
+.prompt-card__mic:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.prompt-card__voice--listening { color: var(--text-primary); }
+.prompt-card__voice--listening .prompt-card__mic {
+  border-color: var(--cyan); background: var(--cyan); color: var(--on-cyan);
+  animation: prompt-mic 1.8s ease-in-out infinite;
+}
+@keyframes prompt-mic {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(var(--acc-rgb), 0.45); }
+  50% { box-shadow: 0 0 0 6px rgba(var(--acc-rgb), 0); }
+}
+@media (pointer: coarse) { .prompt-card__mic { width: 40px; height: 40px; } }
+@media (prefers-reduced-motion: reduce) { .prompt-card__voice--listening .prompt-card__mic { animation: none; } }
 /* Answered by his voice (the brain's voice door): the outcome arrives with a small flourish. */
 .prompt-card__outcome--voice { color: var(--text-primary); animation: prompt-voice 0.6s ease-out both; }
 .prompt-card__by { color: var(--cyan); font-weight: 500; }

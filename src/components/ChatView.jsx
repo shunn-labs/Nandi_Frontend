@@ -20,25 +20,34 @@ import NotificationCard from './NotificationCard.jsx'
 import DakBox from './DakBox.jsx'
 import ActivityCard, { applyActivity } from './ActivityCard.jsx'
 import WorkStack from './WorkStack.jsx'
-import TalkWindow, { createTalkStore } from './TalkWindow.jsx'
+import TalkWindow from './TalkWindow.jsx'
 import LivePopup from './desktop/LivePopup.jsx'
 import useVisionBoxes from '../hooks/useVisionBoxes.js'
 import useStageItems, { isLiveBox } from '../hooks/useStageItems.js'
 import { WINDOW_DO, pickWindows } from '../lib/stageWindows.js'
 import { loadRecentConversation, loadRecentLines } from '../lib/conversationApi.js'
-import { getAmbientDelay, setAmbientDelay, getTalkLinger, setTalkLinger, getSpaceMode, normalizeUiControl } from '../lib/uiPrefs.js'
+import {
+  getAmbientDelay, setAmbientDelay, getTalkLinger, setTalkLinger, getAskCards, setAskCards, getSpaceMode, normalizeUiControl,
+} from '../lib/uiPrefs.js'
 import {
   ensureConnection,
   onAuthFailure,
   onConnectionChange,
   onMessage,
+  sendLine,
   sendMessage,
 } from '../lib/wsAdapter.js'
 import { speak } from '../lib/ttsPlayer.js'
 import { stopSpeech, isSpeechBusy, onClipTalking } from '../lib/speechBus.js'
 import { playChime } from '../lib/chime.js'
-import { onUiFrame, sendDisplay, serverHas } from '../lib/clientControl.js'
+import { onServerFeatures, onUiFrame, sendDisplay, serverHas } from '../lib/clientControl.js'
 import { createTalkClient } from '../lib/talk.js'
+import { createMunshi } from '../lib/munshi.js'
+import { munshiView } from '../lib/munshiView.js'
+import { createEars } from '../lib/oneLine.js'
+import { hearLine } from '../lib/audioRecorder.js'
+import { watchPermission } from '../lib/mediaPermission.js'
+import { createStore } from '../lib/store.js'
 import { createLiveClient } from '../lib/live.js'
 import { liveVoice, setPresence } from '../lib/presence.js'
 import { anyRunning, foldWithBox, historyCards, initialWork, markAsked, runningCards, workLine, workReduce } from '../lib/work.js'
@@ -138,6 +147,12 @@ const AnswerCard = memo(function AnswerCard({ msg }) {
 // Live was on in this tab: a reload follows it again (lib/live.js).
 const LIVE_KEY = 'nandi_live_on'
 
+/** This page can open a microphone at all (a browser gives one only to a secure page). */
+const hasMic = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
+
+/** A reply from the brain's Munshi to a line for a card: her words about it, or used up / refused. */
+const aboutCard = (data) => !!data.card || data.status === 'duplicate' || data.status === 'refused'
+
 const isTyping = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)
 
 /**
@@ -182,7 +197,7 @@ export default function ChatView({ onLogout }) {
   // What the box shows, for TalkWindow to read (lib/talkBox.js; filled in further down).
   const talkStoreRef = useRef(null)
   if (!talkStoreRef.current) {
-    talkStoreRef.current = createTalkStore({ turns: [], prompts: [], activities: [], coreState: 'idle' })
+    talkStoreRef.current = createStore({ turns: [], prompts: [], activities: [], coreState: 'idle' })
   }
   const [consoleOpen, setConsoleOpen] = useState(false)
   const [consoleTab, setConsoleTab] = useState('transcript')
@@ -265,6 +280,7 @@ export default function ChatView({ onLogout }) {
   const setMicPhase = useCallback((phase) => {
     micPhaseRef.current = phase
     setMicPhaseState(phase)
+    if (phase !== 'idle') munshiRef.current?.stop()        // he dictates: that is his answer, or something else
   }, [])
 
   const toast = useCallback((title, body = '', tone, action) => {
@@ -348,6 +364,7 @@ export default function ChatView({ onLogout }) {
     let lastError = ''
     let lastNotice = ''
     const off = client.subscribe((st) => {
+      if (st.on && !liveOnRef.current) munshiRef.current?.stop()       // Live asks about the cards now
       liveOnRef.current = st.on
       if (!st.on) {
         try { sessionStorage.removeItem(LIVE_KEY) } catch { /* storage blocked */ }
@@ -363,8 +380,9 @@ export default function ChatView({ onLogout }) {
       if (st.on && st.notice !== lastNotice && noticeToShow(st.notice)) toast('Live', st.notice)
       lastNotice = st.on ? st.notice : ''
       const listening = st.on && st.conn === 'open' && st.listening
-      // The brain hears whether Live is awake here (spec L-016: it offers his Dak to an awake Live).
-      setPresence({ voice: liveVoice(st) })
+      // The brain hears whether Live is awake here (spec L-016: it offers his Dak to an awake Live), and
+      // that Live can ask about a card here, asleep too: it wakes for it (spec L-017).
+      setPresence({ voice: liveVoice(st), live_asks: liveVoice(st) !== 'off' })
       // Live went off before an offer it took was answered (Live on the voice server may not say so).
       if (!st.on && dakOfferRef.current) {
         sendDisplay({ type: 'dak_offer_result', offer_id: dakOfferRef.current, outcome: 'no_answer' })
@@ -420,7 +438,7 @@ export default function ChatView({ onLogout }) {
   }, [liveUi.tap])
 
   // ── Speaking ───────────────────────────────────────────
-  // onDone(outcome): optional, told how the line ended ('ended' = said to the
+  // onDone(outcome, info): optional, told how the line ended ('ended' = said to the
   // end; see ttsPlayer) — also when a newer line cut it off.
   // options.onStart(): when the first sound plays (talk mode reports `speaking` then).
   const say = useCallback((text, onDone, { onStart } = {}) => {
@@ -433,12 +451,12 @@ export default function ChatView({ onLogout }) {
     speak(
       text,
       (vol) => { if (sayTokenRef.current === token) voiceLevelRef.current = Math.min(1, vol * 4) },
-      (outcome) => {
+      (outcome, info) => {
         if (sayTokenRef.current === token) {        // not when a newer reply took over
           voiceLevelRef.current = 0
           setTtsSpeaking(false)
         }
-        try { onDone?.(outcome) } catch (err) { console.warn('[tts] after-speech step failed:', err) }
+        try { onDone?.(outcome, info) } catch (err) { console.warn('[tts] after-speech step failed:', err) }
       },
       { onBlocked: () => toast('Sound is blocked', 'Click anywhere on the page once so Nandi can speak.'), onStart },
     )
@@ -470,6 +488,62 @@ export default function ChatView({ onLogout }) {
   useEffect(() => () => talkRef.current?.dispose(), [])
   // Whatever kept this screen busy just ended: a waiting talk starts now, not on its next look.
   useEffect(() => { talkRef.current?.poke() }, [ttsSpeaking, micPhase])
+
+  // ── Munshi: a card asked aloud, Live off (lib/munshi.js) ─
+  // The brain's card manager picks one device to ask about a card (`prompt_ask`). With Live on, Live says
+  // the line and hears the answer (needsYou, further down). With Live off this page does: it says the
+  // line, opens the mic for his next sentence and sends that as a spoken chat line that names the card.
+  const [munshiOn, setMunshiOn] = useState(() => serverHas('munshi'))     // the brain has it
+  useEffect(() => {
+    const read = () => setMunshiOn(serverHas('munshi'))
+    read()
+    return onServerFeatures(read)
+  }, [])
+  const [askCards, setAskCardsState] = useState(getAskCards)
+  const [micAllowed, setMicAllowed] = useState('unknown')
+  useEffect(() => watchPermission('microphone', setMicAllowed), [])
+  // Only with a microphone he has allowed: a card must never bring up the browser's own question.
+  const canAsk = askCards && hasMic() && (micAllowed === 'granted' || micAllowed === 'unknown')
+  const canAskRef = useRef(canAsk)
+  canAskRef.current = canAsk
+  const [asking, setAsking] = useState({ id: '', phase: '', hearing: false, note: '', say: '' })
+  const munshiRef = useRef(null)
+  if (!munshiRef.current) {
+    munshiRef.current = createMunshi({
+      speak: (text, { onEnd }) => {
+        setCaption(c => ({ key: Date.now(), echo: c?.echo, text, short: true }))
+        sayRef.current(text, onEnd)
+        return { stop: () => stopSpeech() }
+      },
+      // The mic and the speech detector are Live's, loaded for the first card (then kept).
+      ears: createEars({
+        openMic: opts => import('../lib/live/web/mic.js').then(m => m.openMic(opts)),
+        loadVad: () => import('../lib/live/web/browserDeps.js').then(m => m.browserDeps().loadVad()),
+        hearLine,
+        deaf: isSpeechBusy,
+      }),
+      send: (words, { card, heard }) => sendLine(words, {
+        mode: 'voice', card, lang: heard?.lang || '', ...(heard?.voice ? { speaker: { ...heard.voice, via: 'stt' } } : {}),
+      }),
+      isBusy: () => isSpeechBusy() || micPhaseRef.current !== 'idle',
+      blocked: () => (liveOnRef.current ? 'live' : canAskRef.current ? '' : 'off'),
+      onState: setAsking,
+    })
+  }
+  useEffect(() => () => munshiRef.current?.dispose(), [])
+  // She has just stopped talking, or he has just finished dictating: a waiting question goes now.
+  useEffect(() => { munshiRef.current?.poke() }, [speaking, micPhase])
+  // The brain asks here only while this page can (lib/presence.js); Live on answers for itself (above).
+  useEffect(() => setPresence({ asks: canAsk && !liveUi.on }), [canAsk, liveUi.on])
+  // The mic button on a card: listen for his answer now, or stop listening.
+  const listenToCard = useCallback((id, seconds) => {
+    stopSpeech()
+    munshiRef.current.listenNow(id, seconds)
+  }, [])
+  // What every open card shows about it (components/AnswerRow.jsx).
+  useLayoutEffect(() => {
+    munshiView.set({ on: munshiOn, canListen: hasMic() && !liveUi.on, ...asking, listen: listenToCard })
+  }, [munshiOn, liveUi.on, asking, listenToCard])
 
   // Nandi's clips playing on this screen (speak tool) count as her talking.
   useEffect(() => onClipTalking(setClipSpeaking), [])
@@ -508,6 +582,33 @@ export default function ChatView({ onLogout }) {
       // placeholder still waiting. A frame that names a request is never
       // redirected to another one.
       const requestId = data.request_id || [...timers.keys()].pop()
+
+      // His spoken answer to a card, heard here with Live off (lib/munshi.js).
+      const munshi = munshiRef.current
+      if (munshi.owns(requestId)) {
+        if (data.type === 'response' && aboutCard(data)) {
+          const line = stripEmotionTag(asText(data.speech) || asText(data.response_text)).trim()
+          const got = munshi.reply(requestId, {
+            say: line, listenS: Number(data.listen_s) || 0, quiet: data.status === 'duplicate' || data.status === 'refused',
+          })
+          if (got?.used) {
+            setMessages(prev => [...prev, { role: 'user', text: got.text, ts: Date.now(), voice: true },
+              { role: 'ai', id: `answer-${requestId}`, text: line, ts: Date.now(), fromServer: true, errors: [], spoken: line }])
+            setCaption({ key: Date.now(), echo: got.text, text: line, short: true })
+          }
+          return
+        }
+        // Not an answer after all: the brain runs his words as a new message, and this is its first frame.
+        showTurnRef.current(munshi.taken(requestId), requestId, { spoken: true, voice: true })
+      }
+
+      // The same answer heard twice, or used up otherwise: nothing to show or say.
+      if (data.status === 'duplicate') {
+        clearReplyTimer(requestId)
+        spokenTurnsRef.current.delete(requestId)
+        setMessages(prev => prev.filter(m => !(m.thinking && m.requestId === requestId)))
+        return
+      }
 
       // Progress: the server is still on it. Show what it is doing and restart
       // that request's timeout.
@@ -578,7 +679,11 @@ export default function ChatView({ onLogout }) {
       // Read out when it answers a message from the bar (typed or dictated) or the core; a
       // message from elsewhere (a card's button, a routine) gets its answer in text.
       const spokenTurn = spokenTurnsRef.current.delete(requestId)
-      if (spokenTurn && spoken.trim()) say(spoken)
+      if (!spokenTurn || !spoken.trim()) return
+      // He typed an answer to a card and Munshi asks something back: said here, and then he may just say it.
+      const again = Number(data.listen_s) > 0 && !!data.card
+        && munshi.ask({ id: data.card, say: spoken, listen_s: data.listen_s })
+      if (!again) say(spoken)
     })
 
     ensureConnection()
@@ -677,8 +782,17 @@ export default function ChatView({ onLogout }) {
         break
       case 'prompt':
         setMessages(prev => (prev.some(m => m.role === 'prompt' && m.id === f.id) ? prev : insertCard(prev, promptMessage(f))))
-        // Live's task waits for this card: Live says once that it needs his OK.
-        if (liveOnRef.current) liveRef.current.needsYou(asText(f.title) || asText(f.message), true)
+        // Live's task waits for this card: Live says once that it needs his OK. (With Munshi it does not: what
+        // to say comes with `prompt_ask`, and Live hears of the open cards further down, by their ids.)
+        if (liveOnRef.current && !serverHas('munshi')) liveRef.current.needsYou(asText(f.title) || asText(f.message), true)
+        break
+      case 'prompt_ask':
+        // The brain wants this device, and no other, to ask about a card and hear the answer.
+        if (liveOnRef.current) {
+          const id = asText(f.id)
+          liveRef.current.needsYou(liveCardsRef.current.get(id) || '', true,
+            { id, say: asText(f.say), lang: asText(f.lang), listen_s: Number(f.listen_s) || 0 })
+        } else munshiRef.current.ask(f)
         break
       case 'show_secret': {
         const it = secretItem(f)
@@ -690,7 +804,8 @@ export default function ChatView({ onLogout }) {
         // outcome 'changed': his words redo it (a new card comes) or his new request replaced it.
         setMessages(prev => prev.map(m => (m.role === 'prompt' && m.id === f.id
           ? { ...m, status: asText(f.outcome) || 'closed', by: asText(f.by) } : m)))
-        if (liveOnRef.current) liveRef.current.needsYou('', false)
+        munshiRef.current.closed(asText(f.id))
+        if (liveOnRef.current && !serverHas('munshi')) liveRef.current.needsYou('', false)
         break
       case 'prompt_invalid':
         setMessages(prev => prev.map(m => (m.role === 'prompt' && m.id === f.id ? { ...m, status: 'invalid' } : m)))
@@ -824,6 +939,7 @@ export default function ChatView({ onLogout }) {
   }), [armReplyTimer, toast, closeCards])
 
   const handlePromptAnswer = useCallback((id, action, content) => {
+    if (munshiRef.current.current()?.id === id) munshiRef.current.stop()       // he tapped it: nothing more to ask
     const sent = sendDisplay({ type: 'prompt_answer', id, action, content: content || {} })
     setMessages(prev => prev.map(m => (m.role === 'prompt' && m.id === id ? { ...m, status: sent ? 'sent' : 'not sent' } : m)))
   }, [])
@@ -840,9 +956,29 @@ export default function ChatView({ onLogout }) {
   }, [])
 
   // ── Sending ────────────────────────────────────────────
-  // `spoken`: its reply is read out (the bar sends every message so: typed or dictated).
+  // A message of his on the screen, with the placeholder its answer will replace. `spoken`: that answer is
+  // read out (the bar sends every message so: typed or dictated). `voice`: he said it to a card's open mic.
+  const showTurn = useCallback((text, requestId, { attachments = [], spoken = false, voice = false } = {}) => {
+    if (spoken && requestId) {
+      const turns = spokenTurnsRef.current
+      turns.add(requestId)
+      while (turns.size > 20) turns.delete(turns.values().next().value)   // answers that never came
+    }
+    setMessages(prev => [
+      ...prev,
+      { role: 'user', text: text || '(file attachment)', ts: Date.now(), voice,
+        attachments: attachments.length > 0 ? attachments : undefined },
+      { role: 'ai', text: '', thinking: true, requestId, progress: '', ts: Date.now() },
+    ])
+    setCaption({ key: Date.now(), echo: text || 'Sent a file', text: '', short: true })
+    armReplyTimer(requestId)
+  }, [armReplyTimer])
+  const showTurnRef = useRef(null)
+  showTurnRef.current = (text, requestId, options) => { newTurn(); showTurn(text, requestId, options) }
+
   const handleSend = useCallback((text, attachments, { spoken = false } = {}) => {
     if (!text && attachments.length === 0) return
+    munshiRef.current.stop()                       // whatever a card was being asked: he writes instead
     stopSpeech()
     setAmbient(false)
     newTurn()
@@ -850,28 +986,13 @@ export default function ChatView({ onLogout }) {
     // Sent first, because the placeholder needs the request id that the
     // server's progress frames and answer will quote back.
     const { status, requestId } = sendMessage(text, attachments)
-    if (spoken && requestId) {
-      const turns = spokenTurnsRef.current
-      turns.add(requestId)
-      while (turns.size > 20) turns.delete(turns.values().next().value)   // answers that never came
-    }
-
-    setMessages(prev => [
-      ...prev,
-      { role: 'user', text: text || '(file attachment)', ts: Date.now(),
-        attachments: attachments.length > 0 ? attachments : undefined },
-      { role: 'ai', text: '', thinking: true, requestId, progress: '', ts: Date.now() },
-    ])
-    setCaption({ key: Date.now(), echo: text || 'Sent a file', text: '', short: true })
-
-    if (status === 'offline') {
-      // Nothing is going to reconnect by itself, so say so now rather than
-      // showing a placeholder that can never resolve.
-      failPending(requestId, 'Not connected — your message was not sent. Sign in again and retry.')
-      return
-    }
-    armReplyTimer(requestId)
-  }, [armReplyTimer, failPending, newTurn])
+    showTurn(text, requestId, { attachments, spoken })
+    if (status !== 'offline') return
+    // Nothing is going to reconnect by itself, so say so now rather than
+    // showing a placeholder that can never resolve.
+    clearReplyTimer(requestId)
+    failPending(requestId, 'Not connected — your message was not sent. Sign in again and retry.')
+  }, [clearReplyTimer, failPending, newTurn, showTurn])
 
   // "Change something…" on a plan card is an ordinary chat message: the brain
   // makes a new plan, sends a new card and closes the old one.
@@ -983,6 +1104,10 @@ export default function ChatView({ onLogout }) {
 
   const changeAmbientDelay = useCallback((seconds) => setAmbientDelayState(setAmbientDelay(seconds)), [])
   const changeTalkLinger = useCallback((seconds) => setTalkLingerState(setTalkLinger(seconds)), [])
+  const changeAskCards = useCallback((on) => {
+    setAskCardsState(setAskCards(on))
+    if (!on) munshiRef.current.stop()
+  }, [])
 
   const setTheme = useCallback((key) => setThemeState(applyTheme(key)), [])
   const setScheme = useCallback((key) => setSchemeState(applyScheme(key)), [])
@@ -1267,6 +1392,7 @@ export default function ChatView({ onLogout }) {
   // keeps whatever calm state it would otherwise show.
   const coreState = !connected ? 'offline'
     : speaking || liveUi.speaking ? 'speaking'
+    : asking.phase === 'listening' || asking.phase === 'thinking' ? asking.phase        // his answer to a card
     : promptOpen ? 'needs'
     : runningJob || workRunning ? 'working'
     : micPhase === 'transcribing' || pending ? 'thinking'
@@ -1438,6 +1564,8 @@ export default function ChatView({ onLogout }) {
     if (action === 'sleep') { liveRef.current.sleep('tap'); return }
     if (action === 'none') return
     if (isSpeechBusy()) { stopSpeech(); return }
+    // Listening for his answer to a card: the tap ends that.
+    if (['listening', 'thinking'].includes(munshiRef.current.current()?.phase)) { munshiRef.current.stop(); return }
     chatInputRef.current?.toggleMic(isDesktop ? { spoken: true } : undefined)
   }, [])
   // The docked globe is a button. After a mouse click it gives the focus up,
@@ -1530,6 +1658,8 @@ export default function ChatView({ onLogout }) {
         // A window full screen by voice: Esc leaves that first.
         if (stageRef.current?.leaveFull()) return
         if (e.shiftKey) { k.stopAllJobs(); return }
+        // A card is being asked aloud: neither said to its end nor listened for (the card stays).
+        if (munshiRef.current.current()) { munshiRef.current.stop(); return }
         if (k.speaking || isSpeechBusy()) { stopSpeech(); return }
         const now = performance.now()
         if (now - lastEscRef.current < DOUBLE_ESC_MS) { k.clearStage(); lastEscRef.current = 0; return }
@@ -1537,6 +1667,9 @@ export default function ChatView({ onLogout }) {
         stageRef.current?.closeTop()
         return
       }
+      // He starts typing while the page listens for his answer to a card: he answers that way.
+      if (isTyping(document.activeElement) && !mod && !e.altKey && e.key.length === 1
+        && munshiRef.current.current()?.phase === 'listening') munshiRef.current.stop()
       if (isTyping(document.activeElement) || mod || e.altKey) return
       if (e.key === '/') { e.preventDefault(); chatInputRef.current?.focus(); return }
       if (e.key === 'o' || e.key === 'O') { stageRef.current?.autoArrange(); return }
@@ -1647,6 +1780,29 @@ export default function ChatView({ onLogout }) {
   // A brain that sends task cards (work.known) shows them instead of the old job pill.
   const jobStrip = work.known ? null : <JobStrip job={runningJob} pending={pending ? pending.progress : null} onStop={handleStopTask} />
   const openPrompts = useMemo(() => messages.filter(isOpenPrompt), [messages])
+  // With Munshi, Live is told of every open card by its id (those from before it was on, or from a
+  // reconnect, too) and when one is gone; what to say about one comes with `prompt_ask`.
+  const liveCardsRef = useRef(new Map())            // id → its title, as Live was told
+  const liveHears = munshiOn && liveUi.on && liveUi.listening
+  useEffect(() => {
+    const told = liveCardsRef.current
+    if (!liveHears) { told.clear(); return }
+    const open = new Set(openPrompts.map(p => p.id))
+    for (const id of [...told.keys()]) {
+      if (open.has(id)) continue
+      told.delete(id)
+      liveRef.current.needsYou('', false, { id, outcome: messages.find(m => m.role === 'prompt' && m.id === id)?.status || '' })
+    }
+    for (const p of openPrompts) {
+      if (told.has(p.id)) continue
+      told.set(p.id, p.title || p.message)
+      liveRef.current.needsYou(told.get(p.id), true, { id: p.id })
+    }
+  }, [openPrompts, messages, liveHears])
+  // The card being asked here is gone (closed while this screen was disconnected, or its time ran out).
+  useEffect(() => {
+    if (asking.id && messages.some(m => m.role === 'prompt' && m.id === asking.id && !isOpenPrompt(m))) munshiRef.current.closed(asking.id)
+  }, [asking.id, messages])
   const workStack = (placement) => (
     <WorkStack work={work} prompts={openPrompts} activities={activities} live={liveUi.on ? liveRef.current : null}
       placement={placement} onStop={handleWorkStop} onShown={setWorkUp} />
@@ -1774,6 +1930,8 @@ export default function ChatView({ onLogout }) {
           onAmbientDelayChange={changeAmbientDelay}
           talkLinger={talkLinger}
           onTalkLingerChange={changeTalkLinger}
+          askCards={askCards}
+          onAskCardsChange={changeAskCards}
           live={liveRef.current}
         />
       )}

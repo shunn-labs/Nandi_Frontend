@@ -6,48 +6,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parsePack } from './pack.js'
 import { HeardLine } from './types.js'
-import { Clock, FakeLink, brainMode, heard, lines, makeConductor, pack, packText, runTest, v, verdictMap } from './test/testRig.js'
+import { Clock, brainMode, doorMode, gate, heard, lines, makeConductor, pack, packText, runTest, running, said, v, verdictMap } from './test/testRig.js'
 
 const last = xs => xs[xs.length - 1]
 const make = (s, clock = new Clock(), verdicts = () => null) => makeConductor(s, clock, verdicts)
-
-const NONE = { status: 'none', sayKey: '', sayArgs: {}, lang: 'en', card: null, stopped: [], cancelLive: [], options: [] }
-
-/** The brain's voice door, by hand: answers(frame) → what the brain did (null = "none"); every frame is kept. */
-class DoorLink extends FakeLink {
-  constructor(answers = () => null) {
-    super()
-    this.canControl = true
-    this.answers = answers
-    this.calls = []
-  }
-
-  async control(frame) {
-    this.calls.push(frame)
-    const a = this.answers(frame)
-    return { type: 'control_result', requestId: `live-door-${this.calls.length}`, ...NONE, ...(a || {}) }
-  }
-}
-
-/** Brain mode with the door; `answers` as in DoorLink. */
-function doorMode(s, m, clock, answers) {
-  const b = brainMode(s, m, clock)
-  b.door = new DoorLink(answers)
-  b.tl.setLink(b.door)
-  b.link = b.door
-  return b
-}
-
-function running(tl, text = 'Send Rahul a WhatsApp: running late') {
-  const t = tl.add(text, text, 'en', { holdS: 0 })
-  t.status = 'running'
-  tl.current = t
-  return t
-}
-
-/** A line with a second of audio (voice ID checks it), and the voice server's check by hand. */
-const said = (text, at = 1000) => new HeardLine(text, 'en', at - 1, at, 200, new Int16Array(16000))
-const gate = (verdicts = {}) => ({ async check(line) { return verdicts[line.text] ?? { verdict: 'owner', score: 0.71 } } })
 
 const stoppedWhatsApp = id => ({ status: 'stopped', sayKey: 'stopped', sayArgs: { what: 'Send Rahul a WhatsApp: running late' },
   stopped: [{ requestId: id, stepId: '', title: 'Send Rahul a WhatsApp: running late' }] })

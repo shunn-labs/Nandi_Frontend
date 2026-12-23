@@ -217,15 +217,23 @@ const STT_MESSAGES = {
 function recordingName(type) {
   if (/ogg/.test(type)) return 'recording.ogg'
   if (/mp4|aac|m4a/.test(type)) return 'recording.m4a'
+  if (/wav/.test(type)) return 'recording.wav'
   return 'recording.webm'
 }
 
+/** The recording's words, '' when nothing was said (see hearLine). */
+export async function transcribe(blob, options) {
+  return (await hearLine(blob, options)).text
+}
+
 /**
- * The recording's words, '' when nothing was said. Throws (with `userMessage`)
- * when it fails, or when the voice is not the owner's (status 403).
+ * What was said in a recording, and whose voice it was: { text, lang, voice }. text '' when nothing
+ * was said; voice is the server's voice ID, { verdict: 'owner'|'short'|'unknown', score }, or null
+ * when it did not check. Throws (with `userMessage`) when it fails, or when the voice is not the
+ * owner's (status 403).
  *   options.micLabel  the microphone's name (its track label), for the voice check
  */
-export async function transcribe(blob, { micLabel = '' } = {}) {
+export async function hearLine(blob, { micLabel = '' } = {}) {
   if (!localStorage.getItem('user_token')) {
     throw Object.assign(new Error('Not signed in'), { userMessage: 'Sign in to use the microphone.' })
   }
@@ -252,5 +260,9 @@ export async function transcribe(blob, { micLabel = '' } = {}) {
   }
 
   const data = await res.json()
-  return typeof data.text === 'string' ? data.text.trim() : ''
+  return {
+    text: typeof data.text === 'string' ? data.text.trim() : '',
+    lang: typeof data.language === 'string' ? data.language : '',
+    voice: data.voice && typeof data.voice.verdict === 'string' ? data.voice : null,
+  }
 }

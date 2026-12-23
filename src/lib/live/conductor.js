@@ -73,6 +73,23 @@
 //      'later', nothing said. Not said within wait_s, Live asleep or off first → 'no_answer'.
 //  The outcome is a `dak` event { offer_id, outcome } (and { outcome: 'action_yes', item_id }) for the page.
 //
+//  Cards asked aloud (spec L-017, pack v14, a brain with Munshi): the brain picks the ONE device that asks about
+//  a card, and the words. The page tells Live every card by its id (needsYou(title, open, { id })) and hands it
+//  the question ({ id, say, listen_s }):
+//    it is said at the next card_quiet_s of quiet, before any result or Dak offer, not during a call or a
+//      dictation; also for a card of a typed command. Nothing is said about a card without a question. Results
+//      wait until he has answered, or his time is over;
+//    while such a card is open, a line of up to card_max_words goes to the door first (Haiku starts on it
+//      meanwhile); "mat karo" and "cancel" are answers then, not "stop talking". No answer is: a sentence that
+//      began before the card came up, or a bare "haan" to something else Nandi has just said;
+//    the brain's own words are said (`say`), and when it asked something back (`about`) the next line is for
+//      that card. "changed": his words replaced the card, and run as the new command;
+//    what he goes on saying just after a card closed ("yes, I allow it" … "you can proceed") goes to the door
+//      with that card's id: the brain uses it up when it says the same once more, else it is an ordinary line;
+//    asleep on that device, Live wakes for the question without a chime, and goes back to sleep without a word
+//      card_sleep_s after that is over, unless he has gone on talking to Nandi. Awake only for that, it takes
+//      no Dak offer.
+//
 //  Injected (README.md): voice { speaking, overlaps, textsBetween, lastText,
 //  stop, say(text, signal), clip(key, signal) }, judge { lastError,
 //  judge(ctx, signal), tidy(lines, signal), report(facts, signal) }, executor
@@ -84,12 +101,26 @@ import { cpTake, fmt0, isBlank, pyRound, roundHalfEven } from './pyfmt.js'
 import { Queue } from './queue.js'
 import { LiveRules } from './rules.js'
 import { CancelledError, childController, errMessage, guard, isCancel, launch, monotonicNow, throwIfCancelled } from './scheduler.js'
-import { JudgeContext, liveData } from './types.js'
+import { JudgeContext, Verdict, liveData } from './types.js'
 
 export const LiveMode = Object.freeze({ IDLE: 'idle', TALKING: 'talking', DICTATION: 'dictation', BUSY: 'busy' })
 
 /** The verdicts that become a task for the brain (brain mode). */
 const TASK_KINDS = new Set(['quick_command', 'correction', 'question'])
+
+/** spec L-017: Haiku starts beside the door on a longer line than this ("yes, send it" the door settles by itself). */
+const DOOR_ALONE_WORDS = 3
+/** A bare "haan" within this many seconds of something Nandi said is about that. */
+const NOD_S = 6
+/** His time to answer a card, when the question does not say, and at most. */
+const LISTEN_S = 20
+const LISTEN_MAX_S = 120
+/** A sentence he is still saying when that time is over may end (a TV that never stops does not hold it longer). */
+const TALK_ON_S = 10
+/** The brain keeps a question's turn this much longer than the time to answer: not said by then, it is dropped. */
+const ASK_SPARE_S = 8
+/** A sentence that begins this soon after a card closed may be the rest of his answer to it. */
+const CARD_DONE_S = 6
 
 /** Voice ID's timings for a pack older than v8 (spec L-011). */
 export const VOICE_ID_DEFAULTS = Object.freeze({ followS: 20, refuseEveryS: 60, minSpeechS: 1.0 })
@@ -221,6 +252,21 @@ export class Conductor {
     this.doorAskUntil = 0
     /** A card is open on his screen (the page says so), so a short line may answer it. */
     this.cardOpen = false
+    // cards the brain asks about itself (spec L-017)
+    this.cardQuietS = pack.brain.timing.cardQuietS ?? 0.5
+    this.cardSleepS = pack.brain.timing.cardSleepS ?? 8
+    /** The cards open on his screens, by the brain's id: id → { at (when Live heard of it), task (Live's running task waits for it) }. */
+    this.cards = new Map()
+    /** Closed ones: a question still on its way for one of them is not asked. */
+    this.cardsGone = new Set()
+    /** The question to say at the next quiet moment: { id, say, listenS, until } (null = none). */
+    this.cardAsk = null
+    /** The card he was asked about last, while his answer is waited for: { id, words, from, until, listenS } (null = none). */
+    this.cardAsked = null
+    /** The card that closed last: { id, from (its question began, or it came up), at } (null = none, or his words replaced it). */
+    this.cardDone = null
+    /** Awake only to ask about a card: { at } = when that was last under way (null = awake for him). */
+    this.cardWake = null
     /** This line's voice for the door: { verdict, score, via } (null: no voice ID here, or not checked). */
     this.heardVoice = null
     /** A "Nandi, stop …" whose first words came while Nandi was silent: the whole line decides. */
@@ -302,6 +348,8 @@ export class Conductor {
 
   onSaid(text, how) {
     if (how !== 'error') this.remember({ t: this.clock(), who: 'nandi', label: 'said', text })
+    const a = this.cardAsked                                     // spec L-017: from here on he can have heard the question
+    if (a != null && how !== 'error' && LiveRules.norm(text) === a.words) a.from = this.clock()
     this.bus.emit('said', { text, how })
   }
 
@@ -312,6 +360,7 @@ export class Conductor {
     this.asleep = false
     this.pendingSleep = 0
     this.wakeSkipUntil = reason === 'word' ? now + this.t.wakeSkipS : 0
+    this.cardWake = reason === 'card' ? { at: now } : null       // spec L-017
     this.talkOver = ''
     this.openTalk()
     this.state()
@@ -324,6 +373,9 @@ export class Conductor {
   async fallAsleep({ stopVoice = true } = {}) {
     this.releaseParked(false)                                    // a command he gave still goes (sleep is not "ruko")
     this.closeOffer()                                            // spec L-016: an offer not said yet goes back to the brain
+    this.cardAsk = null                                          // spec L-017: the cards stay on the screen
+    this.cardAsked = null
+    this.cardWake = null
     this.asleep = true
     this.pendingSleep = 0
     this.wakeSkipUntil = 0
@@ -445,11 +497,13 @@ export class Conductor {
       const quiet = !this.userTalking && now - Math.max(this.lastUserEnd, p.at) >= this.t.mergeWaitS
       if (quiet || now - p.at >= this.t.mergeS + this.t.mergeWaitS) this.releaseParked()
     }
+    this.cardTick(now)                                           // spec L-017: a card's question before any result
     if (this.reporter) {                                         // brain mode: results, at your pause
-      this.reporter.tick(this.userTalking, this.lastUserEnd,
+      this.reporter.tick(this.userTalking, this.lastUserEnd, this.asking ||
         this.thinking > 0 || this.mode === LiveMode.BUSY || this.mode === LiveMode.DICTATION || this.pendingSave != null)
     }
     if (this.dak != null) this.dakTick(now)                      // spec L-016: after the results, never over them
+    if (this.cardWake != null) this.cardRest(now)
   }
 
   // ── one line ────────────────────────────────────────────────────────
@@ -509,50 +563,40 @@ export class Conductor {
     const named = this.rules.hasName(text)
     const stop = this.rules.isStop(text)
     const speaking = this.voice.speaking
-    // spec L-013: a stop that names what to stop goes to the brain's voice door first (anyone may stop)
-    if (stop && this.doorReady && this.rules.stopTarget(text, this.door.noTargetWords).length) {
-      if (speaking) {
-        this.voice.stop()
-        if (this.reporter) this.reporter.hush()
-      }
-      const r = await this.askDoor(text, line.lang, null, signal)
-      if (r != null) return this.doorDone(r, rec)
-    }                                                            // it names nothing that runs: Live's own stop
-    if (stop && now - this.handledStopAt < this.th.stopHandledWindowS) {
-      if (named && now - this.stopDeferredAt < this.th.stopHandledWindowS) {    // its first words waited for this
-        this.stopDeferredAt = -1e9
-        await this.stopAll(true, speaking)
-        return this.done(rec, 'nandi', 'cancel', 'rule')
-      }
-      return this.done(rec, 'nandi', 'cancel', 'rule (heard while you spoke)')
-    }
-    if (stop && (speaking || this.commandActive)) {
-      await this.stopAll(named, speaking)
-      return this.done(rec, 'nandi', 'cancel', 'rule')
-    }
-    if (stop && named && this.workOpen) {                        // brain mode: "Nandi, ruko" while tasks run
-      await this.stopAll(true, speaking)
-      return this.done(rec, 'nandi', 'cancel', 'rule')
+    /** spec L-017: his words replaced a card (the brain closed it): they run as the command, whoever Haiku takes them for. */
+    let replaced = false
+    // spec L-017: "mat karo" or "cancel" to a card's question is the answer to it, once his voice is known
+    const stopCard = stop && this.cardAnswer(line)
+    if (stopCard && speaking) this.hush()
+    if (stop && !stopCard) {
+      const s = await this.stopLine(line, rec, named, speaking, now, signal)
+      if (s === 'done') return undefined
+      replaced = s === 'replaced'
     }
 
     // spec L-015: Haiku starts on the line now, while its voice is still being checked
-    if (voiceCheck != null && this.mayJudgeEarly(text, named, stop, now)) this.startEarly(line, named, now)
+    if (voiceCheck != null && !replaced && this.mayJudgeEarly(line, named, stop, now)) this.startEarly(line, named, now)
 
     // spec L-011: past the stop and sleep words (anyone may say those), only the owner's voice acts
     if (voiceCheck != null) {
       const who = await this.whoSpoke(voiceCheck, rec, now)
-      if (who !== 'owner') {
-        this.dropEarly()
+      if (who !== 'owner' && !replaced) {
+        if (who !== 'short') this.dropEarly()
         this.releaseParked()                                     // not his voice: his waiting command goes as it is
-        if (who === 'other' && named) return this.refuse(rec)
-        if (who === 'short' && this.doorAnswerable(text, now)) {  // spec L-013: "no" still counts, "yes" is told to tap
-          const r = await this.askDoor(text, line.lang, this.heardVoice, signal)
-          if (r != null) return this.doorDone(r, rec)
+        if (who === 'other' && named && !stopCard) return this.refuse(rec)
+        if (who === 'short' && this.doorAnswerable(text, now, line)) {  // spec L-013: "no" still counts, "yes" is told to tap
+          const r = await this.askDoor(text, line.lang, this.heardVoice, signal, line)
+          if (r != null && r.status !== 'none') return this.doorDone(r, rec)
+          replaced = r != null
         }
-        // spec L-016: a bare "haan" to "Shall I show you?" is too short to know the voice; it only shows his Dak
-        if (who === 'short' && this.dak != null && this.dak.phase === 'asked' && this.dakAnswer(text, rec, false)) return undefined
-        this.meter.add('voice_skipped')
-        return this.done(rec, 'skip', who === 'other' ? "not the owner's voice" : 'too short to know the voice', 'voice id')
+        if (!replaced) {
+          this.dropEarly()
+          if (stopCard && await this.stopLine(line, rec, named, speaking, now, signal, false) === 'done') return undefined
+          // spec L-016: a bare "haan" to "Shall I show you?" is too short to know the voice; it only shows his Dak
+          if (who === 'short' && this.dak != null && this.dak.phase === 'asked' && this.dakAnswer(text, rec, false)) return undefined
+          this.meter.add('voice_skipped')
+          return this.done(rec, 'skip', who === 'other' ? "not the owner's voice" : 'too short to know the voice', 'voice id')
+        }
       }
     }
 
@@ -568,7 +612,8 @@ export class Conductor {
     if (this.dak != null && this.dak.phase !== 'waiting' && this.dakAnswer(text, rec)) return undefined   // spec L-016
 
     if (this.voice.speaking) {                                   // you talked over Nandi
-      if (this.rules.isFiller(text) && !named) return this.done(rec, 'skip', 'filler while Nandi talks', 'rule')
+      const nod = this.rules.isFiller(text) && !named            // ("haan" over a card's own question answers it: L-017)
+      if (nod && !(this.cardKnown(line) && !this.nodsElsewhere(line))) return this.done(rec, 'skip', 'filler while Nandi talks', 'rule')
       this.voice.stop()
     }
 
@@ -607,9 +652,9 @@ export class Conductor {
     }
 
     let judgedText = text
-    let forced = false
+    let forced = replaced
     const ignored = this.lastIgnored
-    if (this.rules.isWasForYou(text) && ignored != null) {
+    if (!forced && this.rules.isWasForYou(text) && ignored != null) {
       this.label(ignored.id, 'nandi', 'voice')
       judgedText = ignored.text
       forced = true
@@ -618,9 +663,15 @@ export class Conductor {
 
     // spec L-013: while a card waits for him (or just after "which one?"), a short line may answer it,
     // a bare "haan" too: the brain's voice door decides (only his voice approves there)
-    if (!forced && this.doorAnswerable(text, now)) {
-      const r = await this.askDoor(text, line.lang, this.heardVoice, signal)
-      if (r != null) return this.doorDone(r, rec)
+    if (!forced && this.doorAnswerable(text, now, line) && (named || !this.cardKnown(line) || !this.nodsElsewhere(line))) {
+      // spec L-017: the brain may need a second to read it; should it say "not about a card", Haiku's answer is there
+      if (this.earlyJudge == null && !stop && this.cardLine(line) && this.rules.wordCount(text) > DOOR_ALONE_WORDS) {
+        this.startEarly(line, named, now)
+      }
+      const r = await this.askDoor(text, line.lang, this.heardVoice, signal, line)
+      if (r != null && r.status !== 'none') return this.doorDone(r, rec)
+      if (r != null) forced = replaced = true
+      else if (stopCard && await this.stopLine(line, rec, named, speaking, now, signal, false) === 'done') return undefined
     }
 
     // brain mode: a bare "cancel"/"ruko" while tasks are open is not skipped; the judge decides
@@ -665,6 +716,9 @@ export class Conductor {
         judgedText = text
       }
     }
+    if (replaced && (v == null || !this.directed(v, true, now))) {    // the card is gone for these words: they do run
+      v = new Verdict('nandi', 'quick_command', 1, '', judgedText, line.lang === 'en' ? 'en' : 'hi')
+    }
     if (v == null) {
       if (named) this.clip('sorry')
       return this.done(rec, 'error', cpTake(this.judge.lastError, 80), 'judge')
@@ -707,12 +761,13 @@ export class Conductor {
    * Will this line go to the judge if it is his voice? The same cheap rules handle() applies after the
    * voice check; a line one of them settles never starts an early call.
    */
-  mayJudgeEarly(text, named, stop, now) {
+  mayJudgeEarly(line, named, stop, now) {
+    const text = line.text
     if (stop || this.mode === LiveMode.DICTATION || this.pendingSave != null || this.pendingSleep > 0) return false
     if (this.rules.isPresence(text) || this.rules.isBusyOn(text) || this.rules.isNotForYou(text)) return false
     if (this.mode === LiveMode.BUSY && (!named || this.rules.isBusyOff(text))) return false
     if (this.lastIgnored != null && this.rules.isWasForYou(text)) return false
-    if (this.doorAnswerable(text, now)) return false
+    if (this.doorAnswerable(text, now, line) && !(this.cardLine(line) && this.rules.wordCount(text) > DOOR_ALONE_WORDS)) return false
     if (!named && (this.rules.isFiller(text) || (this.mode === LiveMode.IDLE && this.rules.wordCount(text) < 2))) return false
     return true
   }
@@ -927,8 +982,8 @@ export class Conductor {
     }
     if (v.kind === 'cancel') {
       if (this.doorReady) {                                      // spec L-013: "cancel the WhatsApp one"
-        const r = await this.askDoor(text, v.lang, this.heardVoice, this.signal)
-        if (r != null) {
+        const r = await this.askDoor(text, v.lang, this.heardVoice, this.signal, line)
+        if (r != null && r.status !== 'none') {
           this.applyDoor(r, rec)
           return true
         }
@@ -986,8 +1041,17 @@ export class Conductor {
     }
   }
 
-  /** From the screen: an Allow/Deny card for the running task is on it (or was answered). */
-  needsYou(title, open = true) {
+  /**
+   * From the screen: a card that waits for him came up, or closed. With card.id (spec L-017: { id, say?, listen_s? })
+   * each card counts by itself, and Nandi says only what the brain hands her (`say`); without one, as before.
+   */
+  needsYou(title, open = true, card = null) {
+    const id = card != null && typeof card === 'object' ? String(card.id ?? '').slice(0, 80) : ''
+    if (id !== '') {
+      if (open) this.cardOpened(id, title, card)
+      else this.cardClosed(id, card.outcome)
+      return
+    }
     this.cardOpen = !!open                                       // spec L-013: a short line may answer it
     const tl = this.tasks
     if (tl == null) return
@@ -1000,15 +1064,129 @@ export class Conductor {
     if (this.reporter) this.reporter.needsYou(title, task.lang)
   }
 
+  // ── cards asked aloud (spec L-017) ──────────────────────────────────
+  cardOpened(id, title, card) {
+    if (this.cardsGone.has(id)) return                           // its question crossed its closing on the way
+    const now = this.clock()
+    if (!this.cards.has(id)) this.cards.set(id, { at: now, task: this.tasks != null && this.tasks.needsYou(title) != null })
+    const say = String(card.say ?? '').trim().slice(0, 400)
+    if (say === '') return
+    const asked = Number(card.listen_s)
+    const listenS = asked > 0 ? Math.min(asked, LISTEN_MAX_S) : LISTEN_S
+    this.cardAsk = { id, say, listenS, until: now + listenS + ASK_SPARE_S }
+  }
+
+  /** Answered or gone, here or on any other screen: nothing more is asked about it. */
+  cardClosed(id, outcome = '') {
+    this.cardsGone.add(id)
+    if (this.cardsGone.size > 50) this.cardsGone.delete(this.cardsGone.values().next().value)
+    const c = this.cards.get(id)
+    this.cards.delete(id)
+    if (outcome === 'changed') this.cardDone = null              // what he goes on saying belongs to his new command
+    else if (c != null) this.cardDone = { id, from: this.cardAsked?.id === id ? this.cardAsked.from : c.at, at: this.clock() }
+    if (this.cardAsk != null && this.cardAsk.id === id) this.cardAsk = null
+    if (this.cardAsked != null && this.cardAsked.id === id) {
+      const over = this.voice.speaking && LiveRules.norm(this.voice.lastText()) === this.cardAsked.words
+      this.cardAsked = null
+      if (over) this.voice.stop()                                // he tapped while it was being asked
+    }
+    if (this.cardWake != null) this.cardWake.at = this.clock()
+    if (c != null && c.task && this.tasks != null && ![...this.cards.values()].some(x => x.task)) this.tasks.answered()
+  }
+
+  /** A card's question waits to be said, or his answer to it is waited for. */
+  get asking() {
+    return this.cardAsk != null || this.cardAsked != null
+  }
+
+  cardTick(now) {
+    const q = this.cardAsk
+    if (q != null) {
+      if (now > q.until) this.cardAsk = null
+      else if (this.cardQuiet(now)) {
+        this.cardAsk = null
+        this.askCard(q.id, q.say, q.listenS)
+      }
+    }
+    const a = this.cardAsked
+    if (a == null) return
+    if (this.voice.speaking) a.until = now + a.listenS           // his time counts from the end of her line
+    else if (now > a.until + (this.userTalking ? TALK_ON_S : 0) && this.handling === 0) this.cardAsked = null
+  }
+
+  /** A moment to ask: nobody talks, nothing he said is being decided, no other line of Nandi's is on its way. */
+  cardQuiet(now) {
+    if (this.asleep || !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) return false
+    if (this.voice.speaking || this.userTalking || this.thinking > 0 || this.handling > 0 || this.parked != null) return false
+    if (this.pendingSave != null || this.pendingSleep > 0 || this.lineQueued()) return false
+    if (this.reporter != null && this.reporter.busy) return false
+    return now - this.lastUserEnd >= this.cardQuietS
+  }
+
+  /** Nandi says it, and his next line (within listenS of its end) is about that card. */
+  askCard(id, say, listenS) {
+    const now = this.clock()
+    this.cardAsked = { id, words: LiveRules.norm(say), from: now, until: now + listenS, listenS }
+    this.openTalk()                                              // his answer needs no name
+    this.say(say)
+  }
+
+  /** A card the brain asks about itself was open when this sentence began. */
+  cardKnown(line) {
+    for (const c of this.cards.values()) if (line == null || c.at <= line.started) return true
+    return false
+  }
+
+  /** He went on talking just after a card closed, and no other card waits: this may be the rest of his answer. */
+  cardJust(line) {
+    const d = this.cardDone
+    return d != null && line != null && line.started >= d.from && line.started <= d.at + CARD_DONE_S && !this.cardKnown(line)
+  }
+
+  /** A line the brain may have to read for a card, open or just closed. */
+  cardLine(line) {
+    return this.cardKnown(line) || this.cardJust(line)
+  }
+
+  /** This sentence began after a card's question did, and that card is still open. */
+  cardAnswer(line) {
+    const a = this.cardAsked
+    return a != null && this.doorReady && this.cards.has(a.id) && line != null && line.started >= a.from &&
+      (this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)
+  }
+
+  /** A bare "haan" just after Nandi said something else ("Papa को call हो गया") is about that, not about a card. */
+  nodsElsewhere(line) {
+    if (!this.rules.isFiller(line.text)) return false
+    let since = line.started - NOD_S                             // (what she said before the card came up does not count)
+    for (const c of this.cards.values()) if (c.at <= line.started) since = Math.max(since, c.at)
+    const heard = this.voice.textsBetween(since, line.ended)
+    if (!heard.length) return false
+    return this.cardAsked == null || LiveRules.norm(heard[heard.length - 1]) !== this.cardAsked.words
+  }
+
+  /** Awake only for a card: that is over and he said nothing more to Nandi, so back to sleep, without a word. */
+  cardRest(now) {
+    if (this.asleep || this.sleeper == null) return
+    if (this.voice.speaking || this.asking || this.commandActive) {
+      this.cardWake.at = now
+      return
+    }
+    if (this.thinking > 0 || this.handling > 0 || this.lineQueued() || now - this.cardWake.at < this.cardSleepS) return
+    if (this.userTalking && now - this.cardWake.at < 2 * this.cardSleepS) return      // (a TV does not keep it awake)
+    this.cardWake = null
+    this.spawn(() => this.sleeper('card'))
+  }
+
   // ── Dak (spec L-016) ────────────────────────────────────────────────
   /**
    * The brain's Dak offer (a dak_offer frame, from the page): said at his next quiet moment, then his answer.
    * o = { offer_id, text, headlines: [{ id, text, then }], more, wait_s }. → false when this Live cannot take
-   * it (an older pack, asleep, nothing to say): the page answers "no_answer" at once. A newer offer replaces one
-   * still open.
+   * it (an older pack, asleep, awake only for a card, nothing to say): the page answers "no_answer" at once, and
+   * the brain offers it at the next wake. A newer offer replaces one still open.
    */
   offer(o) {
-    if (this.dakPack == null || this.asleep || o == null || typeof o !== 'object') return false
+    if (this.dakPack == null || this.asleep || this.cardWake != null || o == null || typeof o !== 'object') return false
     const id = String(o.offer_id ?? '').trim().slice(0, 80)
     const text = String(o.text ?? '').trim().slice(0, 300)
     if (!id || !text) return false
@@ -1042,6 +1220,7 @@ export class Conductor {
     if (this.asleep || !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) return false
     if (this.voice.speaking || this.userTalking || this.thinking > 0 || this.handling > 0 || this.commandActive) return false
     if (this.pendingSave != null || this.pendingSleep > 0 || this.parked != null || now < this.doorAskUntil || this.lineQueued()) return false
+    if (this.asking) return false                                // spec L-017: one question at a time
     const r = this.reporter
     if (r != null && (r.busy || r.box.length || r.notes.length)) return false
     return now - this.lastUserEnd >= this.dakQuietS
@@ -1142,25 +1321,81 @@ export class Conductor {
     return this.door != null && this.tasks != null && this.tasks.canControl
   }
 
-  /** A card may be waiting for his answer, and this line is short enough to be one. */
-  doorAnswerable(text, now) {
-    if (!this.doorReady || this.rules.wordCount(text) > this.door.answerMaxWords) return false
-    return this.cardOpen || now < this.doorAskUntil || this.tasks.openTasks().some(t => t.status === 'needs_you')
+  /** A card may be waiting for his answer, and this line is short enough to be one (spec L-017: a sentence may be long). */
+  doorAnswerable(text, now, line = null) {
+    if (!this.doorReady) return false
+    const words = this.rules.wordCount(text)
+    if (this.cardLine(line)) return words <= this.door.cardMaxWords
+    if (words > this.door.answerMaxWords) return false
+    return this.cardOpen || now < this.doorAskUntil ||
+      (this.cards.size === 0 && this.tasks.openTasks().some(t => t.status === 'needs_you'))
   }
 
-  /** His words to the brain's voice door: its answer, or null ("none": not about the work in hand; no answer in time). */
-  async askDoor(text, lang, speaker, signal) {
+  /**
+   * His words to the brain's voice door: its answer, or null ("none": not about the work in hand; no answer in
+   * time). Status "none" with a card (spec L-017): his words replaced that card, and are the command now.
+   */
+  async askDoor(text, lang, speaker, signal, line = null) {
     this.thinking++                                              // no report starts meanwhile
     let r = null
     try {
-      r = await guard(this.tasks.control(text, lang === 'en' ? 'en' : 'hi', speaker, signal), signal)
+      const card = this.cardAnswer(line) ? this.cardAsked.id : this.cardJust(line) ? this.cardDone.id : ''
+      r = await guard(this.tasks.control(text, lang === 'en' ? 'en' : 'hi', speaker, signal, card), signal)
     } catch (e) {
       if (isCancel(e)) throw e
       this.onError(e)
     } finally {
       this.thinking--
     }
-    return r != null && r.status !== 'none' ? r : null
+    if (r == null) return null
+    if (r.card != null && r.card.id) this.cardClosed(r.card.id, r.card.outcome)
+    return r.status !== 'none' || (r.card != null && r.card.outcome === 'changed') ? r : null
+  }
+
+  /** Nandi is quiet at once, and what a report was telling counts as told. */
+  hush() {
+    this.voice.stop()
+    if (this.reporter) this.reporter.hush()
+  }
+
+  /**
+   * A stop line: what it names (spec L-013: the door first, unless it was asked already), else Nandi's voice, a
+   * command given just now, or all the work. → 'done', 'replaced' (spec L-017: it is his new command instead of a
+   * card) or '' (nothing to stop).
+   */
+  async stopLine(line, rec, named, speaking, now, signal, door = true) {
+    const text = line.text
+    // spec L-013: a stop that names what to stop goes to the brain's voice door first (anyone may stop)
+    if (door && this.doorReady && this.rules.stopTarget(text, this.door.noTargetWords).length) {
+      if (speaking) this.hush()
+      const r = await this.askDoor(text, line.lang, null, signal, line)
+      if (r != null && r.status === 'none') return 'replaced'
+      if (r != null) {
+        this.doorDone(r, rec)
+        return 'done'
+      }
+    }                                                            // it names nothing that runs: Live's own stop
+    if (now - this.handledStopAt < this.th.stopHandledWindowS) {
+      if (named && now - this.stopDeferredAt < this.th.stopHandledWindowS) {    // its first words waited for this
+        this.stopDeferredAt = -1e9
+        await this.stopAll(true, speaking)
+        this.done(rec, 'nandi', 'cancel', 'rule')
+      } else {
+        this.done(rec, 'nandi', 'cancel', 'rule (heard while you spoke)')
+      }
+      return 'done'
+    }
+    if (speaking || this.commandActive) {
+      await this.stopAll(named, speaking)
+      this.done(rec, 'nandi', 'cancel', 'rule')
+      return 'done'
+    }
+    if (named && this.workOpen) {                                // brain mode: "Nandi, ruko" while tasks run
+      await this.stopAll(true, speaking)
+      this.done(rec, 'nandi', 'cancel', 'rule')
+      return 'done'
+    }
+    return ''
   }
 
   /** The door acted on a whole line: Nandi says what was done, and the line is decided. */
@@ -1171,7 +1406,8 @@ export class Conductor {
 
   /**
    * What the brain did at his word, on Live's side: its waiting tasks the brain matched are dropped, a
-   * task it stopped is not reported, an answered card is not announced again; then the pack's line.
+   * task it stopped is not reported, an answered card is not announced again; then the brain's own line (spec
+   * L-017), else the pack's. When it asked something back about a card, his next line is for that card.
    */
   applyDoor(r, rec) {
     const tl = this.tasks
@@ -1183,10 +1419,14 @@ export class Conductor {
       if (this.reporter) this.reporter.drop(early)
     }
     if (r.card && this.reporter) this.reporter.dropNeedsYou()
-    this.doorAskUntil = r.status === 'ask' ? this.clock() + this.doorFollowS : 0
+    const about = r.about && r.listenS > 0 && !this.cardsGone.has(r.about) ? r.about : ''
+    this.doorAskUntil = r.status === 'ask' && !about ? this.clock() + this.doorFollowS : 0
     this.openTalk()
-    const line = this.doorLine(r)
-    if (line) this.say(line)
+    const line = r.say || this.doorLine(r)
+    if (about && line) {
+      if (!this.cards.has(about)) this.cards.set(about, { at: this.clock(), task: false })
+      this.askCard(about, line, Math.min(r.listenS, LISTEN_MAX_S))
+    } else if (line) this.say(line)
   }
 
   /** The pack's line for the door's say_key, in his language, with what was stopped, answered or offered. */
@@ -1449,6 +1689,8 @@ export class Conductor {
   }
 
   done(rec, to, what, source) {
+    // spec L-017: woken for a card, he has gone on talking to Nandi: awake for him now
+    if (to === 'nandi' && source !== 'door' && what !== 'cancel') this.cardWake = null
     rec.to = to
     rec.what = what
     rec.source = source

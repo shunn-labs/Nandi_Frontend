@@ -26,6 +26,8 @@ const CHUNK_SAMPLES = 2400           // 100 ms
 // is given when the stream has fallen behind (a pause rather than a click).
 const START_LEAD_S = 0.08
 const MIN_LEAD_S = 0.02
+// A sample this loud (-40 dBFS) is still a word of hers; a line ends with some silence after its last one.
+const AUDIBLE = 328
 
 const TTS_MESSAGES = {
   400: 'Nothing to say.',
@@ -82,6 +84,11 @@ function schedule(p, samples) {
   const startAt = Math.max(p.playHead, ctx.currentTime + (p.sources.size ? MIN_LEAD_S : START_LEAD_S))
   source.start(startAt)
   p.playHead = startAt + buffer.duration
+  for (let i = samples.length - 1; i >= 0; i--) {
+    if (Math.abs(samples[i]) < AUDIBLE) continue
+    p.lastWordAt = startAt + (i + 1) / p.rate
+    break
+  }
 
   p.sources.add(source)
   source.onended = () => {
@@ -116,10 +123,17 @@ function closeContext(ctx) {
   try { ctx?.close?.()?.catch?.(() => {}) } catch {}
 }
 
+// How long ago her last word left the speakers, in ms (negative: it is still on its way out).
+function quietSince(p) {
+  if (!p.ctx || p.lastWordAt == null) return 0
+  return Math.round((p.ctx.currentTime - p.lastWordAt - (p.ctx.outputLatency || 0)) * 1000)
+}
+
 // How an utterance ended, as onEnd hears it: 'ended' (said to the end), 'stopped'
 // (cut off), 'blocked' (the browser wanted a tap first), 'failed', or 'empty'.
 function finish(p, outcome = 'ended') {
   if (playback !== p) return
+  const quietMs = outcome === 'ended' ? quietSince(p) : 0
   playback = null
   isPlaying = false
   isBusy = false
@@ -127,7 +141,7 @@ function finish(p, outcome = 'ended') {
   p.onVolume?.(0)
   closeContext(p.ctx)
   if (outcome === 'ended') speechWorked()
-  p.onEnd?.(outcome)
+  p.onEnd?.(outcome, { quietMs })
 }
 
 // ── Speak text ───────────────────────────────────────────
@@ -139,7 +153,8 @@ function finish(p, outcome = 'ended') {
  * over, has failed, or was cut off by stop() (or by the next speak()), so a
  * caller tracking "is Nandi speaking" hears about an interruption too. It is
  * told how it ended (see finish), for a caller that acts only on a line that
- * was really said. A failed line (the speech server refused, could not be
+ * was really said, and, after 'ended', { quietMs }: how long ago her last word was
+ * over (the line's own silence at its end). A failed line (the speech server refused, could not be
  * reached, or gave no answer in 20 s) also tells the brain: can_speak:false for
  * a minute, so the next alerts do not fail here too.
  *
@@ -163,6 +178,7 @@ export async function speak(text, onVolume, onEnd, { onBlocked, onStart } = {}) 
     levelData: null,
     sources: new Set(),
     playHead: 0,
+    lastWordAt: null,
     rate: DEFAULT_RATE,
     streamDone: false,
     rafId: null,

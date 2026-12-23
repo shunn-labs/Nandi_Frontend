@@ -21,6 +21,9 @@
 //           2. the mic goes back to the detector; an open ElevenLabs stretch is cut, never sent
 //           3. a goodnight line (a saved version, or said live if not saved yet) and the sleep chime
 //
+//  A card the brain asks about on this device (spec L-017) wakes Live too: reason "card", without a chime,
+//  and it goes back to sleep without a word (the conductor decides when). It is no false wake.
+//
 //  The wake log (LiveStore.wake) counts false wakes: 30 s after each wake it
 //  notes whether anything was for Nandi ("suspect" if not), and at each wake it
 //  notes what was used while asleep. Any audio sent while asleep is a bug and
@@ -103,7 +106,7 @@ export class Sleeper {
     this.since = this.clock()
     this.conductor.wake(w.reason)
     if (this.reporter) this.reporter.asleep = false
-    this.launch(sig => this.voice.sound(this.chime('wake'), sig))
+    if (w.reason !== 'card') this.launch(sig => this.voice.sound(this.chime('wake'), sig))   // (a card's question comes at once)
     const used = this.usedSinceSleep()
     const rec = { type: 'wake', reason: w.reason, score: w.score, asleep_s: Math.round(asleepS), while_asleep: used }
     // one Haiku answer asked for just before sleep may land after it; more, or any audio, is a bug
@@ -115,10 +118,12 @@ export class Sleeper {
     this.wakes[w.reason] = (this.wakes[w.reason] ?? 0) + 1
     this.lastWake = w
     this.bus.emit('sleep', { asleep: false, reason: w.reason, score: w.score, wakes: { ...this.wakes } })
-    const before = { ...this.conductor.counts }
-    const j = this.launch(sig => this.outcome(w, before, sig))
-    this.outcomes.add(j)
-    j.join().then(() => { this.outcomes.delete(j) })
+    if (w.reason !== 'card') {
+      const before = { ...this.conductor.counts }
+      const j = this.launch(sig => this.outcome(w, before, sig))
+      this.outcomes.add(j)
+      j.join().then(() => { this.outcomes.delete(j) })
+    }
     if (this.woken === 0 && this.onFirstWake != null) {
       const first = this.onFirstWake
       this.launch(sig => first(sig))
@@ -148,10 +153,10 @@ export class Sleeper {
   }
 
   // ── sleep ───────────────────────────────────────────────────────────
-  /** The owner said so (the conductor calls this: "rule", "asked" or "then"), or a button. */
+  /** The owner said so (the conductor calls this: "rule", "asked" or "then"), a button, or a "card" is over (no goodnight). */
   async sleep(reason) {
     if (this.asleep) return
-    await this.toSleep(reason, true)
+    await this.toSleep(reason, reason !== 'card')
   }
 
   async toSleep(reason, speak) {

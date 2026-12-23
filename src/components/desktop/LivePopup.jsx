@@ -54,8 +54,10 @@ const LivePopup = forwardRef(function LivePopup({ client, items, workLine = '' }
       if (heightRef.current) popup.current.show(heightRef.current)
       return
     }
-    // A fresh card: it measures itself and asks to be shown (Card below).
-    seen.current = new Set((itemsRef.current || []).map(i => i.id))
+    // A fresh card: it measures itself and asks to be shown (Card below). What is on the stage was seen before,
+    // except when Live has just woken up to ask about a card there: then the app opens on it (below).
+    const asking = client.getState().lastWake === 'card'
+    seen.current = new Set((itemsRef.current || []).filter(i => !(asking && needsApp(i))).map(i => i.id))
     hover.current = { on: false, at: 0 }
     heightRef.current = 0
     setView({ open: true, leaving: false, shows: v.shows + 1, root })

@@ -72,6 +72,12 @@ Version history:
   `dak_wait_s` (60: an offer not said by then goes back as "no_answer"). `clips.dak_later` (6 versions, English
   and Hindi): "it's in your Dak" after his no. The offer's own line and headlines come from the brain, not the
   pack. An older pack has no `brain.dak`: Live takes no offers.
+- **14** (2026-12-23): cards asked aloud (spec L-017). The brain picks the one device that asks about a card and
+  the words; Live says them and hands his answer over. `brain.voice_door.card_max_words` (40: a whole sentence may
+  answer a card, not only a short one), `brain.timing.card_quiet_s` (0.5: the quiet a question waits for),
+  `card_sleep_s` (8: a Live that woke only to ask goes back to sleep this long after it is over) and `door_s` 3 → 4
+  (the brain's small model may need 2.3 s to read an unusual answer). `brain.needs_you` is said only for a brain
+  without Munshi. An older pack gets the same numbers as defaults, and 3 s for `door_s`.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.

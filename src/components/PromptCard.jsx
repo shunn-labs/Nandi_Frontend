@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { voiceHint } from '../lib/messages.js'
+import AnswerRow from './AnswerRow.jsx'
 
 /**
  * Something needs your answer — from any capability, through the brain (an MCP server's
@@ -13,10 +13,10 @@ import { voiceHint } from '../lib/messages.js'
  *
  * onAnswer(id, action: 'accept'|'decline', content)
  *
- * Every open card says how to answer it with words (lib/messages.js voiceHint): the brain's card door
- * (manager/voice_door.py) takes "allow", "no", "the second one", said to Nandi or typed in the chat, on
- * any of his devices. A card answered that way closes with "by voice" or "from the chat"; one his new
- * words replaced closes as "changed".
+ * Every open card says how to answer it with words (AnswerRow): the brain's Munshi (manager/munshi) reads
+ * what he says to Nandi or types in the chat, on any of his devices, and asks about the card aloud on one of
+ * them. A card answered that way closes with "by voice" or "from the chat"; one his new words replaced closes
+ * as "changed".
  */
 export default function PromptCard({ msg, onAnswer }) {
   const [values, setValues] = useState(() => initialValues(msg.fields))
@@ -43,14 +43,7 @@ export default function PromptCard({ msg, onAnswer }) {
       <div className="prompt-card__what">{msg.message}</div>
       {msg.detail && <div className="prompt-card__why">For: {msg.detail}</div>}
       {msg.status === 'invalid' && <div className="prompt-card__why">That answer doesn't fit — try again.</div>}
-      {live && (
-        <div className="prompt-card__voice">
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-            <path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v3" />
-          </svg>
-          {voiceHint(msg)}
-        </div>
-      )}
+      {live && <AnswerRow msg={msg} />}
 
       {live && msg.kind === 'confirm' && (
         <div className="prompt-card__actions">

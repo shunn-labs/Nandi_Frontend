@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import AnswerRow from './AnswerRow.jsx'
 import { outcomeText, usePromptClock } from './PromptCard.jsx'
 import './PlanCard.css'
 
@@ -92,6 +93,7 @@ export default function PlanCard({ msg, onAnswer, onChange }) {
         <div className="plan-card__assume">Assuming {plan.assumptions.join(' · ')}</div>
       )}
       {about && <div className="plan-card__about">{about}</div>}
+      {live && <AnswerRow msg={msg} />}
       {msg.status === 'invalid' && <div className="prompt-card__why">That answer doesn't fit — try again.</div>}
 
       {live && (
