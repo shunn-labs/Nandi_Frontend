@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { byText, outcomeText, usePromptClock } from './PromptCard.jsx'
-import { memorySkip, voiceHint } from '../lib/messages.js'
+import { memorySkip } from '../lib/messages.js'
+import AnswerRow from './AnswerRow.jsx'
 import './PlanCard.css'
 import './MemoryPlanCard.css'
 
@@ -111,14 +112,7 @@ export default function MemoryPlanCard({ msg, onAnswer, onChange }) {
         </div>
       )}
       {live && <div className="plan-card__about">Nothing is saved until you approve.</div>}
-      {live && (
-        <div className="prompt-card__voice">
-          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-            <path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v3" />
-          </svg>
-          {voiceHint(msg)}
-        </div>
-      )}
+      {live && <AnswerRow msg={msg} />}
       {msg.status === 'invalid' && <div className="prompt-card__why">That answer doesn't fit — try again.</div>}
 
       {live && (

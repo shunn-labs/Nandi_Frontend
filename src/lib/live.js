@@ -39,6 +39,16 @@ const LIVE_NAME = 'nandi-live'
 const asText = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 /** Why Live woke or slept, as the wake log keeps it: a short word (tap by default). */
 const reasonOf = (v) => asText(v).trim().slice(0, 40) || 'tap'
+/** A card as Live gets it (spec L-017): { id, say?, lang?, listen_s?, outcome? }, cut to size; null without an id. */
+export function cardOf(v) {
+  const id = v && typeof v === 'object' ? asText(v.id).slice(0, 80) : ''
+  if (!id) return null
+  const c = { id }
+  const say = asText(v.say).trim().slice(0, 400)
+  if (say) Object.assign(c, { say, lang: asText(v.lang).slice(0, 8), listen_s: Math.min(Number(v.listen_s) > 0 ? Number(v.listen_s) : 20, 120) })
+  if (v.outcome) c.outcome = asText(v.outcome).slice(0, 40)
+  return c
+}
 const errText = (e) => asText(e && typeof e === 'object' && 'message' in e ? e.message : e)
 
 /** What the panel shows before anything is known. */
@@ -261,6 +271,9 @@ export function createLiveClient({
       try { c.close() } catch { /* already closed */ }
     }
   }
+  function tellCard(title, open, card) {
+    Promise.resolve(engine.needsYou(title, open, card)).catch(() => {})
+  }
   function fromPage(m) {
     if (!m || typeof m !== 'object') return
     if (role === 'driver' && engine) {
@@ -271,7 +284,7 @@ export function createLiveClient({
       } else if (m.t === 'cancel_all') {
         engine.cancelAll()
       } else if (m.t === 'needs_you') {
-        engine.needsYou(asText(m.title).slice(0, 200), !!m.open)
+        tellCard(asText(m.title).slice(0, 200), !!m.open, cardOf(m.card))
       } else if (m.t === 'echo_check') {
         engine.echoCheck().catch(() => {})
       } else if (m.t === 'wake') {
@@ -481,10 +494,15 @@ export function createLiveClient({
       if (role === 'follower') post({ t: 'cancel_all' })
       else if (engine) engine.cancelAll()
     },
-    needsYou(title, isOpen = true) {
+    /**
+     * A card that waits for him came up on this screen (isOpen), or closed. card (spec L-017, a brain with Munshi):
+     * { id }, with the brain's question for this device { id, say, lang, listen_s }, or { id, outcome } when it closed.
+     */
+    needsYou(title, isOpen = true, card = null) {
       const t = asText(title).slice(0, 200)
-      if (role === 'follower') post({ t: 'needs_you', title: t, open: !!isOpen })
-      else if (engine) engine.needsYou(t, !!isOpen)
+      const c = cardOf(card)
+      if (role === 'follower') post({ t: 'needs_you', title: t, open: !!isOpen, ...(c ? { card: c } : {}) })
+      else if (engine) tellCard(t, !!isOpen, c)
     },
     /**
      * Settings › Check echo, on the page that drives Live (a page that follows asks it; the result

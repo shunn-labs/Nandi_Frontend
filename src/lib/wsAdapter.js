@@ -190,6 +190,30 @@ function newRequestId() {
   return `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`
 }
 
+function queryFrame(text, attachments, extra = {}) {
+  return {
+    ...extra,
+    query: text,
+    client_id: getClientId(),
+    device_name: getDeviceName(),
+    request_id: newRequestId(),
+    attachments,
+  }
+}
+
+/**
+ * A line that only means something now: his spoken answer to a card (lib/munshi.js). It goes out on the
+ * open socket or not at all, because a "yes" that arrives after a reconnect may meet another card.
+ * extra: { mode: 'voice', card, lang?, speaker?: { verdict, score } } (Brain: api/chat.py).
+ * Returns its request id, or '' when it could not go.
+ */
+export function sendLine(text, extra = {}) {
+  if (!isConnected || !ws || ws.readyState !== WebSocket.OPEN) return ''
+  const payload = queryFrame(text, [], extra)
+  ws.send(JSON.stringify(payload))
+  return payload.request_id
+}
+
 /**
  * Send a chat message.
  *
@@ -206,14 +230,8 @@ function newRequestId() {
  *             forever. This is what used to happen silently.
  */
 export function sendMessage(text, attachments = []) {
-  const requestId = newRequestId()
-  const payload = {
-    query: text,
-    client_id: getClientId(),
-    device_name: getDeviceName(),
-    request_id: requestId,
-    attachments,
-  }
+  const payload = queryFrame(text, attachments)
+  const requestId = payload.request_id
 
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(payload))

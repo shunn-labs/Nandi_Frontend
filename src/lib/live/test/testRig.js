@@ -11,6 +11,7 @@
 //    makeConductor         Kotlin ConductorRig.kt: a conductor with fakes, its
 //                          timers on a Clock and its replies in the test scope
 //    brainMode, FakeLink   the conductor in brain mode: a task list and a reporter
+//    doorMode, DoorLink    … with the brain's voice door: every frame is kept, the test answers it
 //    fr, num, Word         asleep: numbered 10 ms frames and a wake word that fires on cue
 //    pack, cases           the conversation pack and rule-cases.json
 // ═══════════════════════════════════════════════════════════
@@ -283,6 +284,46 @@ export function brainMode(s, m, clock, report = 'Sir, the lights are off.') {
   m.c.reporter = rep
   return { tl, rep, link }
 }
+
+// ── brain mode with the voice door (spec L-013) ─────────────────────────
+
+const DOOR_NONE = { status: 'none', sayKey: '', sayArgs: {}, lang: 'en', card: null, stopped: [], cancelLive: [], options: [] }
+
+/** The brain's voice door, by hand: answers(frame) → what the brain did (null = "none"); every frame is kept. */
+export class DoorLink extends FakeLink {
+  constructor(answers = () => null) {
+    super()
+    this.canControl = true
+    this.answers = answers
+    this.calls = []
+  }
+
+  async control(frame) {
+    this.calls.push(frame)
+    const a = this.answers(frame)
+    return { type: 'control_result', requestId: `live-door-${this.calls.length}`, ...DOOR_NONE, ...(a || {}) }
+  }
+}
+
+/** Brain mode with the door; `answers` as in DoorLink. */
+export function doorMode(s, m, clock, answers) {
+  const b = brainMode(s, m, clock)
+  b.door = new DoorLink(answers)
+  b.tl.setLink(b.door)
+  b.link = b.door
+  return b
+}
+
+export function running(tl, text = 'Send Rahul a WhatsApp: running late') {
+  const t = tl.add(text, text, 'en', { holdS: 0 })
+  t.status = 'running'
+  tl.current = t
+  return t
+}
+
+/** A line with a second of audio (voice ID checks it), and the voice server's check by hand. */
+export const said = (text, at = 1000) => new HeardLine(text, 'en', at - 1, at, 200, new Int16Array(16000))
+export const gate = (verdicts = {}) => ({ async check(line) { return verdicts[line.text] ?? { verdict: 'owner', score: 0.71 } } })
 
 // ── asleep (Kotlin AsleepEarsTest's helpers) ────────────────────────────
 

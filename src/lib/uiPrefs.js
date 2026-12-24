@@ -83,6 +83,24 @@ export function setSpaceMode(mode) {
   return m
 }
 
+// ── A card asked aloud while Live is off (lib/munshi.js) ──
+// On: Nandi says what a card is about and listens for the answer. Off: the card comes up in silence,
+// and its mic button still takes a spoken answer. (Live, when it is on, always asks.)
+const ASK_CARDS_KEY = 'nandi_ask_cards'
+
+export function getAskCards() {
+  try {
+    return localStorage.getItem(ASK_CARDS_KEY) !== 'off'
+  } catch {
+    return true
+  }
+}
+
+export function setAskCards(on) {
+  try { localStorage.setItem(ASK_CARDS_KEY, on ? 'on' : 'off') } catch { /* kept for this session only */ }
+  return !!on
+}
+
 // ── Which camera "Share camera" opens: the side used last on this device ──
 const FACING_KEY = 'nandi_camera_facing'
 

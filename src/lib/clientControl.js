@@ -9,6 +9,8 @@
 //  The same socket carries everything a capability needs from the user, from
 //  any MCP server or brain feature (Brain's manager/interaction.py):
 //    prompt / prompt_closed   cards that wait for an answer (Allow / Deny, a form)
+//    prompt_ask               ask about one of them aloud here and listen for his answer: sent to one
+//                             device only (Brain: manager/munshi; lib/munshi.js, or Live when it is on)
 //    activity                 a live job card (steps, outcome, Stop)
 //    work / work_stop_ack     the brain's tasks and their tool calls as they run: task cards
 //                             (lib/work.js); Stop answers with sendDisplay({type: 'work_stop'})
@@ -85,7 +87,7 @@ const WAKE_HOLD_MS = 800
 // Frames for the chat's cards (see the header). `ui_disconnected` is synthesised
 // here when the socket drops, so device status never shows stale.
 const UI_ACTIONS = new Set([
-  'prompt', 'prompt_closed', 'prompt_invalid', 'activity', 'activity_stop_ack',
+  'prompt', 'prompt_ask', 'prompt_closed', 'prompt_invalid', 'activity', 'activity_stop_ack',
   'work', 'work_stop_ack',   // task cards: the brain's work as it happens (lib/work.js)
   'devices', 'event', 'ui_snapshot', 'notification', 'notifications', 'tasks_changed',
   'routines_changed',

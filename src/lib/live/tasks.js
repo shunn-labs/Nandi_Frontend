@@ -190,11 +190,14 @@ export class TaskList {
     return l != null && this.linkState !== 'refused' && l.canControl === true
   }
 
-  /** His words to the brain's voice door: its parsed answer, or null (no door, no answer in time). */
-  async control(words, lang, speaker, signal) {
+  /**
+   * His words to the brain's voice door: its parsed answer, or null (no door, no answer in time). card: the id of
+   * the card he was just asked about ('' = none: spec L-017).
+   */
+  async control(words, lang, speaker, signal, card = '') {
     const l = this.link
     if (l == null || typeof l.control !== 'function') return null
-    return l.control({ words, lang, speaker, tasks: this.doorTasks() }, signal)
+    return l.control({ words, lang, speaker, tasks: this.doorTasks(), card }, signal)
   }
 
   /** Live's own open tasks, as the voice door gets them (the waiting ones are not at the brain yet). */
