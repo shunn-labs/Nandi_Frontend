@@ -81,7 +81,7 @@ Version history:
 - **15** (2026-12-26): three roads, day 1 (spec L-018). `words.risky` loses `phone` and `whatsapp`: naming the device
   or the app is not risky by itself ("open WhatsApp on my phone" goes at once); the verbs stay (call, send, message,
   delete, pay, shut down …). Not in the pack: the `speed` event carries each finished task's own marks.
-- **16** (2026-12-27): early judge, short acks (spec L-019). `timing.early_judge_ms` (300): the judge starts on a
+- **16** (2026-12-26): early judge, short acks (spec L-019). `timing.early_judge_ms` (300): the judge starts on a
   partial transcript that has stayed unchanged this long, before the line is final; the final line reuses that
   call when its words are the same (case and punctuation aside), else it is judged again; no final within
   `final_wait_s` + `hang_ms` drops the call. 0 = only on the final line (an older pack). The quick_command rule in

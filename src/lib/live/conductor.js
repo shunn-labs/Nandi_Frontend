@@ -833,10 +833,13 @@ export class Conductor {
    * time; partialTick() starts the judge once it has stayed unchanged early_judge_ms, so Haiku's answer is
    * ready when the final line comes hang_ms + the transcriber's commit later. A partial that changes drops a
    * call started on the words before. Not while Nandi speaks (his words then are about talking over her, above),
-   * not in dictation (no model call there), not a stop word (a rule settles it), and never in an older pack (0).
+   * nor Nandi's own voice transcribed just after she stopped (the echo check onPartial uses: its final is
+   * dropped as echo, so a call on it could only be wasted), not in dictation (no model call there), not a stop
+   * word (a rule settles it), and never in an older pack (0).
    */
   notePartial(text, now, speaking) {
     if (!(this.t.earlyJudgeMs > 0) || speaking || this.mode === LiveMode.DICTATION || this.rules.isStop(text)) return
+    if (this.rules.isEcho(text, this.voice.textsBetween(now - 6, now))) return
     const p = this.partialEarly
     if (p != null && LiveRules.norm(p.text) === LiveRules.norm(text)) return
     this.partialEarly = { text, at: now }

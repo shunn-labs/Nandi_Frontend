@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parsePack } from './pack.js'
 import { deferred } from './scheduler.js'
+import { LiveMode } from './conductor.js'
 import { HeardLine } from './types.js'
 import { WARM_EVERY_S, ElevenTts } from './web/tts.js'
 import { Clock, brainMode, heard, lines, makeConductor, pack, packText, runTest, v, verdictMap } from './test/testRig.js'
@@ -206,12 +207,112 @@ test('nothing_starts_on_a_partial_while_nandi_speaks_or_on_a_stop_word_or_in_an_
   await settled(s, m, clock, FIRST)
   assert.equal(m.judge.calls.length, 0, 'while Nandi speaks his words are about talking over her')
   m.voice.speaking = false
-  await settled(s, m, clock, 'ruko')
-  assert.equal(m.judge.calls.length, 0, 'a stop word is a rule, not a judge call')
+  // a stop line nothing else keeps off the judge: named, or a bare one while a conversation is open
+  // (a bare "ruko" in idle would be skipped as one word anyway: that would prove nothing)
+  for (const [talking, words] of [[false, 'Nandi ruko'], [true, 'ruko']]) {
+    if (talking) m.c.openTalk()
+    m.c.onPartial(words)
+    assert.equal(m.c.partialEarly, null, `"${words}": a stop word is a rule, not a judge call: never noted`)
+    clock.advance(pack.timing.earlyJudgeMs / 1000)
+    m.c.tick()
+    await s.runCurrent()
+    assert.equal(m.judge.calls.length, 0)
+    assert.equal(m.c.thinking, 0)
+  }
+  assert.equal(m.c.mode, LiveMode.TALKING)
+  m.c.switchMode(LiveMode.IDLE)
   m.c.t = parsePack(packText.replace('"early_judge_ms": 300,', '')).timing
   await settled(s, m, clock, FIRST)
   assert.equal(m.judge.calls.length, 0, 'an older pack: only the final line is judged')
   assert.equal(m.c.partialEarly, null)
+}))
+
+test('a_partial_of_nandis_own_voice_heard_just_after_she_stopped_starts_no_call', () => runTest(async (s) => {
+  const { m, clock } = rig(s)
+  m.voice.echoTexts = ['The lab camera is on your screen.']       // what Nandi just said; her voice stopped a moment ago
+  m.c.onPartial('the lab camera is on your screen')              // the ears transcribed her: its final is dropped as echo
+  assert.equal(m.c.partialEarly, null, 'never noted: a call on it could only be wasted')
+  clock.advance(pack.timing.earlyJudgeMs / 1000)
+  m.c.tick()
+  await s.runCurrent()
+  assert.equal(m.judge.calls.length, 0)
+  assert.equal(m.c.thinking, 0)
+  m.voice.echoTexts = []
+  await settled(s, m, clock, FIRST)                              // his own words right after: judged early as usual
+  assert.deepEqual(m.judge.calls.map(c => c.line), [FIRST])
+}))
+
+test('a_partial_noted_before_nandi_speaks_waits_until_she_is_quiet', () => runTest(async (s) => {
+  const { m, clock } = rig(s)
+  m.c.onPartial(FIRST)                                           // noted while she was quiet
+  m.voice.speaking = true                                        // a report starts before it settles
+  clock.advance(pack.timing.earlyJudgeMs / 1000)
+  m.c.tick()
+  await s.runCurrent()
+  assert.equal(m.judge.calls.length, 0, 'not while Nandi speaks')
+  assert.equal(m.c.thinking, 0)
+  assert.ok(m.c.partialEarly != null, 'the partial is kept')
+  m.voice.speaking = false
+  m.c.tick()
+  await s.runCurrent()
+  assert.deepEqual(m.judge.calls.map(c => c.line), [FIRST], 'once she is quiet')
+}))
+
+test('a_partial_settled_while_a_line_is_being_handled_waits_for_it', () => runTest(async (s) => {
+  const { m, clock } = rig(s)
+  const check = deferred()
+  m.c.voiceGate = { check: () => check.promise }
+  const handled = m.c.handle(said('Nandi?', 999, 1000))         // a presence line (no early call of its own), its voice still being checked
+  await s.runCurrent()
+  m.c.onPartial(FIRST)                                           // he goes straight on
+  clock.advance(pack.timing.earlyJudgeMs / 1000)
+  m.c.tick()
+  await s.runCurrent()
+  assert.equal(m.judge.calls.length, 0, 'not while a line is in hand')
+  assert.ok(m.c.partialEarly != null, 'the partial is kept')
+  check.complete({ verdict: 'owner', score: 0.7 })
+  await handled
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.voice.clips, ['presence'])
+  m.c.tick()
+  await s.runCurrent()
+  assert.deepEqual(m.judge.calls.map(c => c.line), [FIRST], 'then it starts')
+  assert.equal(m.c.thinking, 1)
+}))
+
+test('the_no_final_drop_waits_while_the_final_is_being_voice_checked', () => runTest(async (s) => {
+  const { m, b, clock } = rig(s)
+  await settled(s, m, clock, FIRST)
+  const check = deferred()
+  m.c.voiceGate = { check: () => check.promise }
+  const handled = m.c.handle(said(FIRST, 999.3, 1000.3))        // the final came; its voice check is slow
+  await s.runCurrent()
+  assert.equal(m.judge.calls.length, 1, 'the final keeps the call its partial started')
+  clock.advance(pack.timing.finalWaitS + pack.timing.hangMs / 1000 + 0.1)
+  m.c.tick()
+  assert.ok(m.c.earlyJudge != null && m.c.thinking === 1, 'not dropped: its line is in hand')
+  check.complete({ verdict: 'owner', score: 0.7 })
+  await handled
+  await s.advanceUntilIdle()
+  assert.equal(m.judge.calls.length, 1, 'its answer is used')
+  assert.equal(m.judge.signals[0].aborted, false)
+  assert.equal(b.tl.tasks.length, 1)
+  assert.equal(m.c.thinking, 0)
+}))
+
+test('the_no_final_drop_waits_while_the_final_is_still_queued', () => runTest(async (s) => {
+  const { m, b, clock } = rig(s)
+  await settled(s, m, clock, FIRST)
+  m.c.onLine(heard(FIRST, 1000.3))                               // the final waits its turn behind another line
+  clock.advance(pack.timing.finalWaitS + pack.timing.hangMs / 1000 + 0.1)
+  m.c.tick()
+  assert.ok(m.c.earlyJudge != null && m.c.thinking === 1, 'not dropped: its line is queued')
+  m.c.queue.clear()
+  await m.c.handle(heard(FIRST, 1000.3))
+  await s.advanceUntilIdle()
+  assert.equal(m.judge.calls.length, 1, 'its answer is used')
+  assert.equal(b.tl.tasks.length, 1)
+  assert.equal(m.c.thinking, 0)
 }))
 
 test('with_voice_id_the_final_keeps_the_call_its_partial_started', () => runTest(async (s) => {
