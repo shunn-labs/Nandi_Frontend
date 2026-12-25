@@ -1,5 +1,5 @@
 {
- "about": "Which shared design this copy of Live runs. The web leads: a change is made here first, then carried into the reference repo's spec/ folder (shunn-labs/Nandi_Conversation_Agent) with a change card. pack_stamp is the stamp of conversation-pack.json (rule: src/lib/live/test/packStamp.js); changes lists the change cards this copy has; spec_synced is the reference repo commit spec/ was last equal to.",
+ "about": "Which shared design this copy of Live runs. The web leads: a change is made here first, then carried into the reference repo's spec/ folder (shunn-labs/Nandi_Chetana) with a change card. pack_stamp is the stamp of conversation-pack.json (rule: src/lib/live/test/packStamp.js); changes lists the change cards this copy has; spec_synced is the reference repo commit spec/ was last equal to.",
  "pack_stamp": "f18f923d3078",
  "changes": [
   "L-000",

@@ -52,7 +52,7 @@ async function detailOf(res) {
 
 /**
  * The voice server's voice ID: { status, enroll, verify, deleteAll, deleteLine }.
- *   base     the voice server, e.g. https://dev-audio.shunnlabs.in
+ *   base     the voice server, e.g. https://dev-sanjay.shunnlabs.in
  *   headers  () => the login header ({ Authorization: 'Bearer …' })
  */
 export function voiceIdClient({ base, headers = () => ({}), fetchFn = (...a) => globalThis.fetch(...a) }) {

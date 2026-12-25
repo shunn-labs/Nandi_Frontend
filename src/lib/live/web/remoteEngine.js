@@ -117,7 +117,7 @@ export function pcmQueue() {
 
 export class RemoteEngine {
   /**
-   * url       the voice server's Live socket, e.g. wss://dev-audio.shunnlabs.in/v1/live/ws
+   * url       the voice server's Live socket, e.g. wss://dev-sanjay.shunnlabs.in/v1/live/ws
    * brain     { getToken, clientId, deviceName, recentChat? } (the page's, as for the in-page engine)
    * storage   this site's storage: the name Nandi calls you (Settings › Live)
    */

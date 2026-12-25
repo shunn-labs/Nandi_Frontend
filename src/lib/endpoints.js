@@ -15,7 +15,7 @@
 //
 //    VITE_API_BASE=https://brain.shunnlabs.in   npm run dev
 //    VITE_VISION_SIGNAL_URL=ws://localhost:8765/ws/signal
-//    VITE_AUDIO_BASE=https://dev-audio.shunnlabs.in
+//    VITE_AUDIO_BASE=https://dev-sanjay.shunnlabs.in
 // ═══════════════════════════════════════════════════════════
 
 // Brain serves the app's chat and display traffic over one origin:
@@ -35,7 +35,7 @@ const DEV_API = 'http://127.0.0.1:8000'
 const PROD_VISION_SIGNAL = 'wss://vision.shunnlabs.in/ws/signal'
 const DEV_VISION_SIGNAL = 'ws://127.0.0.1:8765/ws/signal'
 
-// Staging is https://dev-audio.shunnlabs.in — reach it with VITE_AUDIO_BASE or
+// Staging is https://dev-sanjay.shunnlabs.in (vision and audio in one: "Sanjay") — reach it with VITE_AUDIO_BASE or
 // the Settings override, never by default.
 const PROD_AUDIO = 'https://audio.shunnlabs.in'
 const DEV_AUDIO = 'http://127.0.0.1:8200'

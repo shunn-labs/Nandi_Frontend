@@ -2,7 +2,7 @@
 
 Plain JavaScript, no browser APIs: the always-listening agent's logic, ported line by line from the
 Android app's Kotlin core (`core/live/`, itself a port of the agent's Python,
-`shunn-labs/Nandi_Conversation_Agent`). Every number, word list and prompt comes from
+`shunn-labs/Nandi_Chetana`). Every number, word list and prompt comes from
 `pack/conversation-pack.json` (see `pack/SOURCE.md`). The tests are the Kotlin tests, test for test
 (`npm test`).
 
