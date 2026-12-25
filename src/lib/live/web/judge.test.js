@@ -34,7 +34,7 @@ test('judge: one line → the exact request, and the verdict', async () => {
     output_config: { effort: 'low', format: { type: 'json_schema', schema: pack.judge.verdictSchema } },
   })
   assert.deepEqual(Object.keys(params), ['model', 'max_tokens', 'system', 'messages', 'thinking', 'output_config'])
-  assert.equal(params.system[0].text.length, 7766)                // pack v7: +216 (a command naming where is not dictation)
+  assert.equal(params.system[0].text.length, 7852)                // pack v7: +216 (a command naming where is not dictation); v16: +86 (the quick_command rule)
   assert.equal(options.signal, ctl.signal)
 
   assert.equal(v.to, 'nandi')

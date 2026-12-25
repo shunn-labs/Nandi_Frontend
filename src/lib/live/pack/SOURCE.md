@@ -78,6 +78,20 @@ Version history:
   `card_sleep_s` (8: a Live that woke only to ask goes back to sleep this long after it is over) and `door_s` 3 → 4
   (the brain's small model may need 2.3 s to read an unusual answer). `brain.needs_you` is said only for a brain
   without Munshi. An older pack gets the same numbers as defaults, and 3 s for `door_s`.
+- **15** (2026-12-26): three roads, day 1 (spec L-018). `words.risky` loses `phone` and `whatsapp`: naming the device
+  or the app is not risky by itself ("open WhatsApp on my phone" goes at once); the verbs stay (call, send, message,
+  delete, pay, shut down …). Not in the pack: the `speed` event carries each finished task's own marks.
+- **16** (2026-12-27): early judge, short acks (spec L-019). `timing.early_judge_ms` (300): the judge starts on a
+  partial transcript that has stayed unchanged this long, before the line is final; the final line reuses that
+  call when its words are the same (case and punctuation aside), else it is judged again; no final within
+  `final_wait_s` + `hang_ms` drops the call. 0 = only on the final line (an older pack). The quick_command rule in
+  all four judge prompts: `say` is "" or 1 to 3 words, never the command's content or his words read back; a
+  risky one names its target in at most 4 words; an empty `say` plays a `clips.ok` line instead (never the same
+  one twice in a row), still only for the first command of a burst. `clips.job_started` (8 versions, English and
+  Hindi, each naming the screen): the long road's "your job has started" line, reserved for the ports (no code
+  plays it yet). `brain.report_verbatim_max_words` 15 → 12: a brain line of 13 words or more goes through the
+  report call. Not in the pack: a judge client that declares `takesLine` gets the judged words in the request
+  options (Chetana's brain look-alike hands them to the brain, which prepares his memory meanwhile).
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.

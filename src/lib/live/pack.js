@@ -135,6 +135,8 @@ export function parsePack(input) {
        */
       mergeS: dblOr(t, 'merge_s', 'timing.', 0),
       mergeWaitS: dblOr(t, 'merge_wait_s', 'timing.', 0),
+      /** v16 (spec L-019): the judge starts on a partial transcript unchanged this long; 0 = only on the final line (older packs). */
+      earlyJudgeMs: intOr(t, 'early_judge_ms', 'timing.', 0),
       pretendWorkS: dbl(t, 'pretend_work_s', 'timing.'),
       echoTailS: dbl(t, 'echo_tail_s', 'timing.'),
       keepDays: int(t, 'keep_days', 'timing.'),
