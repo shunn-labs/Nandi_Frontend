@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════
 //  pyfmt.js  –  the agent's Python habits, copied exactly
 //
-//  Nandi Live's logic is the agent's Python (Nandi_Conversation_Agent); the
+//  Nandi Live's logic is the agent's Python (Nandi_Chetana); the
 //  Kotlin port and this JavaScript port must give the same answers, and the
 //  shared test cases (test/rule-cases.json) were recorded from the Python. So
 //  wherever Python behaves differently from plain JavaScript, the Python way

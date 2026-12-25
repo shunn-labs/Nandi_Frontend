@@ -59,7 +59,7 @@ for scripts, but require the `x-dispatch-key` header (brain env
 The browser talks to the vision server directly over WebSocket (`src/lib/visionFrames.js`):
 camera frames go up on `/ws/frames/<stream_id>`, live views come down on
 `/ws/view/<stream_id>`. The setting is still called the signaling URL (default
-`wss://vision.shunnlabs.in/ws/signal`); the two paths are derived from it. To
+`wss://sanjay.shunnlabs.in/ws/signal`); the two paths are derived from it. To
 override for dev, run this in the browser console:
 
 ```js

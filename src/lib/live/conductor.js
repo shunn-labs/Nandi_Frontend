@@ -63,7 +63,7 @@
 //    the voice's connection is opened just before Nandi is likely to speak (voice.warm(), if it has one).
 //
 //  Dak (spec L-016, pack v13): the brain keeps what it has for the owner in his Dak (results, reminders,
-//  a reply he never heard, Vault events) and offers it to ONE awake Live (offer(o), from the page). At his
+//  a reply he never heard, Bhringi's events) and offers it to ONE awake Live (offer(o), from the page). At his
 //  next quiet moment (as for a report) Nandi says the brain's line ("I have something for you from the
 //  backend. Shall I show you?"); his short answer within dak_answer_s:
 //    yes ("haan", "dikhao") → 'shown' (the page opens his Dak) and up to 3 headlines, "and N more";

@@ -163,7 +163,7 @@ while it runs: a command said to Live, typed, or a scheduled run.
 **Where the code is:**
 - `src/lib/live.js`: the button and the panel state.
 - `src/lib/live/`: the core. This page leads: a change to Live is made here first, then carried into the
-  reference repo (`Nandi_Conversation_Agent`, folder `spec/`) and ported to the phone and the Pi from there
+  reference repo (`Nandi_Chetana`, folder `spec/`) and ported to the phone and the Pi from there
   (`src/lib/live/pack/SOURCE.md`).
 - `src/lib/live/pack/conversation-pack.json`: every number, word list and instruction Live uses. After editing
   it run `node scripts/live-pack-stamp.mjs` (a pack edited without its new stamp fails the tests).

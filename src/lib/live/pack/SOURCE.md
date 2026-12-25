@@ -6,7 +6,7 @@ the code. The same pack runs on the web, the desktop app (which loads this web a
 Pi.
 
 **The web leads.** A change to Live is made and tested here first, then carried into the reference repo
-`shunn-labs/Nandi_Conversation_Agent`, folder `spec/`: the canonical pack, the shared test cases, a state
+`shunn-labs/Nandi_Chetana`, folder `spec/`: the canonical pack, the shared test cases, a state
 diagram, one change card per change (`spec/changes/L-NNN-*.md`) and a ledger of which device has which change.
 The Android and Pi copies are ported from there later. `spec.lock.json` (next to the pack) says which change
 cards this copy has, its pack stamp, and the reference repo commit that `spec/` was last equal to.

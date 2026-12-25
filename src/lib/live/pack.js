@@ -2,7 +2,7 @@
 //  pack.js  –  the conversation pack: every number, word list and prompt
 //
 //  pack/conversation-pack.json is copied unchanged from the agent repo
-//  (shunn-labs/Nandi_Conversation_Agent, `bin/live pack`; see pack/SOURCE.md
+//  (shunn-labs/Nandi_Chetana, `bin/live pack`; see pack/SOURCE.md
 //  for the commit and hash). Nothing here is typed twice: the core reads the
 //  models, prices, timings, thresholds, word lists, quick lines and the
 //  judge's instructions from it, like the Kotlin LivePack.

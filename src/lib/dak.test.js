@@ -77,7 +77,7 @@ test('the words on the bell, the box and the cards', () => {
   assert.equal(boxSource({ unseen: 0, loaded: true, items: [] }), 'empty')
   assert.equal(sourceLabel({ kind: 'reply', source: 'chat' }), 'Reply')
   assert.equal(sourceLabel({ kind: 'action', source: 'nandi' }), 'Nandi asks')
-  assert.equal(sourceLabel({ kind: 'result', source: 'vault' }), 'Vault')
+  assert.equal(sourceLabel({ kind: 'result', source: 'vault' }), 'Bhringi')
   assert.equal(sourceLabel({ kind: 'note', source: 'garden' }), 'Garden')
   assert.equal(fileVerb('video/mp4'), 'Play')
   assert.equal(fileVerb('audio/mpeg'), 'Play')
