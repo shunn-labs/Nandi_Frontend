@@ -2,7 +2,7 @@
 //  dak.js  –  the owner's Dak on this screen (Brain: manager/dak.py, docs/dak.md)
 //
 //  Dak (the post) keeps what the brain has for him: reminders, scheduled
-//  results, a reply he never heard, Vault events, Nandi's proposals. This
+//  results, a reply he never heard, Bhringi's events, Nandi's proposals. This
 //  screen shows it in two places:
 //
 //    the bell   beside the clock: a red dot and the count of new items
@@ -105,7 +105,7 @@ export function boxSource(s) {
 }
 
 const SOURCES = {
-  scheduler: 'Scheduled', vault: 'Vault', chat: 'Reply', nandi: 'Nandi', memory: 'Memory', contacts: 'Contacts',
+  scheduler: 'Scheduled', vault: 'Bhringi', chat: 'Reply', nandi: 'Nandi', memory: 'Memory', contacts: 'Contacts',
   watch: 'Watch', user_data: 'My data', interaction: 'Needs you', system: 'System',
 }
 
