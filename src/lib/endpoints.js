@@ -18,6 +18,8 @@
 //    VITE_AUDIO_BASE=https://dev-sanjay.shunnlabs.in
 // ═══════════════════════════════════════════════════════════
 
+import { movedAddress } from './movedAddress.js'
+
 // Brain serves the app's chat and display traffic over one origin:
 // /auth/google-login, /api/upload, and the /ws/{chat,client-control,logs}
 // sockets. Speech is no longer the brain's: speech-to-text, text-to-speech,
@@ -32,12 +34,12 @@ const PROD_API = 'https://brain.shunnlabs.in'
 // to THAT instead. Pinning the family removes the ambiguity.
 const DEV_API = 'http://127.0.0.1:8000'
 
-const PROD_VISION_SIGNAL = 'wss://vision.shunnlabs.in/ws/signal'
+// Vision and audio are one server, "Sanjay", on one address (since 25 Dec 2026).
+const PROD_VISION_SIGNAL = 'wss://sanjay.shunnlabs.in/ws/signal'
 const DEV_VISION_SIGNAL = 'ws://127.0.0.1:8765/ws/signal'
 
-// Staging is https://dev-sanjay.shunnlabs.in (vision and audio in one: "Sanjay") — reach it with VITE_AUDIO_BASE or
-// the Settings override, never by default.
-const PROD_AUDIO = 'https://audio.shunnlabs.in'
+// Staging is https://dev-sanjay.shunnlabs.in — reach it with VITE_AUDIO_BASE or the Settings override, never by default.
+const PROD_AUDIO = 'https://sanjay.shunnlabs.in'
 const DEV_AUDIO = 'http://127.0.0.1:8200'
 const AUDIO_OVERRIDE_KEY = 'nandi_audio_base'
 
@@ -63,7 +65,7 @@ export const HEALTH_URL = `${API_BASE}/health`
  */
 export function getVisionSignalUrl() {
   return (
-    localStorage.getItem('nandi_vision_signal_url') ||
+    movedAddress(localStorage.getItem('nandi_vision_signal_url')) ||
     import.meta.env.VITE_VISION_SIGNAL_URL ||
     (import.meta.env.DEV ? DEV_VISION_SIGNAL : PROD_VISION_SIGNAL)
   )
@@ -142,7 +144,7 @@ export const DEFAULT_AUDIO_BASE =
 // Read at module load, so it must not throw: with site data blocked even
 // touching localStorage can, and that would stop the app from starting.
 function storedOverride() {
-  try { return normalizeHttpBase(localStorage.getItem(AUDIO_OVERRIDE_KEY)) } catch { return '' }
+  try { return normalizeHttpBase(movedAddress(localStorage.getItem(AUDIO_OVERRIDE_KEY))) } catch { return '' }
 }
 
 function resolveAudioBase() {
