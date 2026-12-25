@@ -352,6 +352,49 @@ test('an_ack_that_repeats_a_line_just_said_is_dropped', () => runTest(async (s) 
   assert.equal(last(lines(m.c)).ack, 'skipped: repeat')
 }))
 
+// ── spec L-019: an ack without words ────────────────────────────────────
+test('an_empty_say_is_acked_with_an_ok_clip_never_the_same_one_twice', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([
+    ['Nandi fan on karo', vr('', 'Turn on the fan', 'low', 'quick_command', 'hi')],
+    ['aur lights bhi', vr('', 'Turn on the lights', 'low', 'quick_command', 'hi')],
+    ['aur music chala do', vr('', 'Play some music', 'low', 'quick_command', 'hi')],
+  ]))
+  const b = brainMode(s, m, clock)
+  await m.c.handle(heard('Nandi fan on karo'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.voice.clips, ['ok'], 'no words from the judge: one of the pack\'s quick lines')
+  assert.deepEqual(m.voice.said, [], 'nothing invented')
+  assert.equal(last(lines(m.c)).ack, 'clip')
+  assert.equal(b.tl.tasks.length, 1)
+  assert.equal(b.tl.tasks[0].readyAt, clock.t + pack.timing.holdLowS, 'low risk: it goes at once, the clip plays meanwhile')
+  clock.advance(4)
+  await m.c.handle(heard('aur lights bhi'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.voice.clips, ['ok'], 'the second of a burst is silent, as with words (spec L-006)')
+  assert.equal(last(lines(m.c)).ack, 'skipped: burst')
+  assert.equal(b.tl.tasks.length, 2, 'it still goes to the brain')
+  clock.advance(pack.timing.ackBurstS + 0.1)
+  await m.c.handle(heard('aur music chala do'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.voice.clips, ['ok', 'ok'], 'a new burst: a clip again (LiveClips never picks one of the last two versions)')
+  assert.equal(b.tl.tasks.length, 3)
+}))
+
+test('a_risky_command_with_an_empty_say_is_held_without_an_ack', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([['Nandi Papa ko call karo', vr('', 'Call Papa', 'high', 'quick_command', 'hi')]]))
+  const b = brainMode(s, m, clock)
+  await m.c.handle(heard('Nandi Papa ko call karo'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.voice.said, [])
+  assert.deepEqual(m.voice.clips, [], 'nothing names what will happen: no clip either')
+  const t = b.tl.tasks[0]
+  assert.equal(t.readyAt, clock.t + hold, 'the hold from the start, so "ruko" can still stop it')
+  assert.equal(last(lines(m.c)).ack, undefined)
+  assert.equal(last(lines(m.c)).risk, 'high')
+}))
+
 test('the_judge_knows_his_name_and_the_chat_just_before', () => runTest(async (s) => {
   const clock = new Clock()
   const m = make(s, clock, verdictMap([['Nandi kaisa hai', v('nandi', 'chat', 0.95, 'बढ़िया! तुम बताओ?', '', 'hi')]]))

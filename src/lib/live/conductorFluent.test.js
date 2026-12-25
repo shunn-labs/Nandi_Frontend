@@ -1,6 +1,8 @@
 // Spec L-015, quicker turns (pack v12, brain mode): the judge starts while the line's voice is still being
 // checked; a command waits when he is already saying more, and his next line is judged together with it;
 // the voice's connection is opened just before Nandi is likely to speak.
+// Spec L-019 (pack v16, section A4): the judge also starts on a partial transcript that has stayed unchanged
+// early_judge_ms, before the line is final.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parsePack } from './pack.js'
@@ -67,11 +69,20 @@ test('the_judge_starts_while_the_voice_is_still_being_checked', () => runTest(as
 }))
 
 test('a_line_a_rule_settles_starts_no_early_call', () => runTest(async (s) => {
-  const { m } = rig(s)
+  const { m, clock } = rig(s)
   m.c.voiceGate = { check: async () => ({ verdict: 'owner', score: 0.7 }) }
   for (const words of ['Nandi?', 'hmm', 'ok']) {
     await m.c.handle(said(words, 999, 1000))
     await s.advanceUntilIdle()
+  }
+  assert.equal(m.judge.calls.length, 0)
+  assert.equal(m.c.thinking, 0)
+  for (const words of ['Nandi?', 'hmm', 'Nandi, so jao']) {                  // spec L-019: nor a partial of those that settles
+    m.c.sleeper = async () => {}
+    m.c.onPartial(words)
+    clock.advance(0.3)
+    m.c.tick()
+    await s.runCurrent()
   }
   assert.equal(m.judge.calls.length, 0)
   assert.equal(m.c.thinking, 0)
@@ -86,6 +97,189 @@ test('the_early_call_is_cancelled_when_the_words_judged_change', () => runTest(a
   await s.advanceUntilIdle()
   assert.equal(m.judge.calls.length, 1, 'no early call: a rule changes the words')
   assert.equal(b.tl.tasks.length, 1)
+}))
+
+// ── A4 (spec L-019, pack v16): the judge starts on a partial that stays unchanged early_judge_ms ──
+/** The partial `text` arrives now and stays unchanged early_judge_ms: the tick after that may start the judge. */
+async function settled(s, m, clock, text) {
+  m.c.onPartial(text)
+  clock.advance(pack.timing.earlyJudgeMs / 1000)
+  m.c.tick()
+  await s.runCurrent()
+}
+
+test('the_judge_starts_on_a_stable_partial_and_the_final_uses_it', () => runTest(async (s) => {
+  const { m, b, clock } = rig(s)
+  await settled(s, m, clock, FIRST)
+  assert.equal(m.judge.calls.length, 1, 'Haiku already has the words, before the transcriber commits the line')
+  assert.equal(m.judge.calls[0].line, FIRST)
+  assert.equal(b.tl.tasks.length, 0, 'nothing acts before the line is final')
+  assert.equal(m.c.thinking, 1, 'no report starts meanwhile')
+  assert.ok(m.voice.warms >= 1, 'the voice connection is opened as the judge starts')
+  await m.c.handle(heard(FIRST, 1000.3))
+  await s.advanceUntilIdle()
+  assert.equal(m.judge.calls.length, 1, 'the final line uses that answer: no second call')
+  assert.equal(m.judge.signals[0].aborted, false)
+  assert.equal(b.tl.tasks.length, 1)
+  assert.equal(b.tl.tasks[0].words, FIRST)
+  assert.deepEqual(m.voice.said, ['Lab camera ला रहा हूँ।'])
+  assert.equal(m.c.thinking, 0)
+  assert.equal(m.c.earlyJudge, null)
+  assert.equal(last(lines(m.c)).to, 'nandi')
+}))
+
+test('a_partial_that_keeps_changing_starts_nothing_until_it_settles', () => runTest(async (s) => {
+  const { m, clock } = rig(s)
+  m.c.onPartial('Nandi, put the')
+  clock.advance(0.2)
+  m.c.tick()
+  await s.runCurrent()
+  assert.equal(m.judge.calls.length, 0, 'he is still talking')
+  m.c.onPartial(FIRST)                                           // it grew: the wait starts again
+  clock.advance(0.2)
+  m.c.tick()
+  await s.runCurrent()
+  assert.equal(m.judge.calls.length, 0, '0.2 s after the change: not yet')
+  clock.advance(0.1)
+  m.c.tick()
+  await s.runCurrent()
+  assert.equal(m.judge.calls.length, 1)
+  assert.equal(m.judge.calls[0].line, FIRST, 'the words as they settled')
+}))
+
+test('a_final_that_differs_from_the_partial_is_judged_again', () => runTest(async (s) => {
+  const { m, b, clock } = rig(s)
+  await settled(s, m, clock, 'Nandi, put the lab camera')          // he paused mid-sentence
+  assert.equal(m.judge.calls.length, 1)
+  await m.c.handle(heard(FIRST, 1000.3))
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.judge.calls.map(c => c.line), ['Nandi, put the lab camera', FIRST], 'the final says more: judged again')
+  assert.ok(m.judge.signals[0].aborted, 'the first call is cancelled')
+  assert.equal(b.tl.tasks.length, 1)
+  assert.equal(b.tl.tasks[0].text, 'Show the lab camera on my screen', 'the second verdict is the one that acts')
+  assert.equal(m.c.thinking, 0)
+}))
+
+test('a_partial_that_grows_drops_the_call_started_on_its_shorter_words', () => runTest(async (s) => {
+  const { m, clock } = rig(s)
+  await settled(s, m, clock, 'Nandi, put the lab camera')
+  assert.equal(m.judge.calls.length, 1)
+  m.c.onPartial(FIRST)                                           // he went on: the shorter words are stale
+  assert.equal(m.c.earlyJudge, null)
+  assert.ok(m.judge.signals[0].aborted)
+  assert.equal(m.c.thinking, 0)
+  clock.advance(0.3)
+  m.c.tick()
+  await s.runCurrent()
+  assert.deepEqual(m.judge.calls.map(c => c.line), ['Nandi, put the lab camera', FIRST], 'the longer words, once they settle')
+}))
+
+test('case_and_punctuation_do_not_count_as_a_change', () => runTest(async (s) => {
+  const { m, b, clock } = rig(s, [['nandi put the lab camera on the screen', showCam]])
+  await settled(s, m, clock, 'nandi put the lab camera on the screen')   // the partial has no capitals or commas yet
+  await m.c.handle(heard(FIRST, 1000.3))
+  await s.advanceUntilIdle()
+  assert.equal(m.judge.calls.length, 1, 'the same words: the early answer is used')
+  assert.equal(m.judge.signals[0].aborted, false)
+  assert.equal(b.tl.tasks.length, 1)
+  assert.equal(b.tl.tasks[0].words, FIRST, 'the task carries the final text, not the partial')
+}))
+
+test('no_final_within_the_wait_drops_the_early_call', () => runTest(async (s) => {
+  const { m, clock } = rig(s)
+  await settled(s, m, clock, FIRST)
+  assert.equal(m.judge.calls.length, 1)
+  clock.advance(pack.timing.finalWaitS)
+  m.c.tick()
+  assert.ok(m.c.earlyJudge != null && m.c.thinking === 1, 'the transcriber may still commit the line')
+  clock.advance(pack.timing.hangMs / 1000 + 0.1)
+  m.c.tick()
+  await s.runCurrent()
+  assert.equal(m.c.earlyJudge, null, 'no line came: dropped')
+  assert.equal(m.c.thinking, 0, 'so a report may start again')
+  assert.ok(m.judge.signals[0].aborted)
+}))
+
+test('nothing_starts_on_a_partial_while_nandi_speaks_or_on_a_stop_word_or_in_an_older_pack', () => runTest(async (s) => {
+  const { m, clock } = rig(s)
+  m.voice.speaking = true
+  await settled(s, m, clock, FIRST)
+  assert.equal(m.judge.calls.length, 0, 'while Nandi speaks his words are about talking over her')
+  m.voice.speaking = false
+  await settled(s, m, clock, 'ruko')
+  assert.equal(m.judge.calls.length, 0, 'a stop word is a rule, not a judge call')
+  m.c.t = parsePack(packText.replace('"early_judge_ms": 300,', '')).timing
+  await settled(s, m, clock, FIRST)
+  assert.equal(m.judge.calls.length, 0, 'an older pack: only the final line is judged')
+  assert.equal(m.c.partialEarly, null)
+}))
+
+test('with_voice_id_the_final_keeps_the_call_its_partial_started', () => runTest(async (s) => {
+  const { m, b, clock } = rig(s)
+  m.c.voiceGate = { check: async () => ({ verdict: 'owner', score: 0.7 }) }
+  await settled(s, m, clock, FIRST)
+  assert.equal(m.judge.calls.length, 1)
+  await m.c.handle(said(FIRST, 999.3, 1000.3))
+  await s.advanceUntilIdle()
+  assert.equal(m.judge.calls.length, 1, 'not started again while the voice is checked (spec L-015 would have)')
+  assert.equal(b.tl.tasks.length, 1)
+  assert.equal(m.c.thinking, 0)
+}))
+
+test('a_partial_judged_early_is_dropped_when_the_final_is_not_his_voice', () => runTest(async (s) => {
+  const { m, b, clock } = rig(s)
+  m.c.voiceGate = { check: async () => ({ verdict: 'other', score: 0.1 }) }
+  await settled(s, m, clock, FIRST)
+  await m.c.handle(said(FIRST, 999.3, 1000.3))
+  await s.advanceUntilIdle()
+  assert.equal(m.judge.calls.length, 1)
+  assert.ok(m.judge.signals[0].aborted, 'someone else: the answer is never used')
+  assert.equal(b.tl.tasks.length, 0)
+  assert.deepEqual(m.voice.clips, ['not_owner'])
+  assert.equal(m.c.thinking, 0)
+}))
+
+test('a_partial_that_goes_on_from_a_waiting_command_is_judged_together_with_it', () => runTest(async (s) => {
+  const { m, b, clock } = rig(s)
+  await parkFirst(s, m, clock)                                   // FIRST waits: he is already saying more
+  await settled(s, m, clock, SECOND)                             // "and check it" settles while he still holds the floor
+  assert.deepEqual(m.judge.calls.map(c => c.line), [FIRST, JOINED], 'the partial is judged joined to the waiting command')
+  assert.equal(b.tl.tasks.length, 0)
+  clock.advance(0.4)
+  m.c.onUserTalking(false)
+  await m.c.handle(heard(SECOND, 1001.5))
+  await s.advanceUntilIdle()
+  assert.equal(m.judge.calls.length, 2, 'the final uses that answer')
+  assert.equal(b.tl.tasks.length, 1, 'one task')
+  assert.equal(b.tl.tasks[0].words, JOINED)
+  assert.deepEqual(m.voice.said, ['Camera ला के check करता हूँ।'], 'one okay')
+  assert.equal(m.c.parked, null)
+}))
+
+test('a_partial_no_line_followed_is_forgotten_when_another_line_comes', () => runTest(async (s) => {
+  const { m, clock } = rig(s, [['Nandi, what time is it', v('nandi', 'question', 0.95, 'साढ़े चार।', '', 'mixed')]])
+  m.c.onPartial(FIRST)                                           // not yet settled when its final comes
+  clock.advance(0.1)
+  await m.c.handle(heard('Nandi, what time is it', 1000.1))
+  await s.advanceUntilIdle()
+  assert.equal(m.c.partialEarly, null, 'a final line arrived: its partial is done with')
+  clock.advance(0.3)
+  m.c.tick()
+  await s.runCurrent()
+  assert.deepEqual(m.judge.calls.map(c => c.line), ['Nandi, what time is it'], 'no call on the stale partial')
+  assert.equal(m.c.thinking, 0)
+}))
+
+test('going_to_sleep_drops_a_call_started_on_a_partial', () => runTest(async (s) => {
+  const { m, clock } = rig(s)
+  m.c.sleeper = async () => {}
+  await settled(s, m, clock, FIRST)
+  assert.equal(m.judge.calls.length, 1)
+  await m.c.fallAsleep()
+  assert.equal(m.c.earlyJudge, null)
+  assert.ok(m.judge.signals[0].aborted)
+  assert.equal(m.c.thinking, 0)
+  assert.equal(m.c.partialEarly, null)
 }))
 
 // ── B1: a sentence split by a pause is one command ──────────────────────
