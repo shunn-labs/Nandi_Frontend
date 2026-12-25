@@ -11,7 +11,7 @@ import { cases, pack, packText } from './test/testRig.js'
 const rules = new LiveRules(pack.words, pack.thresholds)
 
 test('pack_reads_the_agents_numbers', () => {
-  assert.equal(pack.version, 14)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18); 11: dictation ends when he says so (2026-12-18); 12: quicker turns (2026-12-19); 13: Dak offers (2026-12-20); 14: cards asked aloud (2026-12-23)
+  assert.equal(pack.version, 15)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18); 11: dictation ends when he says so (2026-12-18); 12: quicker turns (2026-12-19); 13: Dak offers (2026-12-20); 14: cards asked aloud (2026-12-23); 15: three roads, day 1 — the phone and WhatsApp are not risky words by themselves, a task's own speed marks (2026-12-26)
   assert.equal(pack.hash.length, 12)
   assert.equal(pack.models.stt, 'scribe_v3_live')
   assert.equal(pack.models.judge, 'claude-haiku-5-5')
@@ -161,7 +161,10 @@ test('risky_commands_by_the_pack_word_list', () => {
   for (const c of ['Call Papa', "Send Rahul a WhatsApp: I'm running late", 'Delete the file report.pdf', 'Shut down the PC',
     'Pay the electricity bill', 'Email the budget to Amit', 'Restart my laptop']) assert.ok(r.isRisky(c), c)
   for (const c of ['Turn off the lights', 'What will the weather be like tomorrow?', 'Set an alarm for 06:00 tomorrow',
-    'Play some music', 'Open YouTube', 'Set the volume to 30']) assert.ok(!r.isRisky(c), c)
+    'Play some music', 'Open YouTube', 'Set the volume to 30',
+    // L-018: the device's name alone does not hold a command; the verbs still do
+    'Open WhatsApp on my phone', "What's my phone's battery", 'Torch on on my phone']) assert.ok(!r.isRisky(c), c)
+  for (const c of ['Call Mummy on WhatsApp', 'Send a WhatsApp to Ravi', 'Delete the photos on my phone']) assert.ok(r.isRisky(c), c)
 })
 
 test('without_a_name_or_earlier_chat_the_context_is_unchanged', () => {

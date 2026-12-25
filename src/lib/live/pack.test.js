@@ -82,7 +82,9 @@ test('pack_v4_carries_hold_by_risk_and_the_link_ping', () => {
   const bt = pack.brain.timing
   assert.ok(bt.linkPingS > 0 && bt.linkPongS > 0 && bt.linkFreshS > 0 && bt.linkCheckS > 0)
   assert.ok(bt.linkFreshS < bt.linkPingS, 'a task after a quiet spell is checked before the regular ping would catch it')
-  for (const w of ['call', 'whatsapp', 'send', 'delete', 'pay', 'shut down']) assert.ok(pack.words.risky.includes(w), w)
+  for (const w of ['call', 'send', 'message', 'delete', 'pay', 'shut down']) assert.ok(pack.words.risky.includes(w), w)
+  // L-018: naming the phone or WhatsApp is not risky by itself ("open WhatsApp on my phone" goes at once)
+  for (const w of ['phone', 'whatsapp']) assert.ok(!pack.words.risky.includes(w), `${w} is not a risky word`)
   for (const schema of [pack.brain.verdictSchema, pack.sleep.brainVerdictSchema]) {
     assert.deepEqual(schema.properties.risk.enum, ['low', 'high'])
     assert.ok(schema.required.includes('risk'))

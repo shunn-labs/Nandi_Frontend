@@ -1,6 +1,6 @@
 {
- "hash": "f18f923d3078",
- "pack_version": 14,
+ "hash": "c76b86afcb44",
+ "pack_version": 15,
  "models": {
   "stt": "scribe_v3_live",
   "stt_keyterms": [
@@ -524,13 +524,11 @@
   ],
   "risky": [
    "call",
-   "phone",
    "ring",
    "dial",
    "video call",
    "send",
    "message",
-   "whatsapp",
    "sms",
    "text",
    "email",
