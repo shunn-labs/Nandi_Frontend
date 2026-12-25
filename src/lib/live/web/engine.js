@@ -695,8 +695,12 @@ export class LiveEngine {
     if (!t.sentAt) return                            // never sent: nothing to time
     const hangS = this.pack.timing.hangMs / 1000      // the line ends a pause after your last word
     const startMs = t.heardAt ? (t.sentAt - t.heardAt + hangS) * 1000 : null
-    this.meter.taskTimed({ startMs, brainMs: (t.ended - t.sentAt) * 1000 })
-    this.bus.emit('speed', this.meter.speed())
+    const brainMs = (t.ended - t.sentAt) * 1000
+    this.meter.taskTimed({ startMs, brainMs })
+    // `last`: this task's own marks (L-018). Its id is the brain's request id, so the voice server's log line
+    // joins the brain's turn row; readers that only know the medians ignore it.
+    this.bus.emit('speed', { ...this.meter.speed(),
+      last: { id: t.id, start_ms: startMs == null ? null : Math.round(startMs), brain_ms: Math.round(brainMs), status: t.status } })
   }
 
   /** A report about these tasks starts: how long after their results came. */
