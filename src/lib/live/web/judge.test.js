@@ -48,6 +48,37 @@ test('judge: one line → the exact request, and the verdict', async () => {
   assert.equal(Math.round(m.calls[0][1]), 400)
 })
 
+test('a brain look-alike that takes the line gets the judged words in the options', async () => {
+  // spec L-019: Chetana's judge goes through the brain, which prepares his memory for these words meanwhile. The
+  // words travel in the request OPTIONS (the Messages body is unchanged: the real SDK would reject an extra field),
+  // only for a judge call, and only to a client that says so (takesLine).
+  const answer = () => message('{"to":"nandi","kind":"quick_command","confidence":0.93,"say":"","command":"turn off the lights","lang":"en"}')
+  const fake = new FakeClaude(answer)
+  fake.takesLine = true
+  const judge = new ClaudeJudge({ apiKey: 'unused', pack, meter: meter(), client: fake })
+  const ctl = new AbortController()
+  const v = await judge.judge(ctx, ctl.signal)
+  assert.equal(v.command, 'turn off the lights')
+  assert.deepEqual(fake.calls[0].options, { signal: ctl.signal, line: 'Nandi, turn off the lights.' })
+  assert.deepEqual(Object.keys(fake.calls[0].params), ['model', 'max_tokens', 'system', 'messages', 'thinking', 'output_config'])
+  assert.equal(fake.calls[0].params.messages[0].content, ctx.render())
+  await judge.judge(brainCtx)
+  assert.deepEqual(fake.calls[1].options, { line: 'Nandi, status?' }, 'no signal: the line alone')
+  await judge.tidy(['pack the bag'])
+  await judge.report({ finished: [] })
+  await judge.ping()
+  assert.equal(fake.calls.length, 5)
+  for (const c of fake.calls.slice(2)) assert.equal(c.options, undefined, 'tidy, report and ping carry no line')
+
+  const plain = new FakeClaude(answer)                            // the SDK path: never a line
+  await new ClaudeJudge({ apiKey: 'unused', pack, meter: meter(), client: plain }).judge(ctx, ctl.signal)
+  assert.deepEqual(plain.calls[0].options, { signal: ctl.signal })
+  const notTrue = new FakeClaude(answer)
+  notTrue.takesLine = 'yes'                                       // only the boolean true counts
+  await new ClaudeJudge({ apiKey: 'unused', pack, meter: meter(), client: notTrue }).judge(ctx)
+  assert.equal(notTrue.calls[0].options, undefined)
+})
+
 test('brain mode: the brain instructions and schema', async () => {
   const fake = new FakeClaude(() => message('{"to":"nandi","kind":"question","confidence":0.9,"say":"","command":"status","lang":"en"}'))
   await new ClaudeJudge({ apiKey: 'unused', pack, meter: meter(), client: fake }).judge(brainCtx)

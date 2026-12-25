@@ -216,13 +216,16 @@ function request(pack, system, user, schema, maxTokens) {
 /**
  * One line to judge: the brain-mode instructions when the brain is connected; on a device that can
  * sleep, the sleep versions (kind "sleep" and then_sleep) of either (phone: LiveNet ClaudeJudge).
+ * `line` (v16, spec L-019) is the judged text itself (the joined text when two pieces merged): not part of
+ * the Messages call, but a judge that goes through the brain hands it over, so the brain can prepare his
+ * memory for these words while Haiku decides.
  */
 export function judgeRequest(pack, ctx) {
   const sl = pack.sleep
   const [system, schema] = ctx.canSleep && sl != null
     ? (ctx.brain ? [sl.brainSystem, sl.brainVerdictSchema] : [sl.system, sl.verdictSchema])
     : ctx.brain ? [pack.brain.system, pack.brain.verdictSchema] : [pack.judge.system, pack.judge.verdictSchema]
-  return request(pack, system, ctx.render(), schema, pack.judge.maxTokens)
+  return { ...request(pack, system, ctx.render(), schema, pack.judge.maxTokens), line: ctx.line }
 }
 
 /** A dictated plan to tidy. */
