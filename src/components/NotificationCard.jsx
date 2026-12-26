@@ -1,7 +1,6 @@
 import React, { useState } from 'react'
 import Markdown from './Markdown.jsx'
-import { deliverFile } from '../lib/filesApi.js'
-import { getClientId } from '../lib/clientId.js'
+import { showFileHere } from '../lib/showFile.js'
 import { talkOutcomeText } from '../lib/talk.js'
 
 /**
@@ -20,7 +19,7 @@ export default function NotificationCard({ msg, onTalkAck }) {
   const show = async (id) => {
     setState(s => ({ ...s, [id]: 'opening' }))
     try {
-      await deliverFile(id, { type: 'client', client_id: getClientId() })
+      await showFileHere(id)
       setState(s => ({ ...s, [id]: 'shown' }))
     } catch (err) {
       setState(s => ({ ...s, [id]: err.message || 'failed' }))

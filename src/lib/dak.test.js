@@ -82,6 +82,8 @@ test('the words on the bell, the box and the cards', () => {
   assert.equal(fileVerb('video/mp4'), 'Play')
   assert.equal(fileVerb('audio/mpeg'), 'Play')
   assert.equal(fileVerb('application/pdf'), 'Show')
+  assert.equal(fileVerb('text/markdown', 'Report – Two pumps.md'), 'Open report')
+  assert.equal(fileVerb('text/markdown', 'notes.md'), 'Show')
   assert.deepEqual([sizeText(0), sizeText(900), sizeText(2048), sizeText(3.5 * 1024 * 1024), sizeText(40 * 1024 * 1024)],
     ['', '900 B', '2 KB', '3.5 MB', '40 MB'])
   const now = Date.parse('2026-12-20T12:00:00')

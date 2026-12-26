@@ -57,7 +57,8 @@ import { initialLiveLog, liveLogStep, noticeToShow } from '../lib/liveLog.js'
 import { boxTurns, buildTurns } from '../lib/turns.js'
 import { talkActivity, talkFoldsAt, talkIsUp } from '../lib/talkBox.js'
 import { liveKeysMissing } from '../lib/live/web/keys.js'
-import { dakDone, dakSeen, deliverFile, fetchDak, markNotificationsRead } from '../lib/filesApi.js'
+import { dakDone, dakSeen, fetchDak, markNotificationsRead } from '../lib/filesApi.js'
+import { showFileHere } from '../lib/showFile.js'
 import { boxSource, dakChime, dakDoneHere, dakFromList, dakFromState, dakInitial } from '../lib/dak.js'
 import { scheduleText, waitingText } from '../lib/taskText.js'
 import { THEMES, SCHEMES, applyTheme, applyScheme, loadTheme, loadScheme } from '../lib/themes.js'
@@ -1167,7 +1168,6 @@ export default function ChatView({ onLogout }) {
       loadDak(false)
     })
   }, [loadDak])
-  const showDakFile = useCallback(id => deliverFile(id, { type: 'client', client_id: getClientId() }), [])
   const handleSendRef = useRef(null)
   handleSendRef.current = handleSend
   // An item that proposes something: his yes sends its command as if he had typed it.
@@ -1222,11 +1222,11 @@ export default function ChatView({ onLogout }) {
       case 'job': return <ActivityCard item={m} onStop={handleStopTask} />
       case 'notification': return <NotificationCard msg={m} onTalkAck={handleTalkAck} />
       case 'answer': return <AnswerCard msg={m} />
-      case 'dak': return <DakBox dak={m} onShowFile={showDakFile} onAnswer={answerDak} onClear={clearDak} onRetry={retryDak} />
+      case 'dak': return <DakBox dak={m} onShowFile={showFileHere} onAnswer={answerDak} onClear={clearDak} onRetry={retryDak} />
       default: return null
     }
   }, [handleVisionCapture, handlePromptAnswer, handlePlanChange, handleMemoryPlanChange, handleStopTask, setAspect,
-    handleTalkAck, liveAwake, liveUi.door, showDakFile, answerDak, clearDak, retryDak])
+    handleTalkAck, liveAwake, liveUi.door, answerDak, clearDak, retryDak])
 
   // On the stage.
   const renderContent = renderBody
