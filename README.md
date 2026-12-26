@@ -267,11 +267,14 @@ A camera can send its microphone along: picture and sound are one stream, and bo
 - A stream with sound counts as a microphone: Sanjay opens it only for its owner's login. Another login sees a
   note instead of the picture, until the microphone is off again.
 
+- **The way:** in the house the video comes from the PC directly, in full HD. Outside it comes from the PC through
+  Cloudflare's relay service, as 720p. When the PC is off, the server steps in. Sanjay picks the way; if a connection
+  doesn't come up, the tile tries the next one by itself. Hold the pointer over the tile's state to see which it is.
 - When a connection ends (a camera's sound is switched, a phone changes networks, a relay restarts), the tile
   notices at once and is back in a second or two. If a camera is connected but sends nothing, the tile says "the
   picture stands still".
 
-Where the code is: `src/lib/mediaHub.js` (sending and playing), `src/lib/tileSound.js` (when a tile starts muted
+Where the code is: `src/lib/mediaHub.js` (sending and playing), `src/lib/mediaRoute.js` (which way), `src/lib/tileSound.js` (when a tile starts muted
 and what its button says; tested by `npm test`), `src/components/VisionBox.jsx` (the tile).
 
 ## Hooking up your own AI

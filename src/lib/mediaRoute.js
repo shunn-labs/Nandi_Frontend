@@ -1,32 +1,45 @@
 // ═══════════════════════════════════════════════════════════
 //  mediaRoute.js  –  the small decisions behind mediaHub.js (no browser needed)
 //
-//  There are two video relays: one on the PC at home, one on the server. Sanjay
-//  picks one for every call and says which in the answer (X-Media-Route: home |
-//  server). Whether this device can really reach the PC only shows when it tries:
-//  if not, it asks for the server's relay for the next ten minutes.
+//  Video can take three ways: "home" (a relay on the PC, inside the house), "outside"
+//  (a relay on the PC too, reached through Cloudflare) and "server" (the relay on the
+//  server, when the PC is off). Sanjay picks one for every call and says which in the
+//  answer (X-Media-Route). Whether it really works from this device only shows when it
+//  tries: a way that doesn't is left out for the next ten minutes.
 // ═══════════════════════════════════════════════════════════
 
 export const AWAY_MS = 10 * 60 * 1000
 
-/** Remembers that the relay at home could not be reached from here. */
+/** Remembers which ways didn't work from here. */
 export function createRouteMemory(now = Date.now) {
-  let until = 0
+  let until = {}
+  const works = (way) => now() >= (until[way] || 0)
   return {
-    /** The address to call, with the wish for the server's relay when that is needed. */
-    url: (u) => (now() < until ? `${u}${u.includes('?') ? '&' : '?'}route=server` : u),
+    /** The address to call: after a failed try it asks for the next way. */
+    url(u) {
+      const wish = !works('outside') ? 'server' : !works('home') ? 'outside' : ''
+      return wish ? `${u}${u.includes('?') ? '&' : '?'}route=${wish}` : u
+    },
     /** The way a new call will probably take, from what the server said about this device. */
-    likely: (said) => (now() < until || said !== 'home' ? 'server' : 'home'),
+    likely(said) {
+      if (said === 'home' && works('home')) return 'home'
+      return (said === 'home' || said === 'outside') && works('outside') ? 'outside' : 'server'
+    },
     /** No connection came up. True = another try goes a different way, so try again right away. */
     failed(route) {
-      if (route !== 'home') return false
-      until = now() + AWAY_MS
+      if (route !== 'home' && route !== 'outside') return false
+      until[route] = now() + AWAY_MS
       return true
     },
     /** This device changed networks: everything may be different now. */
-    reset() { until = 0 },
+    reset() { until = {} },
   }
 }
+
+/** Does an offer list this device's own address at Cloudflare's relay service? */
+export const hasRelayAddress = (sdp) => /^a=candidate:.* typ relay\b/m.test(sdp || '')
+
+const WAYS = { home: 'home network', outside: 'through Cloudflare', server: 'over the server' }
 
 /** What to ask a camera for. The network at home carries full HD; outside it stays at 720p. */
 export function cameraWish(route) {
@@ -57,7 +70,7 @@ export function quality(before, now) {
   const same = secs > 0.2 && ['bytesReceived', 'framesDecoded'].every(k => (now[k] || 0) >= (before[k] || 0))   // not a new connection
   const part = (key) => Math.max(0, (now[key] || 0) - (same ? before[key] || 0 : 0))
   const long = []
-  if (now.route) long.push(now.route === 'home' ? 'home network' : 'over the server')
+  if (WAYS[now.route]) long.push(WAYS[now.route])
   if (same) long.push(`${(part('bytesReceived') * 8 / secs / 1e6).toFixed(1)} Mbit/s`)
   const shown = part('jitterBufferEmittedCount')
   if (shown) {

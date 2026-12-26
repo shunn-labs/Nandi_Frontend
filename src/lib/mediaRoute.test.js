@@ -1,23 +1,39 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { AWAY_MS, bitrateFor, cameraWish, createRouteMemory, quality } from './mediaRoute.js'
+import { AWAY_MS, bitrateFor, cameraWish, createRouteMemory, hasRelayAddress, quality } from './mediaRoute.js'
 
-test('a home relay that cannot be reached is left alone for ten minutes', () => {
+test('a way that does not work is left alone for ten minutes, and the next one is asked for', () => {
   let t = 1000
   const m = createRouteMemory(() => t)
   assert.equal(m.url('https://s/cam/whep'), 'https://s/cam/whep')
   assert.equal(m.likely('home'), 'home')
-  assert.equal(m.failed('server'), false)                    // the other way isn't better: no quick retry
+  assert.equal(m.failed('server'), false)                    // there is no other way after it: no quick retry
   assert.equal(m.url('https://s/cam/whep'), 'https://s/cam/whep')
   assert.equal(m.failed('home'), true)
-  assert.equal(m.url('https://s/cam/whep'), 'https://s/cam/whep?route=server')
+  assert.equal(m.url('https://s/cam/whep'), 'https://s/cam/whep?route=outside')
+  assert.equal(m.likely('home'), 'outside')
+  t += 60 * 1000
+  assert.equal(m.failed('outside'), true)
   assert.equal(m.url('https://s/cam/whep?key=1'), 'https://s/cam/whep?key=1&route=server')
   assert.equal(m.likely('home'), 'server')
-  t += AWAY_MS + 1
+  t += AWAY_MS - 60 * 1000 + 1                               // home may be tried again, outside not yet
+  assert.equal(m.likely('home'), 'home')
+  assert.equal(m.likely('outside'), 'server')
+  t += 60 * 1000
   assert.equal(m.url('https://s/cam/whep'), 'https://s/cam/whep')
   m.failed('home')
+  m.failed('outside')
   m.reset()                                                  // the device changed networks
   assert.equal(m.likely('home'), 'home')
+  assert.equal(m.likely('outside'), 'outside')
+})
+
+test('an offer with an address at Cloudflare is told from one without', () => {
+  const line = (type) => `v=0\r\na=candidate:1 1 udp 41885695 104.30.1.2 50000 typ ${type} raddr 1.2.3.4 rport 5\r\na=mid:0\r\n`
+  assert.equal(hasRelayAddress(line('relay')), true)
+  assert.equal(hasRelayAddress(line('srflx')), false)
+  assert.equal(hasRelayAddress('v=0\r\n'), false)
+  assert.equal(hasRelayAddress(undefined), false)
 })
 
 test('an older Sanjay that says no route counts as the server', () => {
@@ -28,6 +44,8 @@ test('an older Sanjay that says no route counts as the server', () => {
 test('full HD at home, 720p outside', () => {
   assert.equal(cameraWish('home').width.ideal, 1920)
   assert.equal(cameraWish('server').height.ideal, 720)
+  assert.equal(cameraWish('outside').height.ideal, 720)
+  assert.equal(bitrateFor(1920, 1080, 'outside'), 4e6)
   assert.equal(bitrateFor(1920, 1080, 'home'), 8e6)
   assert.equal(bitrateFor(1920, 1080, 'server'), 4e6)
   assert.equal(bitrateFor(1280, 720, 'home'), 4e6)
@@ -48,6 +66,7 @@ test('what a tile says about its picture', () => {
   assert.equal(quality(look(), look({ at: 12_000 })).short, 'the picture stands still')      // connected, nothing comes
   assert.equal(quality(null, look()).short, '1080p')         // the first look can't count yet
   assert.equal(quality(null, look({ route: 'server' })).long, 'over the server · 32 ms · 0% lost')
+  assert.equal(quality(null, look({ route: 'outside' })).long, 'through Cloudflare · 32 ms · 0% lost')
 })
 
 test('a new connection starts counting again', () => {
