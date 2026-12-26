@@ -159,9 +159,16 @@ async function exchange(url, pc, { startKbps = 0, said = '' } = {}) {
   let answer = await r.text()
   if (startKbps) answer = withStartBitrate(answer, startKbps)
   const loc = r.headers.get('Location')
-  await pc.setRemoteDescription({ type: 'answer', sdp: answer })
+  const location = loc ? new URL(loc, url).toString() : null
+  try {
+    await pc.setRemoteDescription({ type: 'answer', sdp: answer })
+  } catch (err) {
+    // closed meanwhile: tell the relay, or it takes this for a way that doesn't work here
+    hangUp(location, pc)
+    throw err
+  }
   const way = r.headers.get('X-Media-Route')
-  return { location: loc ? new URL(loc, url).toString() : null, route: CONNECT_TIMEOUT_MS[way] ? way : 'server' }
+  return { location, route: CONNECT_TIMEOUT_MS[way] ? way : 'server' }
 }
 
 /** Resolves when the connection to the relay is up, rejects if it doesn't come up in time. */
