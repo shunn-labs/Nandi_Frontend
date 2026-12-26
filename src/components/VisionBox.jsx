@@ -1,6 +1,7 @@
 import React, { memo, useEffect, useRef, useState } from 'react'
 import { startFrameConsumer } from '../lib/visionFrames.js'
 import { playStream, resolveStream } from '../lib/mediaHub.js'
+import { quality } from '../lib/mediaRoute.js'
 import { downloadFile } from '../lib/filesApi.js'
 import AudioBox from './AudioBox.jsx'
 import FileViewer from './FileViewer.jsx'
@@ -29,6 +30,8 @@ import { setCameraFacing } from '../lib/uiPrefs.js'
  *   ⤺  Switch  — flip front ↔ back camera (camera only)
  *   ⤓  Save    — download the frame from Nandi's files (frames the brain stored)
  *   (Closing is the panel's job.)
+ * The corner of a live view says how good the picture is (size, pictures per
+ * second); a click adds the way it came, its bitrate, delay and loss.
  *
  * onAspect(boxId, width / height) reports the media's real shape once it is
  * known (and again if a stream changes resolution), so the window can take
@@ -56,6 +59,8 @@ function MediaBox({ box, onCapture, onAspect }) {
   // stream only: 'pending' until the server says 'webrtc' (media hub) or 'ws'
   const [transport, setTransport] = useState('pending')
   const [resolveTick, setResolveTick] = useState(0)
+  const [picture, setPicture] = useState(null)        // stream over WebRTC: mediaRoute.quality()
+  const [details, setDetails] = useState(false)
 
   // ── Stream mode: ask the server how to play this stream id ──
   useEffect(() => {
@@ -131,6 +136,21 @@ function MediaBox({ box, onCapture, onAspect }) {
       consumerRef.current?.close()
     }
   }, [box.type, box.streamId, transport, resolveTick])
+
+  // ── Stream mode: how good is the picture? ──
+  useEffect(() => {
+    if (box.type !== 'stream' || transport !== 'webrtc' || state !== 'live') { setPicture(null); return }
+    let before = null
+    let gone = false
+    const id = setInterval(async () => {
+      const now = await consumerRef.current?.getStats?.()
+      if (gone || !now) return
+      const q = quality(before, now)
+      before = now
+      setPicture(p => (p?.short === q?.short && p?.long === q?.long ? p : q))
+    }, 2000)
+    return () => { gone = true; clearInterval(id) }
+  }, [box.type, transport, state])
 
   // ── Camera mode: attach local stream and react to switches ──
   useEffect(() => {
@@ -274,11 +294,16 @@ function MediaBox({ box, onCapture, onAspect }) {
         />
       )}
 
-      {box.type !== 'frame' && (
+      {box.type !== 'frame' && (picture && state === 'live' ? (
+        <button type="button" className="vbox__state vbox__state--live vbox__state--more" title={picture.long}
+          onClick={() => setDetails(d => !d)}>
+          LIVE · {picture.short}{details && <><br />{picture.long}</>}
+        </button>
+      ) : (
         <span className={`vbox__state vbox__state--${state}`} title={pathTitle}>
           {state === 'live' ? (box.type === 'camera' ? `LIVE · ${cameraPath} · ${facingLabel}` : 'LIVE') : state}
         </span>
-      )}
+      ))}
 
       {/* Where the picture comes from, on the picture itself (like a CCTV overlay). */}
       {(box.streamId || box.camera) && (
