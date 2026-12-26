@@ -268,12 +268,10 @@ test('pack_v17_chetana_picks_the_quick_action', () => {
   for (const schema of [pack.judge.verdictSchema, pack.sleep.verdictSchema]) assert.ok(!('action' in schema.properties), 'no brain: no action')
   for (const [name, system] of Object.entries({ brain: pack.brain.system, sleepBrain: pack.sleep.brainSystem })) {
     assert.ok(system.includes('7. action — the user context may hold a QUICK ACTIONS list'), `${name}: the field text`)
-    assert.ok(system.includes('Fill action only when kind is quick_command, risk is low, and exactly ONE listed action does the WHOLE command'), name)
-    assert.ok(system.includes('Otherwise null: two actions, a vague target, a missing argument, anything not listed, a question that is not a listed read.'), name)
     assert.ok(system.includes('quick_actions'), `${name}: the examples show the context key`)
     assert.ok(system.includes('"action":{"tool":"ubuntu_control.set_volume","device":"pc","args":[{"name":"percent","value":"30"}]}'), `${name}: the filled example`)
     assert.ok(system.includes('NEW LINE: "Nandi, shut down the PC and lights off"'), `${name}: the two-part example`)
-    assert.equal((system.match(/"action":null/g) || []).length, 9, `${name}: every brain-connected example carries action (7 in v17, +2 effort examples in v18)`)
+    assert.equal((system.match(/"action":null/g) || []).length, 11, `${name}: every brain-connected example carries action (7 in v17, +2 effort examples in v18, +2 in v19)`)
     assert.ok(!system.includes('QUICK ACTIONS (one per line'), `${name}: the list itself is not in the cached system text`)
   }
   for (const system of [pack.judge.system, pack.sleep.system]) assert.ok(!system.includes('7. action') && !system.includes('"action"'), 'no brain: no action field')
@@ -312,10 +310,10 @@ test('pack_v18_four_tasks_at_once_and_the_verdicts_effort', () => {
       assert.ok(system.includes(w), `${name}: ${w}`)
     }
     assert.ok(system.indexOf('7. action') < system.indexOf('8. effort') && system.indexOf('8. effort') < system.indexOf('Examples with the brain connected'), `${name}: after action, before the examples`)
-    assert.equal((system.match(/"effort":"auto"/g) || []).length, 8, `${name}: the brain-connected examples of v17 say auto`)
-    assert.ok(system.includes('NEW LINE: "Nandi jaldi se fan off kar do"') && system.includes('"action":null,"effort":"quick"}'), `${name}: a quick example`)
-    assert.ok(system.includes('achhe se socho aur solar panels') && system.includes('"action":null,"effort":"deep"}'), `${name}: a deep example`)
-    assert.equal((system.match(/"effort":"/g) || []).length, 10, `${name}: every brain-connected example carries effort, no other`)
+    assert.equal((system.match(/"effort":"auto"/g) || []).length, 11, `${name}: the brain-connected examples of v17 and v19 say auto`)
+    assert.ok(system.includes('NEW LINE: "Nandi jaldi se fan off kar do"') && system.includes('"action":null,"covers":"none","effort":"quick"}'), `${name}: a quick example`)
+    assert.ok(system.includes('achhe se socho aur solar panels') && system.includes('"action":null,"covers":"none","effort":"deep"}'), `${name}: a deep example`)
+    assert.equal((system.match(/"effort":"/g) || []).length, 13, `${name}: every brain-connected example carries effort, no other`)
   }
   for (const system of [pack.judge.system, pack.sleep.system]) assert.ok(!system.includes('8. effort') && !system.includes('"effort"'), 'no brain: no effort field')
   assert.ok(pack.brain.system.startsWith(pack.judge.system.slice(0, -'Reply with the JSON object only.\n'.length)), 'the no-brain prompt is still its prefix')
@@ -327,4 +325,37 @@ test('pack_v18_four_tasks_at_once_and_the_verdicts_effort', () => {
   }
   const p = parsePack(older)
   assert.ok(!('effort' in p.brain.verdictSchema.properties) && !('effort' in p.sleep.brainVerdictSchema.properties))
+})
+
+test('pack_v19_a_quick_pick_only_for_his_whole_line', () => {
+  assert.ok(pack.version >= 19)
+  // spec L-022: `covers` in BOTH brain verdict schemas, required, written right after `action` (structured outputs keep the
+  // schema's order), so the judge reads his line once more with its pick in front of it
+  for (const [name, schema] of Object.entries({ brain: pack.brain.verdictSchema, sleepBrain: pack.sleep.brainVerdictSchema })) {
+    assert.deepEqual(schema.properties.covers, { type: 'string', enum: ['all', 'part', 'none'] }, name)
+    for (const keys of [Object.keys(schema.properties), schema.required]) assert.equal(keys.indexOf('covers'), keys.indexOf('action') + 1, `${name}: right after action`)
+  }
+  for (const schema of [pack.judge.verdictSchema, pack.sleep.verdictSchema]) assert.ok(!('covers' in schema.properties), 'no brain: no covers')
+  for (const [name, system] of Object.entries({ brain: pack.brain.system, sleepBrain: pack.sleep.brainSystem })) {
+    for (const w of ['It is a shortcut for the plainest commands only. null is always safe', 'kind is quick_command (a question or a correction never has one)',
+      'his whole line asks for exactly ONE thing and one listed action does all of it', 'every argument is something he said in this line',
+      'he names no device and it is not about a light or a switch', 'the line leans on something said before', 'When unsure, null.', 'covers — written after action']) {
+      assert.ok(system.includes(w), `${name}: ${w}`)
+    }
+    assert.ok(!system.includes('Fill action only when kind is quick_command, risk is low, and exactly ONE'), `${name}: the old, looser rule is gone`)
+    // every example says it, and it agrees with the example's own action
+    const examples = system.split('\n').filter(l => l.startsWith('{') && l.includes('"action":')).map(l => JSON.parse(l))
+    assert.equal(examples.length, 13, name)
+    for (const e of examples) assert.equal(e.covers, e.action ? 'all' : 'none', `${name}: ${e.command}`)
+    assert.deepEqual(examples.filter(e => e.action).map(e => e.action.tool).sort(), ['android.set_setting', 'ubuntu_control.set_volume'], name)
+    for (const l of ['mere phone ka torch on kar do', 'PC pe YouTube kholo aur koi bhajan chala do', 'volume thoda kam karo']) assert.ok(system.includes(`NEW LINE: "${/torch/.test(l) ? 'Nandi, ' : ''}${l}"`), `${name}: ${l}`)
+  }
+  for (const system of [pack.judge.system, pack.sleep.system]) assert.ok(!system.includes('"covers"'), 'no brain: no covers field')
+  // an older pack without the field still loads, and its picks ride as before (conductorBrain.test.js)
+  const older = JSON.parse(packText)
+  for (const schema of [older.brain.verdict_schema, older.sleep.brain_verdict_schema]) {
+    delete schema.properties.covers
+    schema.required = schema.required.filter(k => k !== 'covers')
+  }
+  assert.ok(!('covers' in parsePack(older).brain.verdictSchema.properties))
 })

@@ -489,6 +489,21 @@ test('only_a_quick_command_carries_a_pick_a_question_or_a_correction_does_not', 
   assert.deepEqual(b.tl.tasks[2].quick, { ...PICK, confidence: 0.95 })
 }))
 
+test('a_pick_rides_only_when_the_judge_says_it_does_his_whole_line', () => runTest(async (s) => {
+  // spec L-022: "PC pe YouTube kholo aur koi bhajan chala do" is more than "open YouTube": the full brain does it
+  const clock = new Clock()
+  const judged = (covers) => Verdict.parse(JSON.stringify({ to: 'nandi', kind: 'quick_command', confidence: 0.95, say: '', command: `Volume ${covers}`,
+    lang: 'en', risk: 'low', action: { tool: PICK.tool, device: 'pc', args: [{ name: 'percent', value: '30' }] }, ...(covers === 'absent' ? {} : { covers }), effort: 'auto' }))
+  const said = ['all', 'part', 'none', 'absent', ' ALL ', 'most', 7]
+  const m = make(s, clock, verdictMap(said.map((c, i) => [`Nandi line ${i}`, judged(c)])))
+  const b = brainMode(s, m, clock)
+  for (const i of said.keys()) { await m.c.handle(heard(`Nandi line ${i}`)); clock.advance(5) }
+  await s.advanceUntilIdle()
+  assert.equal(b.tl.tasks.length, said.length, 'every command still goes to the brain')
+  assert.deepEqual(b.tl.tasks.map(t => t.quick != null), [true, false, false, true, true, false, false])
+  assert.deepEqual(lines(m.c).map(l => l.quick !== ''), [true, false, false, true, true, false, false], 'the line record names only a pick that rode')
+}))
+
 test('a_pick_without_a_device_or_args_still_rides_and_a_verdict_without_action_sends_none', () => runTest(async (s) => {
   const clock = new Clock()
   const m = make(s, clock, verdictMap([

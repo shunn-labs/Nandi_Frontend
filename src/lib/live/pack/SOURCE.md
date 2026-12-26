@@ -118,6 +118,13 @@ Version history:
   brain-connected examples carry `"effort":"auto"`. The task carries it to the brain in the query frame as `effort` (the
   brain's roads: quick = low effort, few steps, no climb; deep = the long road); '' (an older pack) = auto. Not in the
   pack: the page passes a card's `request_id` to Live, so the right one of several running tasks is marked "needs you".
+- **19** (2026-12-26): a quick action only for his whole line (spec L-022). A replay of past commands showed the judge picking
+  an action for a part of what was said ("open YouTube and play a song" → open YouTube) or guessing a device or a level.
+  Both brain prompts get a stricter rule 7 (exactly one thing, every argument said in this line, the device he named, else
+  null; "When unsure, null"), three examples, and the brain-mode verdict gains `covers` (`brain.verdict_schema` and
+  `sleep.brain_verdict_schema`, required, right after `action`): `all` when that one action does everything the line says,
+  `part`, or `none` with no action. The core sends the pick to the brain only on `all`; '' (an older pack) = as before. A
+  command without a pick takes the brain's normal road, so nothing is lost but a few seconds.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.
