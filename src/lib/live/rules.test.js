@@ -11,7 +11,7 @@ import { cases, pack, packText } from './test/testRig.js'
 const rules = new LiveRules(pack.words, pack.thresholds)
 
 test('pack_reads_the_agents_numbers', () => {
-  assert.equal(pack.version, 16)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18); 11: dictation ends when he says so (2026-12-18); 12: quicker turns (2026-12-19); 13: Dak offers (2026-12-20); 14: cards asked aloud (2026-12-23); 15: three roads, day 1 — the phone and WhatsApp are not risky words by themselves, a task's own speed marks (2026-12-26); 16: early judge on stable partial words, short acks, clips.job_started, verbatim 12 (2026-12-26)
+  assert.equal(pack.version, 17)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18); 11: dictation ends when he says so (2026-12-18); 12: quicker turns (2026-12-19); 13: Dak offers (2026-12-20); 14: cards asked aloud (2026-12-23); 15: three roads, day 1 — the phone and WhatsApp are not risky words by themselves, a task's own speed marks (2026-12-26); 16: early judge on stable partial words, short acks, clips.job_started, verbatim 12 (2026-12-26); 17: Chetana picks the quick action — `action` in both brain verdicts, the brain's QUICK ACTIONS list in the judge's context (2026-12-26)
   assert.equal(pack.hash.length, 12)
   assert.equal(pack.models.stt, 'scribe_v3_live')
   assert.equal(pack.models.judge, 'claude-haiku-5-5')
@@ -154,6 +154,47 @@ test('verdict_and_tidy_parse', () => {
   assert.equal(missing.lang, 'en')
   const t = Tidy.parse('{"title":"Tomorrow","points":["gym","review"],"say":"Sir, 2 points."}')
   assert.deepEqual(t.points, ['gym', 'review'])
+})
+
+test('verdict_action_is_read_as_the_pack_schema_sends_it', () => {
+  // spec L-020: the judge's pick of a listed quick action. The pack's schema sends args as [{ name, value }] text pairs
+  // (structured outputs allow no free-form object); the core carries them as an object name → text.
+  const base = '"to":"nandi","kind":"quick_command","confidence":0.9,"say":"","command":"Set the PC volume to 30","lang":"en","risk":"low"'
+  const v = Verdict.parse(`{${base},"action":{"tool":"ubuntu_control.set_volume","device":"pc","args":[{"name":"percent","value":"30"}]}}`)
+  assert.deepEqual(v.action, { tool: 'ubuntu_control.set_volume', device: 'pc', args: { percent: '30' } })
+  assert.deepEqual([v.to, v.kind, v.command, v.risk, v.confidence], ['nandi', 'quick_command', 'Set the PC volume to 30', 'low', 0.9], 'nothing else changes')
+  assert.equal(Verdict.parse(`{${base},"action":null}`).action, null)
+  assert.equal(Verdict.parse(`{${base}}`).action, null, 'an older pack: no field')
+  assert.equal(Verdict.parse(`{${base},"action":{"device":"pc","args":[]}}`).action, null, 'no tool: no action')
+  assert.equal(Verdict.parse(`{${base},"action":{"tool":"","device":"pc","args":[]}}`).action, null)
+  assert.equal(Verdict.parse(`{${base},"action":"ubuntu_control.set_volume"}`).action, null, 'not an object')
+  assert.equal(Verdict.parse(`{${base},"action":["ubuntu_control.set_volume"]}`).action, null)
+  // args as an object (a hand-written verdict, a port): plain values as text, nested ones and nulls dropped
+  assert.deepEqual(Verdict.parse(`{${base},"action":{"tool":"android.set_volume","device":"phone",`
+    + '"args":{"percent":50,"stream":"media","on":true,"deep":{"a":1},"none":null}}}').action,
+  { tool: 'android.set_volume', device: 'phone', args: { percent: '50', stream: 'media', on: 'true' } })
+  // a pair without a name is skipped, one without a value is ""; a missing device is ""
+  assert.deepEqual(Verdict.parse(`{${base},"action":{"tool":"home.intent__HassTurnOn",`
+    + '"args":[{"name":"name","value":"lights"},{"value":"x"},"junk",{"name":"area"}]}}').action,
+  { tool: 'home.intent__HassTurnOn', device: '', args: { name: 'lights', area: '' } })
+  assert.deepEqual(Verdict.parse(`{${base},"action":{"tool":"ubuntu_control.now_playing","device":"pc"}}`).action,
+    { tool: 'ubuntu_control.now_playing', device: 'pc', args: {} }, 'no args at all: an empty object')
+  assert.equal(new Verdict('nandi', 'quick_command', 0.9, '', 'lights off', 'en').action, null, 'a verdict made in code has none')
+})
+
+test('the_judge_context_carries_the_brains_quick_actions_before_recent', () => {
+  // spec L-020: the list sits in the USER context (it changes; the system text is cached), after the brain line and before recent
+  const text = 'QUICK ACTIONS (one per line: domain.tool on devices — label; args):\n- ubuntu_control.set_volume on pc — set the PC volume; args: percent int 0-100 (required)'
+  const ctx = new JudgeContext({ mode: 'idle', line: 'PC ka volume 30', tasks: 'none', quickActions: text })
+  assert.equal(ctx.render(), `mode: idle\nnandi_last_spoke: never\ncommand_running: no\nbrain: connected\ntasks: none\nquick_actions:\n${text}\nrecent:\n(nothing)\nNEW LINE: "PC ka volume 30"`)
+  const withEarlier = new JudgeContext({ mode: 'idle', line: 'x', tasks: 'none', earlier: ['owner: hi'], quickActions: text })
+  assert.ok(withEarlier.render().includes(`earlier_in_chat (before this conversation, oldest first):\nowner: hi\nquick_actions:\n${text}\nrecent:`))
+  for (const none of ['', '  \n', null, undefined]) {
+    assert.equal(new JudgeContext({ mode: 'idle', line: 'hello', quickActions: none }).render(),
+      'mode: idle\nnandi_last_spoke: never\ncommand_running: no\nrecent:\n(nothing)\nNEW LINE: "hello"', `none known (${JSON.stringify(none)}): unchanged`)
+  }
+  const long = new JudgeContext({ mode: 'idle', line: 'x', quickActions: 'a'.repeat(7000) }).render()
+  assert.ok(long.includes(`quick_actions:\n${'a'.repeat(6000)}\nrecent:`), 'cut at 6000 code points')
 })
 
 test('risky_commands_by_the_pack_word_list', () => {

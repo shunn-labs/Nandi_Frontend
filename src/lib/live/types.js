@@ -114,7 +114,7 @@ export class HeardLine {
 
 /** The judge's answer for one line: who it was for, what kind, the reply. */
 export class Verdict {
-  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false, risk = '') {
+  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false, risk = '', action = null) {
     this.to = to
     this.kind = kind
     this.confidence = confidence
@@ -127,6 +127,12 @@ export class Verdict {
     this.thenSleep = thenSleep
     /** v4, brain mode: "low" (lights, a question) goes at once; "high" or missing is held. */
     this.risk = risk
+    /**
+     * v17, brain mode (spec L-020): the one listed quick action that does the whole command, { tool, device, args }
+     * (tool as listed, "domain.tool"; args an object name → text value), or null. Only a low-risk quick_command carries
+     * it on to the brain (Conductor.addTask), which checks it again before running it by rule.
+     */
+    this.action = action
   }
 
   /** The judge's JSON (agent: judge.py), or null when it isn't a JSON object. */
@@ -137,8 +143,26 @@ export class Verdict {
     const c = d.confidence
     const primitive = c !== undefined && (c === null || typeof c !== 'object')
     return new Verdict(s('to', 'unclear'), s('kind', 'none'), primitive ? num(d, 'confidence') : 0,
-      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep), s('risk', ''))
+      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep), s('risk', ''), action(d.action))
   }
+}
+
+/**
+ * The judge's `action` (spec L-020) as the core carries it: { tool, device, args } with args an object name → text, or
+ * null when there is none, it is not an object, or it names no tool. The pack's schema sends args as [{ name, value }]
+ * pairs (structured outputs allow no free-form object); an object is taken too, its plain values as text.
+ */
+function action(a) {
+  if (a == null || typeof a !== 'object' || Array.isArray(a) || typeof a.tool !== 'string' || !a.tool) return null
+  const args = {}
+  if (Array.isArray(a.args)) {
+    for (const p of a.args) {
+      if (p != null && typeof p === 'object' && !Array.isArray(p) && typeof p.name === 'string' && p.name) args[p.name] = asText(p.value ?? '')
+    }
+  } else if (a.args != null && typeof a.args === 'object') {
+    for (const [k, v] of Object.entries(a.args)) if (v != null && typeof v !== 'object') args[k] = asText(v)
+  }
+  return { tool: a.tool, device: asText(a.device ?? ''), args }
 }
 
 /** Kotlin `(d["then_sleep"] as? JsonPrimitive)?.booleanOrNull ?: false`: true, or the text "true" in any case. */
@@ -165,7 +189,7 @@ export class Tidy {
 /** What the judge is told about one line (agent: judge.Context). render() must match the Python text exactly. */
 export class JudgeContext {
   constructor({ mode, sinceNandiSpoke = null, nandiLastSaid = '', commandRunning = false, recent = [], line, tasks = null, canSleep = false,
-    ownerName = '', earlier = [] }) {
+    ownerName = '', earlier = [], quickActions = '' }) {
     this.mode = mode
     /** Seconds since Nandi last spoke; null = not recently. */
     this.sinceNandiSpoke = sinceNandiSpoke
@@ -181,6 +205,11 @@ export class JudgeContext {
     /** v5: what Nandi calls the owner ('' = not set), and the chat with the brain before this conversation. */
     this.ownerName = ownerName
     this.earlier = earlier
+    /**
+     * v17 (spec L-020): the brain's QUICK ACTIONS list as it renders it for the prompt ('' = none known: no brain, signed
+     * out, or a brain without a quick road). In the user context, not the cached system text: the list changes.
+     */
+    this.quickActions = String(quickActions ?? '')
   }
 
   /** Nandi's brain is connected: the judge gets the brain-mode instructions and may answer "status". */
@@ -197,8 +226,9 @@ export class JudgeContext {
     const nameText = name ? `his_name: ${cpTake(name, 40)}\n` : ''
     const earlierText = this.earlier && this.earlier.length
       ? `earlier_in_chat (before this conversation, oldest first):\n${this.earlier.map(x => cpTake(x, 200)).join('\n')}\n` : ''
+    const quickText = this.quickActions.trim() ? `quick_actions:\n${cpTake(this.quickActions, 6000)}\n` : ''
     return `mode: ${this.mode}\nnandi_last_spoke: ${spoke}\ncommand_running: ${this.commandRunning ? 'yes' : 'no'}\n` +
-      `${nameText}${brainText}${earlierText}recent:\n${recentText}\nNEW LINE: "${this.line}"`
+      `${nameText}${brainText}${earlierText}${quickText}recent:\n${recentText}\nNEW LINE: "${this.line}"`
   }
 }
 
