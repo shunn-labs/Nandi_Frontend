@@ -26,7 +26,7 @@
 
 import { getVisionApiBase, visionHeaders, visionLoginToken } from './endpoints.js'
 import { openCamera, switchFacing } from './cameraFacing.js'
-import { bitrateFor, cameraWish, createLateWatch, createRouteMemory, hasRelayAddress, shortIceServers } from './mediaRoute.js'
+import { bitrateFor, cameraWish, createLateWatch, createRouteMemory, hasRelayAddress } from './mediaRoute.js'
 
 const CONFIG_TTL_MS = 30000
 const MAX_RECONNECT_DELAY = 15000
@@ -36,7 +36,7 @@ const QUICK_MS = 300                  // ask for it this often first
 // A connection that isn't up after this never comes up. In the house it takes a
 // fraction of a second; outside it may have to go through Cloudflare's relay first.
 const CONNECT_TIMEOUT_MS = { home: 5000, outside: 10000, server: 10000 }
-const ADDRESS_MS = 4000               // an address at Cloudflare's relay service: a third of a second, a few behind a strict firewall
+const ADDRESS_MS = 2000               // getting an address at Cloudflare's relay service takes about a third of a second
 // With sound, the browser keeps each picture at least this long. A sound needs about
 // that long to be played, so the two fit from the start; without it the browser gets
 // there by itself, but takes ten seconds.
@@ -275,7 +275,7 @@ export async function publishCamera({ streamId, facingMode = 'environment', soun
     hangUp(location, pc)
     pc = null
     location = null
-    const me = new RTCPeerConnection({ iceServers: shortIceServers(cfg.ice_servers), bundlePolicy: 'max-bundle' })
+    const me = new RTCPeerConnection({ iceServers: cfg.ice_servers || [], bundlePolicy: 'max-bundle' })
     pc = me
     const track = currentStream.getVideoTracks()[0]
     const s = track?.getSettings?.() || {}
@@ -490,7 +490,7 @@ export function playStream(streamId, video, { whep, onState, onSound, sound = tr
     if (closed) return
     const url = whep || (cfg.whep || '').replace('{stream}', encodeURIComponent(streamId))
     if (!url) { retry('offline', backoff(++attempts)); return }
-    const me = new RTCPeerConnection({ iceServers: shortIceServers(cfg.ice_servers), bundlePolicy: 'max-bundle' })
+    const me = new RTCPeerConnection({ iceServers: cfg.ice_servers || [], bundlePolicy: 'max-bundle' })
     pc = me
     me.addTransceiver('video', { direction: 'recvonly' })
     if (sound) me.addTransceiver('audio', { direction: 'recvonly' })

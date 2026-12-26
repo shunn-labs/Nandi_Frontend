@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { AWAY_MS, bitrateFor, cameraWish, createLateWatch, createRouteMemory, hasRelayAddress, heldBack, quality, shortIceServers } from './mediaRoute.js'
+import { AWAY_MS, bitrateFor, cameraWish, createLateWatch, createRouteMemory, hasRelayAddress, heldBack, quality } from './mediaRoute.js'
 
 test('a way that does not work is left alone for ten minutes, and the next one is asked for', () => {
   let t = 1000
@@ -106,19 +106,4 @@ test('a picture that stays late is worth a fresh connection, a short hiccup is n
   assert.equal(secs(2, 900), 1)
   assert.equal(secs(58, 900), 0, 'then not for a minute')
   assert.equal(secs(2, 900), 1)
-})
-
-test('of the relay addresses only those that every firewall lets out', () => {
-  const cloudflare = [
-    { urls: ['stun:c:3478', 'stun:c:53'] },
-    { urls: ['turn:c:3478?transport=udp', 'turn:c:3478?transport=tcp', 'turns:c:5349?transport=tcp', 'turn:c:53?transport=udp',
-      'turn:c:80?transport=tcp', 'turns:c:443?transport=tcp'], username: 'u', credential: 'p' },
-  ]
-  assert.deepEqual(shortIceServers(cloudflare), [
-    { urls: ['stun:c:3478', 'stun:c:53'] },
-    { urls: ['turn:c:80?transport=tcp', 'turns:c:443?transport=tcp'], username: 'u', credential: 'p' },
-  ])
-  const own = [{ urls: 'turn:own:3478?transport=udp', username: 'u', credential: 'p' }]
-  assert.deepEqual(shortIceServers(own), own)
-  assert.deepEqual(shortIceServers(undefined), [])
 })
