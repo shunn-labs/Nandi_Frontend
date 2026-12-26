@@ -114,7 +114,7 @@ export class HeardLine {
 
 /** The judge's answer for one line: who it was for, what kind, the reply. */
 export class Verdict {
-  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false, risk = '', action = null) {
+  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false, risk = '', action = null, effort = '') {
     this.to = to
     this.kind = kind
     this.confidence = confidence
@@ -133,6 +133,12 @@ export class Verdict {
      * it on to the brain (Conductor.addTask), which checks it again before running it by rule.
      */
     this.action = action
+    /**
+     * v18, brain mode (spec L-021): how hard the brain should work on this command, from his words: "quick" (jaldi,
+     * quickly), "deep" (think deeply, achhe se socho, a big job) or "auto"; '' = not said (an older pack) = auto. It rides
+     * in the query frame as `effort` (the brain's roads: quick = low effort and few steps, deep = the long road).
+     */
+    this.effort = effort
   }
 
   /** The judge's JSON (agent: judge.py), or null when it isn't a JSON object. */
@@ -143,8 +149,17 @@ export class Verdict {
     const c = d.confidence
     const primitive = c !== undefined && (c === null || typeof c !== 'object')
     return new Verdict(s('to', 'unclear'), s('kind', 'none'), primitive ? num(d, 'confidence') : 0,
-      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep), s('risk', ''), action(d.action))
+      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep), s('risk', ''), action(d.action), effort(d.effort))
   }
+}
+
+/** The pack's effort levels (spec L-021); anything else, or nothing, is '' (auto). */
+export const EFFORTS = new Set(['quick', 'auto', 'deep'])
+
+/** The judge's `effort`, lower-cased: one of EFFORTS, else '' (a missing field in an older pack, or an invented word). */
+function effort(v) {
+  const e = typeof v === 'string' ? v.trim().toLowerCase() : ''
+  return EFFORTS.has(e) ? e : ''
 }
 
 /**

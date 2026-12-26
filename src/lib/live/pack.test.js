@@ -273,7 +273,7 @@ test('pack_v17_chetana_picks_the_quick_action', () => {
     assert.ok(system.includes('quick_actions'), `${name}: the examples show the context key`)
     assert.ok(system.includes('"action":{"tool":"ubuntu_control.set_volume","device":"pc","args":[{"name":"percent","value":"30"}]}'), `${name}: the filled example`)
     assert.ok(system.includes('NEW LINE: "Nandi, shut down the PC and lights off"'), `${name}: the two-part example`)
-    assert.equal((system.match(/"action":null/g) || []).length, 7, `${name}: every brain-connected example carries action`)
+    assert.equal((system.match(/"action":null/g) || []).length, 9, `${name}: every brain-connected example carries action (7 in v17, +2 effort examples in v18)`)
     assert.ok(!system.includes('QUICK ACTIONS (one per line'), `${name}: the list itself is not in the cached system text`)
   }
   for (const system of [pack.judge.system, pack.sleep.system]) assert.ok(!system.includes('7. action') && !system.includes('"action"'), 'no brain: no action field')
@@ -287,4 +287,44 @@ test('pack_v17_chetana_picks_the_quick_action', () => {
   }
   const p = parsePack(old)
   assert.ok(!('action' in p.brain.verdictSchema.properties) && !('action' in p.sleep.brainVerdictSchema.properties))
+})
+
+test('pack_v18_four_tasks_at_once_and_the_verdicts_effort', () => {
+  assert.ok(pack.version >= 18)
+  // spec L-021: how many of his tasks the brain runs at once; an older pack runs one at a time, as before
+  assert.equal(pack.brain.timing.maxRunning, 4)
+  const old = JSON.parse(packText)
+  delete old.brain.timing.max_running
+  assert.equal(parsePack(old).brain.timing.maxRunning, 1, 'an older pack: one at a time')
+  // `effort` in BOTH brain verdict schemas (the web and Chetana judge with the sleep one), required, one of three words
+  for (const [name, schema] of Object.entries({ brain: pack.brain.verdictSchema, sleepBrain: pack.sleep.brainVerdictSchema })) {
+    assert.deepEqual(schema.properties.effort.enum, ['quick', 'auto', 'deep'], name)
+    assert.equal(schema.properties.effort.type, 'string', name)
+    assert.ok(schema.required.includes('effort'), `${name}: required`)
+    assert.ok(schema.required.includes('action') && schema.required.includes('risk') && schema.additionalProperties === false, `${name}: the rest as in v17`)
+    assert.ok(!JSON.stringify(schema).includes('nullable'), `${name}: no nullable (a 400)`)
+  }
+  for (const schema of [pack.judge.verdictSchema, pack.sleep.verdictSchema]) assert.ok(!('effort' in schema.properties), 'no brain: no effort')
+  // the rule in both brain prompts, after the action rule, with the words of the plan; every brain-connected example carries it
+  for (const [name, system] of Object.entries({ brain: pack.brain.system, sleepBrain: pack.sleep.brainSystem })) {
+    assert.ok(system.includes('8. effort — how hard Nandi\'s brain should work on this command, from his words only'), `${name}: the field text`)
+    for (const w of ['jaldi', 'quickly', 'think deeply', 'achhe se socho', 'अच्छे से सोचो', 'dhyan se', 'बड़ा काम', 'else "auto"']) {
+      assert.ok(system.includes(w), `${name}: ${w}`)
+    }
+    assert.ok(system.indexOf('7. action') < system.indexOf('8. effort') && system.indexOf('8. effort') < system.indexOf('Examples with the brain connected'), `${name}: after action, before the examples`)
+    assert.equal((system.match(/"effort":"auto"/g) || []).length, 8, `${name}: the brain-connected examples of v17 say auto`)
+    assert.ok(system.includes('NEW LINE: "Nandi jaldi se fan off kar do"') && system.includes('"action":null,"effort":"quick"}'), `${name}: a quick example`)
+    assert.ok(system.includes('achhe se socho aur solar panels') && system.includes('"action":null,"effort":"deep"}'), `${name}: a deep example`)
+    assert.equal((system.match(/"effort":"/g) || []).length, 10, `${name}: every brain-connected example carries effort, no other`)
+  }
+  for (const system of [pack.judge.system, pack.sleep.system]) assert.ok(!system.includes('8. effort') && !system.includes('"effort"'), 'no brain: no effort field')
+  assert.ok(pack.brain.system.startsWith(pack.judge.system.slice(0, -'Reply with the JSON object only.\n'.length)), 'the no-brain prompt is still its prefix')
+  // an older pack without the field still loads (the core reads effort leniently; the judge simply never fills it)
+  const older = JSON.parse(packText)
+  for (const schema of [older.brain.verdict_schema, older.sleep.brain_verdict_schema]) {
+    delete schema.properties.effort
+    schema.required = schema.required.filter(k => k !== 'effort')
+  }
+  const p = parsePack(older)
+  assert.ok(!('effort' in p.brain.verdictSchema.properties) && !('effort' in p.sleep.brainVerdictSchema.properties))
 })

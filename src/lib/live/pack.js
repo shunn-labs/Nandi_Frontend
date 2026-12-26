@@ -263,6 +263,11 @@ export function parsePack(input) {
          */
         cardQuietS: dblOr(bt, 'card_quiet_s', 'brain.timing.', 0.5),
         cardSleepS: dblOr(bt, 'card_sleep_s', 'brain.timing.', 8),
+        /**
+         * v18 (spec L-021): how many of his tasks the brain runs at once (the brain takes that many turns on one
+         * connection); older pack: 1 = one at a time as before.
+         */
+        maxRunning: intOr(bt, 'max_running', 'brain.timing.', 1),
       },
       /**
        * Pack v10 (spec L-013), the voice door: what Nandi says after the brain acted on his words (by the
