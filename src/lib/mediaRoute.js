@@ -39,6 +39,20 @@ export function createRouteMemory(now = Date.now) {
 /** Does an offer list this device's own address at Cloudflare's relay service? */
 export const hasRelayAddress = (sdp) => /^a=candidate:.* typ relay\b/m.test(sdp || '')
 
+const isRelay = (url) => /^turns?:/i.test(url)
+const passesFirewalls = (url) => /^turns?:[^?]+:(443|80)\?transport=tcp$/i.test(url)
+
+/**
+ * Of Cloudflare's eight relay addresses only the two a college or an office lets out (all of them if
+ * there is none like that): the others never answer there, and the browser tries them all before it
+ * has an address. The phone app and the phone server use the same short list.
+ */
+export function shortIceServers(servers) {
+  const list = (servers || []).map(s => ({ ...s, urls: [].concat(s.urls || []) }))
+  if (!list.some(s => s.urls.some(passesFirewalls))) return servers || []
+  return list.map(s => ({ ...s, urls: s.urls.filter(u => !isRelay(u) || passesFirewalls(u)) })).filter(s => s.urls.length)
+}
+
 const WAYS = { home: 'home network', outside: 'through Cloudflare', server: 'over the server' }
 
 /** What to ask a camera for. The network at home carries full HD; outside it stays at 720p. */
