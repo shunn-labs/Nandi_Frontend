@@ -164,6 +164,12 @@ export function parsePack(input) {
       sleepAnswerMaxWords: intOr(th, 'sleep_answer_max_words', 'thresholds.', 5),
       /** v5: a low-risk ack equal to one of Nandi's last n lines is dropped; 0 = off. */
       ackRepeatLines: intOr(th, 'ack_repeat_lines', 'thresholds.', 0),
+      /**
+       * v20 (spec L-023): an ack from the judge with more words than this is not said; a saved short line is, instead
+       * (a risky command's ack names its target, so it may be a little longer). An older pack: any length.
+       */
+      ackMaxWords: intOr(th, 'ack_max_words', 'thresholds.', Number.MAX_SAFE_INTEGER),
+      ackRiskyMaxWords: intOr(th, 'ack_risky_max_words', 'thresholds.', Number.MAX_SAFE_INTEGER),
     },
     words: {
       name: new Set(list(w, 'name', 'words.')),
@@ -224,6 +230,16 @@ export function parsePack(input) {
        * a longer one goes through the report call, which says it briefly. An older pack: always as said.
        */
       reportVerbatimMaxWords: intOr(b, 'report_verbatim_max_words', 'brain.', Number.MAX_SAFE_INTEGER),
+      /**
+       * v20 (spec L-023): a command that simply worked, with an answer of at most this many words ("Done."), is a
+       * plain result: several of them are told in one line without a report call, and one that he talked over is not
+       * told again. 0 = no result is plain (an older pack).
+       */
+      reportPlainMaxWords: intOr(b, 'report_plain_max_words', 'brain.', 0),
+      /** v20: the most words of a line told a second time as the brain said it; a longer one is said shorter. */
+      reportAgainMaxWords: intOr(b, 'report_again_max_words', 'brain.', Number.MAX_SAFE_INTEGER),
+      /** v20: one line for several plain results, by how many (two, many: "{n}") and language; {} in an older pack. */
+      reportMany: reportMany(b),
       /** "Sir, I need your OK on the screen: {title}", by language key (en, hi). */
       needsYou,
       timing: {
@@ -236,6 +252,14 @@ export function parsePack(input) {
         reportHoldOpenS: dblOr(bt, 'report_hold_open_s', 'brain.timing.', 0),
         reportPatienceS: dbl(bt, 'report_patience_s', 'brain.timing.'),
         reportShortGapS: dbl(bt, 'report_short_gap_s', 'brain.timing.'),
+        /**
+         * v20 (spec L-023): two commands within burst_s of each other are a burst: he may well go on, so their results
+         * wait for a pause of report_burst_quiet_s. What he talked over is told again report_again_s later at the
+         * earliest. 0 in an older pack: no bursts, no extra wait.
+         */
+        burstS: dblOr(bt, 'burst_s', 'brain.timing.', 0),
+        reportBurstQuietS: dblOr(bt, 'report_burst_quiet_s', 'brain.timing.', 0),
+        reportAgainS: dblOr(bt, 'report_again_s', 'brain.timing.', 0),
         duplicateS: dbl(bt, 'duplicate_s', 'brain.timing.'),
         taskTimeoutS: dbl(bt, 'task_timeout_s', 'brain.timing.'),
         brainConnectS: dbl(bt, 'brain_connect_s', 'brain.timing.'),
@@ -297,6 +321,18 @@ export function parsePack(input) {
      */
     voiceId: voiceIdOf(root),
   }
+}
+
+function reportMany(b) {
+  const o = b.report_many
+  if (o == null) return {}
+  if (typeof o !== 'object') throw new Error('brain.report_many must be an object')
+  const out = {}
+  for (const k of ['two', 'many']) {
+    const lines = obj(o, k, 'brain.report_many.')
+    out[k] = { en: str(lines, 'en', `brain.report_many.${k}.`), hi: str(lines, 'hi', `brain.report_many.${k}.`) }
+  }
+  return out
 }
 
 function voiceDoorOf(b) {

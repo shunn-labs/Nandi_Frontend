@@ -201,7 +201,7 @@ export function humanSize(n) {
 
 export const SOURCE_LABEL = {
   chat_upload: 'upload', vision: 'camera', android: 'phone', ubuntu: 'PC', mcp: 'tool',
-  audio: 'recording', job: 'job', device: 'device', nandi: 'made by Nandi', web: 'web',
+  audio: 'recording', job: 'job', device: 'device', nandi: 'made by Nandi', web: 'web', whatsapp: 'WhatsApp',
 }
 
 // ── Scheduled tasks (Brain: manager/scheduler.py, api/tasks.py) ──────────

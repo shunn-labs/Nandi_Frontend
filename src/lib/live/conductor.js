@@ -124,6 +124,8 @@ const LISTEN_MAX_S = 120
 const TALK_ON_S = 10
 /** The brain keeps a question's turn this much longer than the time to answer: not said by then, it is dropped. */
 const ASK_SPARE_S = 8
+/** Words of his that came in this lately: he is still talking, or his line is on its way (spec L-023). */
+const WORDS_COMING_S = 1
 /** A sentence that begins this soon after a card closed may be the rest of his answer to it. */
 const CARD_DONE_S = 6
 
@@ -301,9 +303,13 @@ export class Conductor {
     this.handling = 0
     /** When the gate last heard someone start talking. */
     this.userStartedAt = -1e9
+    /** spec L-023: when words of his last came in while he was still talking (not Nandi's own echo). */
+    this.partialAt = -1e9
     // Dak (spec L-016): null in an older pack (no offers are taken)
     this.dakPack = pack.brain.dak ?? null
     this.dakQuietS = pack.brain.timing.reportQuietS
+    /** spec L-023: the shortest pause a result may start in. */
+    this.reportGapS = pack.brain.timing.reportShortGapS
     /**
      * The brain's offer: { id, text, headlines: [{ id, text, then }], more, until, phase, at, action } (null = none).
      * phase: waiting (for a quiet moment) | asked (his yes / no) | action (shown; an item's question asked).
@@ -332,11 +338,13 @@ export class Conductor {
     this.bus.emit('partial', { text })
     const speaking = this.voice.speaking
     this.notePartial(text, now, speaking)                        // spec L-019: it may start the judge early
+    if (!speaking) this.partialAt = now
     if (!(speaking || this.commandActive)) return
     if (speaking && this.rules.isEcho(text, this.voice.textsBetween(now - 6, now))) {
       this.talkOver = ''
       return
     }
+    this.partialAt = now
     if (this.rules.isStop(text)) {
       this.handledStopAt = now
       const named = this.rules.hasName(text)
@@ -524,11 +532,23 @@ export class Conductor {
     }
     this.cardTick(now)                                           // spec L-017: a card's question before any result
     if (this.reporter) {                                         // brain mode: results, at your pause
-      this.reporter.tick(this.userTalking, this.lastUserEnd, this.asking ||
-        this.thinking > 0 || this.mode === LiveMode.BUSY || this.mode === LiveMode.DICTATION || this.pendingSave != null)
+      this.reporter.tick(this.userTalking, this.lastUserEnd, this.reportHold)
     }
     if (this.dak != null) this.dakTick(now)                      // spec L-016: after the results, never over them
     if (this.cardWake != null) this.cardRest(now)
+  }
+
+  /** No result is told now: a card asks, a line of his is being decided or waits for its next half, or it is not the time. */
+  get reportHold() {
+    return this.asking || this.thinking > 0 || this.handling > 0 || this.parked != null || this.lineQueued() ||
+      this.mode === LiveMode.BUSY || this.mode === LiveMode.DICTATION || this.pendingSave != null
+  }
+
+  /** spec L-023: is it still a pause? The reporter asks just before a report's first sound: writing it took a moment. */
+  quietForReport() {
+    const now = this.clock()
+    return !this.userTalking && !this.reportHold && now - this.lastUserEnd >= this.reportGapS &&
+      now - this.partialAt >= WORDS_COMING_S
   }
 
   // ── one line ────────────────────────────────────────────────────────
@@ -1114,37 +1134,43 @@ export class Conductor {
     const effort = v.effort || ''
     rec.effort = effort || 'auto'
     const task = tl.add(v.command, text, v.lang, { lineId: rec.id, holdS: risky ? this.t.holdS : this.t.holdLowS,
-      heardAt: line ? line.ended : 0, quick, effort })
+      heardAt: line ? line.ended : 0, quick, effort, kind: v.kind })
     // the ack (spec L-006): never while you talk; a risky one always (it names what will happen; with no words
     // from the judge it is simply held); a low-risk one only for the first command of a burst, and never the
     // same words as a line just said. spec L-019: a low-risk one with no words gets a clips.ok line (LiveClips
-    // never picks one of the last two used, so it is never the same twice in a row).
+    // never picks one of the last two used, so it is never the same twice in a row). spec L-023: so does one with
+    // too many words, and none starts while he is talking again.
     const now = this.clock()
     const burst = this.t.ackBurstS > 0 && now - this.lastCommandAt < this.t.ackBurstS
     this.lastCommandAt = now
-    const say = v.say || ''
+    const long = this.rules.wordCount(v.say || '') > (risky ? this.th.ackRiskyMaxWords : this.th.ackMaxWords)
+    const say = long ? '' : v.say || ''
     const repeated = !risky && !!say && this.saidLately(say)
-    const ack = mayAck && !this.userTalking && (risky ? !!say : (!burst && !repeated))
-    if (task != null && !ack && (say || !risky)) {
+    const ack = mayAck && !this.userTalking && (risky ? !!v.say : (!burst && !repeated))
+    if (task != null && !ack && (v.say || !risky)) {
       rec.ack = !mayAck ? 'skipped: asleep' : this.userTalking ? 'skipped: talking' : burst ? 'skipped: burst' : 'skipped: repeat'
     }
     if (task != null && ack) {
       if (risky) {
         task.readyAt = Infinity                                  // its hold starts after the ack
         this.spawn(sig => this.ack(say, task, sig))
-      } else if (say) {
-        this.say(say)                                            // the brain starts now; the ack plays meanwhile
       } else {
-        this.clip('ok')
-        rec.ack = 'clip'
+        this.spawn(sig => this.sayAck(say, sig))                 // the brain starts now; the ack plays meanwhile
       }
+      if (!say) rec.ack = long ? 'clip: too long' : 'clip'
     }
     return task
   }
 
+  /** The ack, or a saved short line ('' = no words); not said when he is talking again by then (spec L-023). */
+  sayAck(say, signal) {
+    const opts = { hold: () => this.userTalking }
+    return say ? this.voice.say(say, signal, opts) : this.voice.clip('ok', signal, opts)
+  }
+
   async ack(say, task, signal) {
     try {
-      if (task.status === 'waiting') await guard(this.voice.say(say, signal), signal)
+      if (task.status === 'waiting') await guard(this.sayAck(say, signal), signal)
     } finally {
       if (this.tasks) this.tasks.release(task)
     }

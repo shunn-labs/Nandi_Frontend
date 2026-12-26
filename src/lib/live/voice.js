@@ -50,6 +50,8 @@ export class LiveVoice {
     this.mutex = new Mutex()
     this.talking = false
     this.lastEnded = -1e9
+    /** How often Nandi was stopped: a line that still waited for its turn at a stop is not said after it (spec L-023). */
+    this.stops = 0
   }
 
   get speaking() {
@@ -61,7 +63,9 @@ export class LiveVoice {
     if (this.tts && typeof this.tts.warm === 'function') this.tts.warm()
   }
 
+  /** Quiet at once: the line being said, and every line that waits behind it. */
   stop() {
+    this.stops++
     this.speaker.stop()
   }
 
@@ -90,21 +94,27 @@ export class LiveVoice {
   }
 
   // ── speaking ────────────────────────────────────────────────────────
-  /** True if it finished, false if stopped or failed. A cancelled signal stops the speaker. */
-  async say(text, signal) {
+  /**
+   * True if it finished, false if stopped or failed. A cancelled signal stops the speaker. opts (spec L-023):
+   *   hold()    asked when its turn has come and its first sound is ready: true = not now. Nothing is said or shown,
+   *             and the answer is null (not said at all, which is neither finished nor cut)
+   *   onStart() its first sound goes out
+   *   info      gets heardS (how long it was heard, 0 = not at all) and failed (the voice did not work)
+   */
+  async say(text, signal, opts = {}) {
     const t = pyStrip(text)
     const plain = stripTags(t)
     if (!plain) return true
     const forVoice = this.tags ? t : plain                     // shown and remembered (for echo) without tags
-    return this.play(plain, sig => this.tts.stream(forVoice, sig), 'voice', signal)
+    return this.play(plain, sig => this.tts.stream(forVoice, sig), 'voice', signal, opts)
   }
 
-  /** A saved quick line (falls back to the live voice if it isn't made yet). */
-  async clip(key, signal) {
+  /** A saved quick line (falls back to the live voice if it isn't made yet). opts: as in say(). */
+  async clip(key, signal, opts = {}) {
     const [text, pcm] = this.clips.pick(key)
-    if (pcm == null) return this.say(text, signal)
+    if (pcm == null) return this.say(text, signal, opts)
     this.meter.clipPlayed()
-    return this.play(text, () => chunksOf(pcm), 'clip', signal)
+    return this.play(text, () => chunksOf(pcm), 'clip', signal, opts)
   }
 
   /** Saved audio played as Nandi's speech (the echo check): the gate and the echo memory treat it so. */
@@ -136,26 +146,53 @@ export class LiveVoice {
     }
   }
 
-  async play(text, make, how, signal) {
+  async play(text, make, how, signal, { hold = null, onStart = null, info = {} } = {}) {
+    const stops = this.stops
+    info.heardS = 0
+    info.failed = false
     const release = await this.mutex.lock(signal)
     try {
+      if (stops !== this.stops) return false                   // stopped while it waited for its turn
+      let ready = null
+      if (hold) {
+        try {
+          ready = await guard(firstReady(make(signal)), signal)
+        } catch (e) {
+          if (isCancel(e)) throw e
+          info.failed = true
+          this.onSaid(`(could not speak: ${errMessage(e)})`, 'error')
+          return false
+        }
+        const stopped = stops !== this.stops
+        if (stopped || hold()) {
+          ready.drop()
+          return stopped ? false : null
+        }
+      }
       const entry = { text, started: this.clock(), ended: null }
       this.spoken.push(entry)
       while (this.spoken.length > 20) this.spoken.shift()
       this.set(true)
       this.onSaid(text, how)
+      let heardFrom = null
+      const first = () => {
+        heardFrom = this.clock()
+        if (onStart) onStart()
+      }
       try {
         throwIfCancelled(signal)
-        return await guard(this.speaker.play(make(signal), signal), signal)
+        return await guard(this.speaker.play(noted(ready ? ready.chunks : make(signal), first), signal), signal)
       } catch (e) {
         if (isCancel(e)) {
           this.speaker.stop()
           throw e
         }
+        info.failed = true
         this.onSaid(`(could not speak: ${errMessage(e)})`, 'error')
         return false
       } finally {
         const end = this.clock()
+        info.heardS = heardFrom == null ? 0 : Math.max(0.01, end - heardFrom)
         entry.ended = end
         this.lastEnded = end
         this.set(false)
@@ -171,6 +208,33 @@ export class LiveVoice {
       this.onChange(s)
     }
   }
+}
+
+/** The same chunks; onFirst() when the first one is taken. */
+async function* noted(chunks, onFirst) {
+  let first = true
+  for await (const c of chunks) {
+    if (first) {
+      first = false
+      onFirst()
+    }
+    yield c
+  }
+}
+
+/** Waits for the first chunk: { chunks (all of them, that one too), drop() (not needed after all: the source is closed) }. */
+async function firstReady(source) {
+  const it = source[Symbol.asyncIterator]()
+  const first = await it.next()
+  const close = () => { if (typeof it.return === 'function') Promise.resolve(it.return()).catch(() => {}) }
+  async function* all() {
+    try {
+      for (let n = first; !n.done; n = await it.next()) yield n.value
+    } finally {
+      close()
+    }
+  }
+  return { chunks: all(), drop: close }
 }
 
 /** Saved PCM as a stream of 2400-sample chunks (100 ms at 24 kHz). */

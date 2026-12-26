@@ -31,8 +31,9 @@ test('a spoken command, as the panel sees it: heard, judged, "Okay sir", the bra
     'task', 'task',                 // 2 s later to the brain (running), its answer (done)
     'speed',                        // the speed marks: your last word → sent, sent → result
     'answer',                       // what it wrote to be shown (more than its spoken line): the page's card
-    'speed',                        // result → spoken
-    'state', 'said', 'state',       // the brain's own spoken line, at your pause
+    'state', 'said',                // the brain's own spoken line, at your pause
+    'speed',                        // result → its first sound (spec L-023)
+    'state',
     'task',                         // told
   ])
   const [ack, result] = r.of('said')

@@ -74,3 +74,81 @@ test('the last versions used are kept in the browser, so a reload does not repea
   assert.doesNotThrow(() => after.pick('sleep'))
   assert.equal(clipMemory(null), null)
 })
+
+// ── spec L-023: a pause is checked again at the first sound, and a stop also ends what waits behind it ──
+function turnRig() {
+  const shown = []
+  const played = []
+  let t = 0
+  const gates = []
+  const opened = []
+  const closed = []
+  const tts = { voiceId: 'V', model: 'M', async* stream(text) {
+    opened.push(text)
+    try { yield new Int16Array(10); yield new Int16Array(10) } finally { closed.push(text) }
+  } }
+  // plays the first chunk, then waits until the test ends the line (true) or stop() does (false)
+  const speaker = {
+    async play(chunks) {
+      const it = chunks[Symbol.asyncIterator]()
+      await it.next()
+      played.push(1)
+      const ok = await new Promise((resolve) => { gates.push(resolve) })
+      await it.return()
+      return ok
+    },
+    stop() { const g = gates.pop(); if (g) g(false) },
+  }
+  const v = new LiveVoice({ speaker, tts, clips: null, meter: { clipPlayed() {} }, echoTailS: 0.6, clock: () => t, tags: false })
+  v.onSaid = (text) => shown.push(text)
+  const settle = () => new Promise((r) => { setTimeout(r, 0) })
+  return { v, shown, played, opened, closed, gates, settle, later: (s) => { t += s } }
+}
+
+test('hold: nothing is said or shown when the pause is over by its first sound; null, not false', async () => {
+  const R = turnRig()
+  const info = {}
+  let started = 0
+  assert.equal(await R.v.say('Volume 40.', undefined, { hold: () => true, info, onStart: () => { started++ } }), null)
+  await R.settle()
+  assert.deepEqual([R.shown, R.played, started, info.heardS, R.v.speaking], [[], [], 0, 0, false])
+  assert.deepEqual([R.opened, R.closed], [['Volume 40.'], ['Volume 40.']], 'the voice was opened (its first sound was ready) and closed')
+})
+
+test('a line that starts tells when, and how long it was heard before a stop', async () => {
+  const R = turnRig()
+  const info = {}
+  let started = 0
+  const p = R.v.say('It is 26 degrees outside right now.', undefined, { hold: () => false, info, onStart: () => { started++ } })
+  await R.settle()
+  assert.deepEqual([R.shown, started], [['It is 26 degrees outside right now.'], 1])
+  R.later(1.2)
+  R.v.stop()
+  assert.equal(await p, false)
+  assert.ok(Math.abs(info.heardS - 1.2) < 1e-9)
+})
+
+test('a stop also ends the lines that wait behind the one it cuts; a line given after it is said', async () => {
+  const R = turnRig()
+  const first = R.v.say('One.')
+  const waits = R.v.say('Two.')
+  await R.settle()
+  R.v.stop()
+  assert.deepEqual([await first, await waits], [false, false])
+  const after = R.v.say('Three.')
+  await R.settle()
+  R.gates.pop()(true)
+  assert.equal(await after, true)
+  assert.deepEqual(R.shown, ['One.', 'Three.'], '"Two." never came')
+})
+
+test('a voice that does not work is a failure, not a cut', async () => {
+  const shown = []
+  const tts2 = { voiceId: 'V', model: 'M', async* stream() { throw new Error('no voice') } }
+  const v = new LiveVoice({ speaker: { async play() { return true }, stop() {} }, tts: tts2, clips: null, meter: { clipPlayed() {} },
+    echoTailS: 0.6, clock: () => 0, tags: false })
+  v.onSaid = (text, how) => shown.push(how)
+  const info = {}
+  assert.equal(await v.say('Hello.', undefined, { hold: () => false, info }), false)
+  assert.deepEqual([info.failed, shown], [true, ['error']])
+})

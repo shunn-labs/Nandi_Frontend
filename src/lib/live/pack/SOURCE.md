@@ -125,6 +125,16 @@ Version history:
   `sleep.brain_verdict_schema`, required, right after `action`): `all` when that one action does everything the line says,
   `part`, or `none` with no action. The core sends the pick to the brain only on `all`; '' (an older pack) = as before. A
   command without a pick takes the brain's normal road, so nothing is lost but a few seconds.
+- **20** (2026-12-26): one command after another, and the long road by the work (spec L-023).
+  `brain.report_plain_max_words` (6): a command that simply worked is a plain result; several are told in one line from
+  `brain.report_many` ("Both done.", "All {n} done.") without a report call, and one he talked over is not told again. An
+  answer or a failure he talked over is told once more, in `brain.report_again_max_words` (8) and not before
+  `brain.timing.report_again_s` (4 s). Two commands within `brain.timing.burst_s` (8 s) are a burst: their results wait for
+  `report_burst_quiet_s` (3.5 s) of quiet. `thresholds.ack_max_words` (4) and `ack_risky_max_words` (7): a longer ack from
+  the judge becomes a saved `ok` line. Both brain prompts: rule 8 (`effort`) says "deep" by the size of the work or his
+  words, never by the number of words; a question about Nandi itself goes to the brain; the brain's own screen is a
+  `device` of a quick action (`screen`, in both verdict schemas); the example acks keep to 4 words. The report prompt gets
+  `told_again`. An older pack loads with all of it off.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.
