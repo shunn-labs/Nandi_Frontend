@@ -16,8 +16,8 @@ const last = xs => xs[xs.length - 1]
 const FIRST = 'Nandi, put the lab camera on the screen'
 const SECOND = 'and check it'
 const JOINED = `${FIRST} ${SECOND}`
-const showCam = v('nandi', 'quick_command', 0.95, 'Lab camera ला रहा हूँ।', 'Show the lab camera on my screen', 'mixed')
-const showAndCheck = v('nandi', 'quick_command', 0.95, 'Camera ला के check करता हूँ।', 'Show the lab camera on my screen and check it', 'mixed')
+const showCam = v('nandi', 'quick_command', 0.95, 'Lab camera लाता हूँ।', 'Show the lab camera on my screen', 'mixed')
+const showAndCheck = v('nandi', 'quick_command', 0.95, 'Camera check करता हूँ।', 'Show the lab camera on my screen and check it', 'mixed')
 showCam.risk = 'low'
 showAndCheck.risk = 'low'
 
@@ -123,7 +123,7 @@ test('the_judge_starts_on_a_stable_partial_and_the_final_uses_it', () => runTest
   assert.equal(m.judge.signals[0].aborted, false)
   assert.equal(b.tl.tasks.length, 1)
   assert.equal(b.tl.tasks[0].words, FIRST)
-  assert.deepEqual(m.voice.said, ['Lab camera ला रहा हूँ।'])
+  assert.deepEqual(m.voice.said, ['Lab camera लाता हूँ।'])
   assert.equal(m.c.thinking, 0)
   assert.equal(m.c.earlyJudge, null)
   assert.equal(last(lines(m.c)).to, 'nandi')
@@ -353,7 +353,7 @@ test('a_partial_that_goes_on_from_a_waiting_command_is_judged_together_with_it',
   assert.equal(m.judge.calls.length, 2, 'the final uses that answer')
   assert.equal(b.tl.tasks.length, 1, 'one task')
   assert.equal(b.tl.tasks[0].words, JOINED)
-  assert.deepEqual(m.voice.said, ['Camera ला के check करता हूँ।'], 'one okay')
+  assert.deepEqual(m.voice.said, ['Camera check करता हूँ।'], 'one okay')
   assert.equal(m.c.parked, null)
 }))
 
@@ -398,7 +398,7 @@ test('a_command_waits_while_he_is_already_saying_more_and_the_two_are_one_task',
   assert.equal(b.tl.tasks.length, 1, 'one task')
   assert.equal(b.tl.tasks[0].text, 'Show the lab camera on my screen and check it')
   assert.equal(b.tl.tasks[0].words, JOINED)
-  assert.deepEqual(m.voice.said, ['Camera ला के check करता हूँ।'], 'one okay')
+  assert.deepEqual(m.voice.said, ['Camera check करता हूँ।'], 'one okay')
   const [a, c] = lines(m.c).slice(-2)
   assert.deepEqual([a.text, a.to, a.what], [FIRST, 'merged', 'joined with the next line'])
   assert.deepEqual([c.text, c.to, c.merged], [JOINED, 'nandi', a.id])
@@ -430,7 +430,7 @@ test('when_nothing_follows_it_goes_as_it_is_after_the_wait', () => runTest(async
   await s.advanceUntilIdle()
   assert.equal(b.tl.tasks.length, 1)
   assert.equal(b.tl.tasks[0].words, FIRST)
-  assert.deepEqual(m.voice.said, ['Lab camera ला रहा हूँ।'], 'its own okay, now that he is quiet')
+  assert.deepEqual(m.voice.said, ['Lab camera लाता हूँ।'], 'its own okay, now that he is quiet')
   const rec = last(lines(m.c))
   assert.deepEqual([rec.text, rec.to], [FIRST, 'nandi'])
   assert.equal(rec.waited_ms, 2100)                              // parked at 1000.8, let go at 1002.9

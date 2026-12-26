@@ -133,6 +133,8 @@ export class LiveTask {
      * said = auto). It rides in the query frame as `effort`.
      */
     this.effort = ''
+    /** spec L-023: the judge's kind of his line (quick_command, question, …); '' = not from a judged line. */
+    this.kind = ''
   }
 
   get finished() {
@@ -234,9 +236,10 @@ export class TaskList {
   // ── what the conductor uses ─────────────────────────────────────────
   /**
    * A new command. Null when it repeats one that is still waiting or running. quick: the judge's quick-action pick
-   * (spec L-020); effort: the judge's effort level, quick | auto | deep | '' (spec L-021).
+   * (spec L-020); effort: the judge's effort level, quick | auto | deep | '' (spec L-021); kind: what his line was
+   * (spec L-023: an answer he asked for is told differently from a plain "done").
    */
-  add(text, words, lang, { lineId = '', holdS = this.defaultHoldS, heardAt = 0, quick = null, effort = '' } = {}) {
+  add(text, words, lang, { lineId = '', holdS = this.defaultHoldS, heardAt = 0, quick = null, effort = '', kind = '' } = {}) {
     const now = this.clock()
     const key = norm(text)
     for (const t of this.tasks) {
@@ -251,6 +254,7 @@ export class TaskList {
     t.heardAt = heardAt
     t.quick = quick
     t.effort = effort
+    t.kind = kind
     this.tasks.push(t)
     this.trim()
     this.changed(t)
@@ -544,6 +548,11 @@ export class TaskList {
       this.changed(t, false)
     }
     if (told.length) this.store.task(liveData({ type: 'told', how, ids: told.map(t => t.id) }))
+  }
+
+  /** One spoken report in the records (spec L-023): how = told | held | cut, so a day of it can be counted. */
+  noteReport(how, tasks, more = {}) {
+    this.store.task(liveData({ type: 'report', how, ids: tasks.map(t => t.id), ...more }))
   }
 
   changed(task, record = true) {

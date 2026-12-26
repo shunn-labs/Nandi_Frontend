@@ -182,7 +182,9 @@ export class LiveEngine {
       voice: () => (this.session ? this.session.voice : null), judge: () => (this.session ? this.session.judge : null),
       tasks: this.taskList, timing: pack.brain.timing, needsYouText: pack.brain.needsYou, clock,
       signal: this.root.signal, onError, onTold: batch => this.spoken(batch), ownerName: () => this.keys.value.name,
-      verbatimMaxWords: pack.brain.reportVerbatimMaxWords,
+      verbatimMaxWords: pack.brain.reportVerbatimMaxWords, plainMaxWords: pack.brain.reportPlainMaxWords,
+      againMaxWords: pack.brain.reportAgainMaxWords, manyLines: pack.brain.reportMany,
+      quietNow: () => (this.session && this.session.conductor ? this.session.conductor.quietForReport() : true),
     })
     this.link = null
     if (brain) {

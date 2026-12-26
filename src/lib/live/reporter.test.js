@@ -22,6 +22,8 @@ class Voice {
     this.during = null
     /** Set to make say() wait (speaking) until it completes. */
     this.slow = null
+    /** How long he heard a line that was cut (spec L-023; null = not known). */
+    this.heardS = null
   }
 
   overlaps() { return false }
@@ -29,8 +31,11 @@ class Voice {
   lastText() { return this.said.length ? this.said[this.said.length - 1] : '' }
   stop() { this.speaking = false }
 
-  async say(text) {
+  async say(text, signal, { hold, onStart, info = {} } = {}) {
+    if (hold && hold()) return null
     this.said.push(text)
+    if (onStart) onStart()
+    if (this.heardS != null) info.heardS = this.heardS
     if (this.during) this.during()
     const g = this.slow
     if (g) {
@@ -67,14 +72,18 @@ function r(s, line = 'Sir, two things are done.') {
   const tl = new TaskList({ bus: new LiveBus(), store: new LiveStore({ storage: new MemoryStorage() }), timing: bt,
     defaultHoldS: pack.timing.holdS, clock: () => clock.t, scheduler: s.sched })
   const rep = new Reporter({ voice: () => voice, judge: () => judge, tasks: tl, timing: bt, needsYouText: pack.brain.needsYou,
-    clock: () => clock.t, signal: s.signal, onError: s.onError, verbatimMaxWords: pack.brain.reportVerbatimMaxWords })
+    clock: () => clock.t, signal: s.signal, onError: s.onError, verbatimMaxWords: pack.brain.reportVerbatimMaxWords,
+    plainMaxWords: pack.brain.reportPlainMaxWords, againMaxWords: pack.brain.reportAgainMaxWords, manyLines: pack.brain.reportMany,
+    quietNow: () => R.quiet })
   rep.enabled = true
   const R = {
+    /** What the conductor answers just before a report's first sound. */
+    quiet: true,
     clock, voice, judge, tl, rep,
     /** You stopped talking now. */
     lastEnd: clock.t,
-    task({ text = 'turn off the lights', status = 'done', answer = 'Lights are off, sir.', lang = 'en', error = '' } = {}) {
-      const t = tl.add(text, text, lang)
+    task({ text = 'turn off the lights', status = 'done', answer = 'Lights are off, sir.', lang = 'en', error = '', kind = '' } = {}) {
+      const t = tl.add(text, text, lang, { kind })
       t.status = status
       t.answer = answer
       t.error = error
@@ -118,8 +127,8 @@ test('results_that_finish_together_are_told_together', () => runTest(async (s) =
   R.rep.add(b)                                                    // nothing else open: no other result can come
   assert.equal(R.due(), true)
   await R.tick()
-  assert.deepEqual(R.voice.said, ['Sir, two things are done.'])   // one report, not two
-  assert.deepEqual(R.judge.facts[0].finished.map(f => f.asked), ['turn off the lights', 'turn off the fan'])
+  assert.deepEqual(R.voice.said, ['Lights are off, sir. Fan is off.'])   // one report, not two; spec L-023: no Haiku call
+  assert.equal(R.judge.facts.length, 0)
   assert.ok(a.told && b.told)
 }))
 
@@ -247,7 +256,7 @@ test('fallback_in_hindi_and_when_asked', () => {
 
 test('a_talked_over_report_is_told_once_more_then_left_on_the_screen', () => runTest(async (s) => {
   const R = r(s)
-  const t = R.task()
+  const t = R.task({ text: 'are the lights off', kind: 'question' })
   R.rep.add(t)
   R.clock.advance(5.0)
   R.voice.results.push(false)                                     // you talked over it
@@ -383,8 +392,7 @@ test('a_result_waits_while_his_next_task_runs_then_both_are_told_together', () =
   R.rep.add(b)
   assert.equal(R.due(), true, 'nothing open any more: tell both')
   await R.tick()
-  assert.deepEqual(R.voice.said, ['Sir, two things are done.'])
-  assert.equal(R.judge.facts[0].finished.length, 2)
+  assert.deepEqual(R.voice.said, ['Lights are off, sir. Music is playing.'])
 }))
 
 test('the_hold_ends_after_report_hold_open_s', () => runTest(async (s) => {
@@ -416,4 +424,162 @@ test('after_he_talks_the_report_waits_report_quiet_s', () => runTest(async (s) =
   assert.equal(R.due(), false, 'he may be about to say more')
   R.clock.advance(0.3)
   assert.equal(R.due(), true)
+}))
+
+// ── spec L-023 (pack v20): one command after another ────────────────────
+test('the_pause_is_checked_again_just_before_the_first_sound', () => runTest(async (s) => {
+  const R = r(s, 'It is 26 degrees, with rain later in the evening.')
+  const t = R.task({ text: 'how is the weather', kind: 'question', answer: 'It is 26 degrees now and there will be some rain later in the evening today.' })
+  R.rep.add(t)
+  R.clock.advance(5.0)
+  R.quiet = false                                                 // he began to talk while the line was written
+  await R.tick()
+  assert.deepEqual([R.voice.said, R.rep.box, t.told, t.retold], [[], [t], false, false], 'not said, not lost, not a cut')
+  assert.equal(R.judge.facts.length, 1)
+  R.quiet = true
+  R.clock.advance(5.0)
+  await R.tick()
+  assert.deepEqual(R.voice.said, ['It is 26 degrees, with rain later in the evening.'])
+  assert.equal(R.judge.facts.length, 1, 'the same words, not written twice')
+  assert.ok(t.told)
+}))
+
+test('a_new_result_after_a_held_report_is_told_with_it', () => runTest(async (s) => {
+  const R = r(s)
+  R.rep.add(R.task({ answer: 'Done.' }))
+  R.clock.advance(5.0)
+  R.quiet = false
+  await R.tick()
+  R.rep.add(R.task({ text: 'fan off', answer: 'हो गया।' }))
+  R.quiet = true
+  R.clock.advance(5.0)
+  await R.tick()
+  assert.deepEqual(R.voice.said, ['Both done.'])
+}))
+
+test('a_room_that_never_goes_quiet_still_gets_its_report', () => runTest(async (s) => {
+  const R = r(s)
+  R.rep.add(R.task())
+  R.quiet = false
+  R.clock.advance(bt.reportPatienceS)
+  for (let i = 0; i < 3; i++) await R.tick()
+  assert.deepEqual(R.voice.said, [], 'three times it looks for a better moment')
+  await R.tick()
+  assert.deepEqual(R.voice.said, ['Lights are off, sir.'])
+}))
+
+test('a_plain_result_he_talked_over_is_not_told_again', () => runTest(async (s) => {
+  const R = r(s)
+  const t = R.task({ answer: 'Lights are off.' })
+  R.rep.add(t)
+  R.clock.advance(5.0)
+  R.voice.results.push(false)
+  R.voice.heardS = 0.3
+  await R.tick()
+  assert.ok(t.told && R.rep.box.length === 0, 'the screen shows it')
+}))
+
+test('an_answer_or_a_failure_he_talked_over_is_told_once_more_shorter_and_later', () => runTest(async (s) => {
+  const R = r(s, 'The camera is offline.')
+  const t = R.task({ text: 'photo with the lab camera', status: 'error', answer: '', error: 'Camera offline' })
+  R.rep.add(t)
+  R.clock.advance(5.0)
+  R.voice.results.push(false)
+  R.voice.heardS = 0.3
+  await R.tick()
+  assert.deepEqual(R.rep.box, [t])
+  R.clock.advance(bt.reportAgainS - 0.5)
+  assert.equal(R.due(), false, 'not at the next short pause')
+  R.clock.advance(1.0)
+  assert.equal(R.due(), true)
+  await R.tick()
+  assert.equal(R.judge.facts.length, 2)
+  assert.ok(!('told_again' in R.judge.facts[0].finished[0]) && R.judge.facts[1].finished[0].told_again === true)
+  assert.ok(t.told)
+}))
+
+test('what_he_heard_nearly_all_of_is_not_told_again', () => runTest(async (s) => {
+  const R = r(s)
+  const t = R.task({ text: 'what time is it', kind: 'question', answer: 'It is 4:30 in the afternoon.' })
+  R.rep.add(t)
+  R.clock.advance(5.0)
+  R.voice.results.push(false)
+  R.voice.heardS = 2.0                                            // six words take about 2.3 s
+  await R.tick()
+  assert.ok(t.told && R.rep.box.length === 0)
+}))
+
+test('a_stop_before_its_first_sound_is_not_a_cut', () => runTest(async (s) => {
+  const R = r(s)
+  const t = R.task({ answer: 'Lights are off.' })
+  R.rep.add(t)
+  R.clock.advance(5.0)
+  R.voice.results.push(false)
+  R.voice.heardS = 0
+  await R.tick()
+  assert.deepEqual([R.rep.box, t.retold], [[t], false], 'he has heard nothing: it waits for the next pause')
+}))
+
+test('what_he_talked_over_waits_for_what_he_asked_since', () => runTest(async (s) => {
+  const R = r(s, 'The camera is offline; it is 26 degrees.')
+  const t = R.task({ text: 'photo with the lab camera', status: 'error', answer: '', error: 'Camera offline' })
+  R.rep.add(t)
+  R.clock.advance(5.0)
+  R.voice.results.push(false)
+  await R.tick()
+  const next = R.task({ text: 'how is the weather', status: 'running', kind: 'question', answer: '26 degrees.' })
+  R.clock.advance(bt.reportAgainS + 3)
+  assert.equal(R.due(), false, 'his next question is being answered: both at once')
+  next.status = 'done'
+  R.rep.add(next)
+  assert.equal(R.due(), true)
+  await R.tick()
+  assert.equal(R.voice.said.length, 2)
+  assert.ok(t.told && next.told)
+}))
+
+test('a_burst_waits_for_a_longer_pause', () => runTest(async (s) => {
+  const R = r(s)
+  const a = R.task({ answer: 'Done.' })
+  R.clock.advance(5.0)                                            // his second command 5 s after the first
+  const b = R.task({ text: 'fan off', answer: 'Done.' })
+  R.rep.add(a)
+  R.rep.add(b)
+  R.lastEnd = R.clock.t
+  R.clock.advance(bt.reportQuietS + 0.1)
+  assert.equal(R.due(), false, 'he may well go on')
+  R.clock.advance(bt.reportBurstQuietS - bt.reportQuietS)
+  assert.equal(R.due(), true)
+  await R.tick()
+  assert.deepEqual([R.voice.said, R.judge.facts.length], [['Both done.'], 0])
+}))
+
+test('several_plain_results_are_one_line_without_a_report_call', () => runTest(async (s) => {
+  const R = r(s)
+  const many = (answers, lang = 'en', more = {}) => R.rep.many(answers.map((answer, i) => R.task({ text: `t${i} ${answer}`, answer, lang, ...more })), lang)
+  assert.equal(many(['Done.', 'Done.', 'Lights are off.'], 'en'), 'All 3 done.')
+  assert.equal(many(['हो गया।', 'Done.', 'Fan बंद है।', 'Done.'], 'hi'), '4 काम हो गए।')
+  assert.equal(many(['Volume is 40', 'YouTube is open.']), 'Volume is 40. YouTube is open.')
+  assert.equal(many(['Lights are off.', 'lights are off']), 'lights are off', 'the same command twice: said once')
+  assert.equal(many(['Done.', 'Done.'], 'hi'), 'दोनों काम हो गए।')
+  assert.equal(many(['Done.', 'Done.'], 'en', { kind: 'question' }), '', 'an answer he asked for is never only counted')
+  assert.equal(many(['Done.', 'It is 26 degrees now, with some rain later on.']), '')
+  assert.equal(many(['Done.']), '')
+}))
+
+test('the_records_can_be_counted', () => runTest(async (s) => {
+  const R = r(s)
+  const how = []
+  R.tl.store = { task: (x) => { if (x.type === 'report') how.push([x.how, x.again]) } }
+  R.rep.add(R.task({ text: 'how is the weather', kind: 'question', answer: 'It is 26 degrees.' }))
+  R.clock.advance(5.0)
+  R.quiet = false
+  await R.tick()
+  await R.tick()                                                  // held twice: one record
+  R.quiet = true
+  R.voice.results.push(false)
+  await R.tick()
+  R.clock.advance(9.0)
+  await R.tick()
+  assert.deepEqual(how, [['held', undefined], ['cut', 1], ['told', true]])
 }))

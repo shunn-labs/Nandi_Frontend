@@ -173,8 +173,18 @@ export class FakeVoice {
   lastText() { return this.said.length ? this.said[this.said.length - 1] : '' }
   recentTexts(n) { return this.said.slice(-n) }
   stop() { this.stopped++; this.speaking = false }
-  async say(text) { this.said.push(text); return true }
-  async clip(key) { this.clips.push(key); return true }
+  /** opts as LiveVoice.say (spec L-023): hold() true = null, nothing said. */
+  async say(text, signal, { hold, onStart } = {}) {
+    if (hold && hold()) return null
+    this.said.push(text)
+    if (onStart) onStart()
+    return true
+  }
+  async clip(key, signal, { hold } = {}) {
+    if (hold && hold()) return null
+    this.clips.push(key)
+    return true
+  }
   async playPcm(text) { this.played.push(text); return true }
   async sound() { this.played.push('chime'); return true }
 }
@@ -276,7 +286,8 @@ export function brainMode(s, m, clock, report = 'Sir, the lights are off.') {
   })
   rep = new Reporter({ voice: () => m.voice, judge: () => m.judge, tasks: tl, timing: pack.brain.timing,
     needsYouText: pack.brain.needsYou, clock: () => clock.t, signal: s.signal, onError: s.onError,
-    verbatimMaxWords: pack.brain.reportVerbatimMaxWords })
+    verbatimMaxWords: pack.brain.reportVerbatimMaxWords, plainMaxWords: pack.brain.reportPlainMaxWords,
+    againMaxWords: pack.brain.reportAgainMaxWords, manyLines: pack.brain.reportMany, quietNow: () => m.c.quietForReport() })
   rep.enabled = true
   const link = new FakeLink()
   tl.setLink(link)
