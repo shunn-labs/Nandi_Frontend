@@ -26,7 +26,7 @@
 
 import { getVisionApiBase, visionHeaders, visionLoginToken } from './endpoints.js'
 import { openCamera, switchFacing } from './cameraFacing.js'
-import { bitrateFor, cameraWish, createRouteMemory, hasRelayAddress } from './mediaRoute.js'
+import { bitrateFor, cameraWish, createLateWatch, createRouteMemory, hasRelayAddress } from './mediaRoute.js'
 
 const CONFIG_TTL_MS = 30000
 const MAX_RECONNECT_DELAY = 15000
@@ -449,6 +449,13 @@ export function playStream(streamId, video, { whep, onState, onSound, sound = tr
   let timer = null
   let stallTimer = null
   let route = ''
+  let old = null                                // the connection that plays on until the fresh one shows a picture
+  const isLate = createLateWatch()
+
+  function dropOld() {
+    if (old) hangUp(old.location, old.pc)
+    old = null
+  }
 
   function clearTimers() {
     if (timer) { clearTimeout(timer); timer = null }
@@ -462,14 +469,18 @@ export function playStream(streamId, video, { whep, onState, onSound, sound = tr
     timer = setTimeout(() => { timer = null; connect() }, delay)
   }
 
-  async function connect() {
+  /** fresh: only the browser's buffer is to blame, so the running connection stays until the new one shows something. */
+  async function connect(fresh = false) {
     if (closed) return
     clearTimers()
-    hangUp(location, pc)
+    dropOld()
+    if (fresh) old = { pc, location }
+    else hangUp(location, pc)
     pc = null
     location = null
 
     const cfg = await getMediaConfig()
+    if (closed) return
     const url = whep || (cfg.whep || '').replace('{stream}', encodeURIComponent(streamId))
     if (!url) { retry('offline', backoff(++attempts)); return }
     const me = new RTCPeerConnection({ iceServers: cfg.ice_servers || [], bundlePolicy: 'max-bundle' })
@@ -482,8 +493,14 @@ export function playStream(streamId, video, { whep, onState, onSound, sound = tr
       if (pc !== me) return
       media.addTrack(e.track)
       if (e.track.kind !== 'video') { audible = true; return }
-      video.srcObject = media
-      video.play?.().catch(() => {})
+      const show = () => {
+        if (pc !== me) return
+        video.srcObject = media
+        video.play?.().catch(() => {})
+        dropOld()
+      }
+      if (old) e.track.addEventListener('unmute', show, { once: true })
+      else show()
       // No media for a while (the publisher went away): reconnect.
       e.track.addEventListener('mute', () => {
         if (stallTimer) clearTimeout(stallTimer)
@@ -506,7 +523,7 @@ export function playStream(streamId, video, { whep, onState, onSound, sound = tr
       }
     })
     try {
-      onState?.('connecting')
+      if (!old) onState?.('connecting')
       const res = await exchange(url, me, { said: cfg.route })
       if (pc !== me) { hangUp(res.location, me); return }
       location = res.location
@@ -530,35 +547,43 @@ export function playStream(streamId, video, { whep, onState, onSound, sound = tr
     }
   }
 
+  async function getStats() {
+    const out = { transport: 'webrtc', state: pc?.connectionState || 'closed', route, at: Date.now() }
+    try {
+      const report = await pc?.getStats()
+      report?.forEach((s) => {
+        if (s.type === 'inbound-rtp' && s.kind === 'video') {
+          Object.assign(out, { fps: s.framesPerSecond, width: s.frameWidth, height: s.frameHeight,
+            bytesReceived: s.bytesReceived, packetsReceived: s.packetsReceived, packetsLost: s.packetsLost,
+            jitterBufferDelay: s.jitterBufferDelay, jitterBufferEmittedCount: s.jitterBufferEmittedCount,
+            framesDecoded: s.framesDecoded, framesDropped: s.framesDropped, jitter: s.jitter })
+        } else if (s.type === 'candidate-pair' && s.nominated && s.currentRoundTripTime !== undefined) {
+          out.roundTripTime = s.currentRoundTripTime
+        }
+      })
+    } catch { /* no stats yet */ }
+    return out
+  }
+
   connect()
+  const lateTimer = setInterval(async () => {
+    const me = pc
+    if (me?.connectionState === 'connected' && !old && isLate(await getStats()) && pc === me) connect(true)
+  }, 1000)
 
   return {
     transport: 'webrtc',
     close() {
       closed = true
+      clearInterval(lateTimer)
       clearTimers()
+      dropOld()
       hangUp(location, pc)
       location = null
       pc = null
       if (video) video.srcObject = null
     },
     refresh() { attempts = 0; connect() },
-    async getStats() {
-      const out = { transport: 'webrtc', state: pc?.connectionState || 'closed', route, at: Date.now() }
-      try {
-        const report = await pc?.getStats()
-        report?.forEach((s) => {
-          if (s.type === 'inbound-rtp' && s.kind === 'video') {
-            Object.assign(out, { fps: s.framesPerSecond, width: s.frameWidth, height: s.frameHeight,
-              bytesReceived: s.bytesReceived, packetsReceived: s.packetsReceived, packetsLost: s.packetsLost,
-              jitterBufferDelay: s.jitterBufferDelay, jitterBufferEmittedCount: s.jitterBufferEmittedCount,
-              framesDecoded: s.framesDecoded, framesDropped: s.framesDropped, jitter: s.jitter })
-          } else if (s.type === 'candidate-pair' && s.nominated && s.currentRoundTripTime !== undefined) {
-            out.roundTripTime = s.currentRoundTripTime
-          }
-        })
-      } catch { /* no stats yet */ }
-      return out
-    },
+    getStats,
   }
 }

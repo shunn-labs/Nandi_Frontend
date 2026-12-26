@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { AWAY_MS, bitrateFor, cameraWish, createRouteMemory, hasRelayAddress, quality } from './mediaRoute.js'
+import { AWAY_MS, bitrateFor, cameraWish, createLateWatch, createRouteMemory, hasRelayAddress, heldBack, quality } from './mediaRoute.js'
 
 test('a way that does not work is left alone for ten minutes, and the next one is asked for', () => {
   let t = 1000
@@ -72,4 +72,38 @@ test('what a tile says about its picture', () => {
 test('a new connection starts counting again', () => {
   const now = look({ at: 12_000, bytesReceived: 5000, packetsReceived: 10, jitterBufferDelay: 0.1, jitterBufferEmittedCount: 5 })
   assert.equal(quality(look(), now).long, 'home network · 22 ms · 0% lost')
+})
+
+/** A player's stats, second by second: `run(held ms, pictures)` adds one second and returns them. */
+function player() {
+  const s = { bytesReceived: 0, framesDecoded: 0, jitterBufferDelay: 0, jitterBufferEmittedCount: 0 }
+  return (held, pictures = 30) => {
+    s.bytesReceived += 1000 * pictures; s.framesDecoded += pictures
+    s.jitterBufferEmittedCount += pictures; s.jitterBufferDelay += pictures * held / 1000
+    return { ...s }
+  }
+}
+
+test('how long the browser holds a picture back', () => {
+  const run = player(), a = run(30), b = run(1200)
+  assert.equal(Math.round(heldBack(a, b)), 1200)
+  assert.equal(Math.round(heldBack(null, a)), 30)
+  assert.equal(Math.round(heldBack(b, a)), 30, 'smaller numbers are those of a new connection')
+  assert.equal(heldBack(b, b), null, 'nothing was shown')
+  assert.equal(heldBack(null, { state: 'closed' }), null)
+})
+
+test('a picture that stays late is worth a fresh connection, a short hiccup is not', () => {
+  let t = 0
+  const isLate = createLateWatch(() => t), run = player()
+  const secs = (n, held, pictures) => { let yes = 0; for (let i = 0; i < n; i++) { t += 1000; yes += isLate(run(held, pictures)) } return yes }
+  assert.equal(secs(20, 60), 0)
+  assert.equal(secs(3, 900), 0, 'may pass by itself')
+  assert.equal(secs(10, 60), 0)
+  assert.equal(secs(10, 900, 0), 0, 'nothing arrives: that is a matter of the connection itself')
+  assert.equal(secs(4, 900), 1)
+  assert.equal(secs(29, 900), 0, 'it had its chance: not again for half a minute')
+  assert.equal(secs(2, 900), 1)
+  assert.equal(secs(58, 900), 0, 'then not for a minute')
+  assert.equal(secs(2, 900), 1)
 })

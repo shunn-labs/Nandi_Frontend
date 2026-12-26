@@ -58,6 +58,44 @@ export function bitrateFor(width, height, route) {
   return Math.round(Math.min(route === 'home' ? 8e6 : 4e6, Math.max(1.5e6, bits)))
 }
 
+/** What was added to a number of getStats() between two looks; all of it after a new connection. */
+function added(before, now, key) {
+  const same = ['bytesReceived', 'framesDecoded'].every(k => (now[k] || 0) >= (before?.[k] || 0))
+  return Math.max(0, (now[key] || 0) - (same ? before?.[key] || 0 : 0))
+}
+
+/** How long the browser held each picture back before it showed it, in ms; null when it showed none. */
+export function heldBack(before, now) {
+  const shown = now ? added(before, now, 'jitterBufferEmittedCount') : 0
+  return shown ? 1000 * added(before, now, 'jitterBufferDelay') / shown : null
+}
+
+const LATE_MS = 400
+const LATE_LOOKS = 4
+const CALM_MS = 30000
+
+/**
+ * After a pause of a second or more (a weak network, a busy server) a browser plays from a longer
+ * buffer, for up to a minute: everything arrives in time, but the picture stays far behind. A fresh
+ * connection starts with a short buffer. This says when that is worth it: called once a second with
+ * the stats, true = take a fresh one. On a way that really needs the longer buffer it asks less and
+ * less often.
+ */
+export function createLateWatch(now = Date.now) {
+  let seen = null, late = 0, notBefore = 0, calm = CALM_MS
+  return (stats) => {
+    const held = heldBack(seen, stats)
+    const running = seen && added(seen, stats, 'framesDecoded') >= 5        // pictures do arrive again
+    seen = stats
+    late = running && held > LATE_MS ? late + 1 : 0
+    if (late < LATE_LOOKS || now() < notBefore) return false
+    notBefore = now() + calm
+    calm = Math.min(2 * calm, 16 * CALM_MS)
+    late = 0
+    return true
+  }
+}
+
 /**
  * Two looks at playStream().getStats() → what a tile says about its picture:
  * { short: '1080p · 30/s', long: 'home network · 4.9 Mbit/s · 38 ms · 0% lost' }, or null
@@ -68,15 +106,12 @@ export function quality(before, now) {
   if (!now?.width || !now?.height) return null
   const secs = before?.at ? (now.at - before.at) / 1000 : 0
   const same = secs > 0.2 && ['bytesReceived', 'framesDecoded'].every(k => (now[k] || 0) >= (before[k] || 0))   // not a new connection
-  const part = (key) => Math.max(0, (now[key] || 0) - (same ? before[key] || 0 : 0))
+  const part = (key) => added(same ? before : null, now, key)
   const long = []
   if (WAYS[now.route]) long.push(WAYS[now.route])
   if (same) long.push(`${(part('bytesReceived') * 8 / secs / 1e6).toFixed(1)} Mbit/s`)
-  const shown = part('jitterBufferEmittedCount')
-  if (shown) {
-    const waited = part('jitterBufferDelay') / shown + (now.roundTripTime || 0) / 2
-    long.push(`${Math.round(waited * 1000)} ms`)
-  }
+  const held = heldBack(same ? before : null, now)
+  if (held !== null) long.push(`${Math.round(held + 500 * (now.roundTripTime || 0))} ms`)
   const got = part('packetsReceived')
   if (got) long.push(`${(100 * part('packetsLost') / (got + part('packetsLost'))).toFixed(1).replace('.0', '')}% lost`)
   const size = `${Math.min(now.width, now.height)}p`

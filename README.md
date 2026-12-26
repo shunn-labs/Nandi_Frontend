@@ -273,6 +273,8 @@ A camera can send its microphone along: picture and sound are one stream, and bo
 - When a connection ends (a camera's sound is switched, a phone changes networks, a relay restarts), the tile
   notices at once and is back in a second or two. If a camera is connected but sends nothing, the tile says "the
   picture stands still".
+- After a pause of some seconds a browser plays from a long buffer for up to a minute, so the picture runs late. The
+  tile notices (more than 0.4 s for four seconds) and swaps to a fresh connection while the old one plays on.
 
 Where the code is: `src/lib/mediaHub.js` (sending and playing), `src/lib/mediaRoute.js` (which way), `src/lib/tileSound.js` (when a tile starts muted
 and what its button says; tested by `npm test`), `src/components/VisionBox.jsx` (the tile).
