@@ -15,6 +15,8 @@
 //  keeps the state, DakBox draws it (dak.test.js).
 // ═══════════════════════════════════════════════════════════
 
+import { isReport } from './report.js'
+
 const LEVELS = new Set(['info', 'success', 'warning', 'error'])
 const KINDS = new Set(['note', 'result', 'reply', 'alert', 'relay', 'action'])
 
@@ -106,7 +108,7 @@ export function boxSource(s) {
 
 const SOURCES = {
   scheduler: 'Scheduled', vault: 'Bhringi', chat: 'Reply', nandi: 'Nandi', memory: 'Memory', contacts: 'Contacts',
-  watch: 'Watch', user_data: 'My data', interaction: 'Needs you', system: 'System',
+  watch: 'Watch', user_data: 'My data', job: 'Long job', interaction: 'Needs you', system: 'System',
 }
 
 /** Where an item came from, as a short chip. */
@@ -127,8 +129,9 @@ export function whenLabel(ms, now = Date.now()) {
   return d.toLocaleDateString([], { day: 'numeric', month: 'short' })
 }
 
-/** A file's button: Play for sound and video, Show for the rest. */
-export function fileVerb(mime) {
+/** A file's button: Open report for a long job's report, Play for sound and video, Show for the rest. */
+export function fileVerb(mime, name = '') {
+  if (isReport({ mime, name })) return 'Open report'
   return /^(audio|video)\//.test(mime || '') ? 'Play' : 'Show'
 }
 

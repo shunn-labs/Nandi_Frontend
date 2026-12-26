@@ -73,8 +73,14 @@ export async function fileLink(id, ttlSeconds) {
 export const deliverFile = (id, target) => request(`/api/files/${id}/deliver`, { method: 'POST', body: { target } })
 
 /** Save a file to this device (authenticated fetch → browser download). */
-export async function downloadFile(id, filename) {
-  const res = await fetch(`${API_BASE}/api/files/${id}/content?download=1`, { headers: authHeaders() })
+export const downloadFile = (id, filename) => save(`/api/files/${id}/content?download=1`, filename)
+
+/** The same for a Markdown file made into a 'pdf' or 'docx' by the brain. */
+export const downloadAs = (id, format, filename) =>
+  save(`/api/files/${id}/as/${format}`, `${(filename || 'file').replace(/\.(md|markdown|txt)$/i, '')}.${format}`)
+
+async function save(path, filename) {
+  const res = await fetch(`${API_BASE}${path}`, { headers: authHeaders() })
   if (!res.ok) throw new Error(res.status === 404 ? 'File not found' : `Download failed (${res.status})`)
   const blob = await res.blob()
   const url = URL.createObjectURL(blob)

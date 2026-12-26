@@ -1,13 +1,15 @@
 import React, { memo, useEffect, useRef, useState } from 'react'
+import CopyButton from './CopyButton.jsx'
 import Markdown from './Markdown.jsx'
 import {
-  absoluteUrl, downloadFile, fetchFileBlob, fetchFileText, fetchPreview, fileLink, humanSize, SOURCE_LABEL,
+  absoluteUrl, downloadAs, downloadFile, fetchFileBlob, fetchFileText, fetchPreview, fileLink, humanSize, SOURCE_LABEL,
 } from '../lib/filesApi.js'
 import { viewerFor } from '../lib/fileKinds.js'
 
 const PDF_MAX_BYTES = 40 * 1024 * 1024
 const TEXT_MAX_BYTES = 512 * 1024
 const CSV_MAX_ROWS = 500
+const CONTENTS_FROM = 4           // headings
 const LINK_TTL_S = 12 * 3600      // a fresh link for a window left open a long time
 
 // Put in front of an HTML file shown in a window. The iframe is sandboxed (no
@@ -23,8 +25,9 @@ const HTML_CSP = `<meta http-equiv="Content-Security-Policy" content="default-sr
  *   pdf                     fetched with the login → blob URL → the browser's
  *                           own PDF viewer (the /f/ link's sandbox CSP would
  *                           block it)
- *   markdown, text, json,   the first 512 KB as text
- *   csv
+ *   markdown                a report to read: a bar with Copy, PDF and Word, and
+ *                           its contents beside it when it has four headings
+ *   text, json, csv         the first 512 KB as text
  *   html                    a sandboxed iframe with no network access
  *   Word / Excel / …        the brain's text or table preview
  *   anything else           name and size; Download / Open
@@ -42,10 +45,12 @@ function FileViewer({ box, onAspect }) {
   const [error, setError] = useState('')
   const [pdfUrl, setPdfUrl] = useState('')
   const link = absoluteUrl(box.url)
+  const text = useRef('')           // of a Markdown file, for Copy
+  const main = useRef(null)
 
-  const save = async () => {
+  const save = (format) => async () => {
     setError('')
-    try { await downloadFile(id, f.filename) } catch (err) { setError(err.message) }
+    try { await (format ? downloadAs(id, format, f.filename) : downloadFile(id, f.filename)) } catch (err) { setError(err.message) }
   }
   // A PDF opens from its blob (the link's sandbox would block the viewer).
   const openHref = viewer === 'pdf' ? pdfUrl : link
@@ -57,18 +62,27 @@ function FileViewer({ box, onAspect }) {
   } else if (viewer === 'pdf') body = <PdfView fileId={id} size={f.size} title={f.filename || box.label} onUrl={setPdfUrl} />
   else if (viewer === 'html') body = <HtmlView fileId={id} size={f.size} title={f.filename || box.label} />
   else if (viewer === 'markdown' || viewer === 'text' || viewer === 'json' || viewer === 'csv') {
-    body = <TextView fileId={id} size={f.size} viewer={viewer} tsv={/\.tsv$/i.test(f.filename || '')} />
+    body = <TextView fileId={id} size={f.size} viewer={viewer} onText={t => { text.current = t }} tsv={/\.tsv$/i.test(f.filename || '')} />
   } else if (viewer === 'preview') body = <PreviewView fileId={id} preview={box.preview} f={f} label={box.label} />
   else body = <Empty f={f} label={box.label} />
 
   return (
     <div className={`fview fview--${viewer}`}>
-      <div className="fview__main">{body}</div>
+      <div className="fview__main" ref={main}>{body}</div>
       <div className="fview__tools">
-        <button className="vbox__tool" onClick={save} disabled={!id} title={error || 'Download to this device'}>
-          {error ? 'Failed' : 'Download'}
+        {viewer === 'markdown' && (
+          <>
+            {error && <span className="fview__failed">{error}</span>}
+            <CopyButton className="vbox__tool" label="Copy all" title="Copy the whole text: it keeps its form in Word or a mail"
+              what={() => [text.current, plainHtml(main.current)]} />
+            <button className="vbox__tool" onClick={save('pdf')} disabled={!id} title="Save as a PDF">PDF</button>
+            <button className="vbox__tool" onClick={save('docx')} disabled={!id} title="Save as a Word file">Word</button>
+          </>
+        )}
+        <button className="vbox__tool" onClick={save()} disabled={!id} title={error || 'Download to this device'}>
+          {error && viewer !== 'markdown' ? 'Failed' : 'Download'}
         </button>
-        {openHref && <a className="vbox__tool fview__open" href={openHref} target="_blank" rel="noreferrer">Open</a>}
+        {openHref && viewer !== 'markdown' && <a className="vbox__tool fview__open" href={openHref} target="_blank" rel="noreferrer">Open</a>}
       </div>
     </div>
   )
@@ -188,19 +202,56 @@ function HtmlView({ fileId, size, title }) {
   return <iframe className="fview__frame fview__frame--html" sandbox="" srcDoc={HTML_CSP + st.value.text} title={title} />
 }
 
-function TextView({ fileId, size, viewer, tsv }) {
+function TextView({ fileId, size, viewer, tsv, onText }) {
   const st = useFetched(fileId, (signal) => fetchFileText(fileId, { maxBytes: TEXT_MAX_BYTES, size, signal }))
+  useEffect(() => { onText(st.value?.text || '') }, [st.value]) // eslint-disable-line react-hooks/exhaustive-deps
   if (st.error) return <Note>{st.error}</Note>
   if (!st.value) return <Note>Loading…</Note>
   const { text, truncated } = st.value
   const cut = truncated && <div className="fview__cut">Showing the first {humanSize(TEXT_MAX_BYTES)} — download for the rest.</div>
-  if (viewer === 'markdown') return <div className="fview__doc"><Markdown>{text}</Markdown>{cut}</div>
+  if (viewer === 'markdown') return <Report text={text} cut={cut} />
   if (viewer === 'csv') return <div className="fview__doc"><CsvTable text={text} delimiter={tsv ? '\t' : ','} />{cut}</div>
   let shown = text
   if (viewer === 'json' && !truncated) {
     try { shown = JSON.stringify(JSON.parse(text), null, 2) } catch { /* not valid JSON: as it is */ }
   }
   return <div className="fview__doc"><pre className="fview__pre">{shown}</pre>{cut}</div>
+}
+
+/** A Markdown file as a page to read, with its contents beside it (above it in a narrow window). */
+function Report({ text, cut }) {
+  const page = useRef(null)
+  const [heads, setHeads] = useState([])
+  const find = () => [...(page.current?.querySelectorAll('.md h2, .md h3') || [])]
+  useEffect(() => {
+    const found = find().map(el => ({ words: el.textContent, sub: el.tagName === 'H3' }))
+    setHeads(found.length >= CONTENTS_FROM ? found : [])
+  }, [text])
+  return (
+    <div className="fview__doc">
+      <div className={`fview__report${heads.length ? ' fview__report--contents' : ''}`}>
+        {heads.length > 0 && (
+          <nav className="fview__contents" aria-label="Contents">
+            {heads.map((h, i) => (
+              <button key={i} type="button" className={h.sub ? 'fview__contents--sub' : undefined}
+                onClick={() => find()[i]?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>{h.words}</button>
+            ))}
+          </nav>
+        )}
+        <div className="fview__page" ref={page}><Markdown>{text}</Markdown>{cut}</div>
+      </div>
+    </div>
+  )
+}
+
+/** The page as HTML to paste elsewhere: without this app's buttons; a file or a picture is its name. */
+function plainHtml(root) {
+  const page = root?.querySelector('.md')?.cloneNode(true)
+  if (!page) return ''
+  page.querySelectorAll('.md__tool, .md__box-head').forEach(el => el.remove())
+  page.querySelectorAll('.md__file').forEach(el => el.replaceWith(el.querySelector('.md__file-name')?.textContent || ''))
+  page.querySelectorAll('.md__picture').forEach(el => el.replaceWith(el.querySelector('.md__caption')?.textContent || ''))
+  return page.innerHTML
 }
 
 function PreviewView({ fileId, preview, f, label }) {
