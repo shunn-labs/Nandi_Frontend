@@ -19,11 +19,13 @@ import { LiveEngine } from '../engine.js'
 import { FakeClaude, FakeLocks, FakeNet, FakeSpeaker, FakeTimers, MemoryStorage, fakeMic, fakeVad, fakeWake, frame, madeClips, message, pack, settle } from './fakes.js'
 
 export const BRAIN_URL = 'wss://brain.example.invalid/ws/chat'
+/** The brain's http base: GET /api/live/quick-actions (spec L-020). */
+export const BRAIN_HTTP_URL = 'https://brain.example.invalid'
 export const LINE = 'Nandi, turn off the lights.'
 export const REPORT = 'Sir, the lights are off.'
 
 export function engineRig({ brain = true, keys = true, voice = true, sleeps = false, wake = true, token = 'jwt-test', locks = null,
-  onMessage = null, storage = null } = {}) {
+  onMessage = null, storage = null, httpUrl = BRAIN_HTTP_URL } = {}) {
   const r = {}
   r.t = 1000
   r.clock = () => r.t
@@ -89,7 +91,7 @@ export function engineRig({ brain = true, keys = true, voice = true, sleeps = fa
   r.errors = []
   r.engine = new LiveEngine({
     pack, deps: r.deps, storage: r.storage, voice, sleeps,
-    brain: brain ? { getToken: () => r.token, url: BRAIN_URL, clientId: 'web-test', deviceName: 'Test page',
+    brain: brain ? { getToken: () => r.token, url: BRAIN_URL, httpUrl, clientId: 'web-test', deviceName: 'Test page',
       recentChat: async (n) => { r.chatAsked.push(n); return r.chat } } : null,
     onMessage: (m) => {
       if (m.kind === 'level') r.levels.push(m)          // ~8 a second while awake: kept apart from the messages tests read

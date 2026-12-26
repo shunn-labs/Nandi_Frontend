@@ -194,9 +194,10 @@ export async function testLiveKeys() {
 /**
  * Live for this page.
  *
- *   brain          { getToken, url, clientId, deviceName, recentChat? }: Live's commands go to Nandi's brain
+ *   brain          { getToken, url, httpUrl?, clientId, deviceName, recentChat? }: Live's commands go to Nandi's brain
  *                  as this page (the token is read for every task); recentChat(n) → [{ who, text }], the
- *                  last lines of the chat, read at each wake for the judge
+ *                  last lines of the chat, read at each wake for the judge; httpUrl, the brain's http(s) base,
+ *                  lets the engine fetch the brain's quick actions for the judge (spec L-020)
  *   createEngine   ({ brain, onMessage }) → engine (default: the in-page engine, loaded on first use)
  *   audioAllowed   () → may the page start sound without a tap (after a reload)
  *   channel        () → a BroadcastChannel-like { postMessage, onmessage, close }, or null
