@@ -10,6 +10,9 @@
 //  control (a weak link lowers the bitrate instead of freezing). Annotated
 //  views (<camera>_<task>) are streams the GPU backend publishes to the hub.
 //
+//  The hub is two relays: one on the PC at home, one on the server. The vision
+//  server picks one for each call (mediaRoute.js has this side of it).
+//
 //  The vision server says whether to use this (GET /api/media/config ->
 //  usable) and, per stream id, how to play it (GET /api/media/resolve/<id> ->
 //  transport 'webrtc' | 'ws'). With the hub off, everything keeps using
@@ -22,13 +25,18 @@
 
 import { getVisionApiBase, visionHeaders, visionLoginToken } from './endpoints.js'
 import { openCamera, switchFacing } from './cameraFacing.js'
+import { bitrateFor, cameraWish, createRouteMemory } from './mediaRoute.js'
 
 const CONFIG_TTL_MS = 30000
 const MAX_RECONNECT_DELAY = 15000
-const ICE_GATHER_MAX_MS = 2000
 const STALL_MS = 5000                 // no video for this long -> reconnect
-const CONNECT_TIMEOUT_MS = 8000       // first publish: media must flow within this
+// A connection that isn't up after this never comes up. In the house it takes a
+// fraction of a second; outside it may have to go through Cloudflare's relay first.
+const CONNECT_TIMEOUT_MS = { home: 5000, server: 10000 }
 const MEDIA_KEY_STORAGE = 'nandi_media_key'
+
+const routes = createRouteMemory()
+if (typeof navigator !== 'undefined') navigator.connection?.addEventListener?.('change', () => routes.reset())
 
 let configCache = null                // { at, value }
 
@@ -83,16 +91,6 @@ function preferH264(transceiver) {
   } catch { /* setCodecPreferences missing (old Safari): the browser picks */ }
 }
 
-function waitIceGathering(pc) {
-  if (pc.iceGatheringState === 'complete') return Promise.resolve()
-  return new Promise((resolve) => {
-    const done = () => { pc.removeEventListener('icegatheringstatechange', check); resolve() }
-    const check = () => { if (pc.iceGatheringState === 'complete') done() }
-    pc.addEventListener('icegatheringstatechange', check)
-    setTimeout(done, ICE_GATHER_MAX_MS)
-  })
-}
-
 /**
  * Chrome's congestion control starts a new video sender at ~300 kbit/s and
  * climbs for ~20 s (480x270 -> 720p) even on a fast link. Starting from the
@@ -113,17 +111,20 @@ function withStartBitrate(sdp, kbps) {
   }).join('\r\n')
 }
 
-/** POST the offer (WHIP or WHEP); returns { answer, location } or throws {status}. */
+/**
+ * POST the offer (WHIP or WHEP); returns { route: 'home' | 'server', location } or
+ * throws {status}. The offer goes out at once, without this device's addresses
+ * (RFC 9725, 4.3.2): the relay learns them from the first packet it gets.
+ */
 async function exchange(url, pc, { startKbps = 0 } = {}) {
   const offer = await pc.createOffer()
   await pc.setLocalDescription(offer)
-  await waitIceGathering(pc)
   const headers = { 'Content-Type': 'application/sdp' }
   const key = mediaKey()
   if (key) headers.Authorization = `Bearer ${key}`
   let r
   try {
-    r = await fetch(url, { method: 'POST', headers, body: pc.localDescription.sdp })
+    r = await fetch(routes.url(url), { method: 'POST', headers, body: offer.sdp })
   } catch (err) {
     // DNS, TLS or the network: name the host, so the reason means something
     // where it is shown (this device's Devices panel, the vision server's log).
@@ -138,13 +139,15 @@ async function exchange(url, pc, { startKbps = 0 } = {}) {
   if (startKbps) answer = withStartBitrate(answer, startKbps)
   const loc = r.headers.get('Location')
   await pc.setRemoteDescription({ type: 'answer', sdp: answer })
-  return { location: loc ? new URL(loc, url).toString() : null }
+  return { location: loc ? new URL(loc, url).toString() : null,
+    route: r.headers.get('X-Media-Route') === 'home' ? 'home' : 'server' }
 }
 
-function connected(pc, timeoutMs) {
+/** Resolves when the connection to the relay is up, rejects if it doesn't come up in time. */
+function connected(pc, route) {
   if (pc.connectionState === 'connected') return Promise.resolve()
   return new Promise((resolve, reject) => {
-    const t = setTimeout(() => { off(); reject(new Error('no media connection to the hub')) }, timeoutMs)
+    const t = setTimeout(() => { off(); reject(new Error('no media connection to the hub')) }, CONNECT_TIMEOUT_MS[route])
     const on = () => {
       if (pc.connectionState === 'connected') { off(); resolve() }
       else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
@@ -192,9 +195,10 @@ export async function publishCamera({ streamId, facingMode = 'environment', call
   let closed = false
   let attempts = 0
   let reconnectTimer = null
+  let route = routes.likely(cfg.route)
   const streamListeners = []
 
-  const VIDEO = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }
+  const VIDEO = cameraWish(route)
 
   function tune(stream) {
     const track = stream.getVideoTracks()[0]
@@ -204,12 +208,6 @@ export async function publishCamera({ streamId, facingMode = 'environment', call
 
   async function acquire(mode) {
     return tune(await openCamera(mode, VIDEO))
-  }
-
-  function bitrateFor(track) {
-    const s = track?.getSettings?.() || {}
-    const px = (s.width || 1280) * (s.height || 720)
-    return Math.round(Math.min(8e6, Math.max(1.5e6, 4e6 * px / (1280 * 720))))
   }
 
   function scheduleReconnect(why) {
@@ -229,17 +227,21 @@ export async function publishCamera({ streamId, facingMode = 'environment', call
     const me = new RTCPeerConnection({ iceServers: cfg.ice_servers || [], bundlePolicy: 'max-bundle' })
     pc = me
     const track = currentStream.getVideoTracks()[0]
+    const s = track?.getSettings?.() || {}
+    const bits = bitrateFor(s.width, s.height, routes.likely(cfg.route))
     const tr = me.addTransceiver(track, {
       direction: 'sendonly',
       streams: [currentStream],
-      sendEncodings: [{ maxBitrate: bitrateFor(track), maxFramerate: 30 }],
+      sendEncodings: [{ maxBitrate: bits, maxFramerate: 30 }],
     })
     sender = tr.sender
     preferH264(tr)
+    let up = false                              // before that, `connected` below decides
     me.addEventListener('connectionstatechange', () => {
       if (pc !== me) return
       const st = me.connectionState
-      if (st === 'connected') { attempts = 0; onState?.('live'); log('Publishing to the media hub', 'ok') }
+      if (st === 'connected') { up = true; attempts = 0; onState?.('live'); log(`Publishing to the media hub (${route})`, 'ok') }
+      else if (!up) return
       else if (st === 'failed' || st === 'closed') scheduleReconnect(st)
       else if (st === 'disconnected') {
         setTimeout(() => { if (pc === me && me.connectionState === 'disconnected') scheduleReconnect('lost') }, STALL_MS)
@@ -247,13 +249,19 @@ export async function publishCamera({ streamId, facingMode = 'environment', call
     })
     try {
       onState?.('connecting')
-      const res = await exchange(url, me, { startKbps: Math.round(bitrateFor(track) * 0.6 / 1000) })
+      const res = await exchange(url, me, { startKbps: Math.round(bits * 0.6 / 1000) })
       if (pc !== me) { hangUp(res.location, me); return }
       location = res.location
-      // First attempt: the SDP exchange worked, but media also has to flow (UDP or
-      // TCP to the hub's WebRTC port may be blocked on this network).
-      if (throwOnFail) await connected(me, CONNECT_TIMEOUT_MS)
+      route = res.route
+      // The SDP exchange worked, but media also has to flow (this network may block
+      // the relay's ports, or it is not the one at home).
+      await connected(me, route)
     } catch (err) {
+      if (pc === me && !err.status && location && routes.failed(route)) {
+        log('The relay at home is not reachable from here, using the server\'s', 'warn')
+        await connect(throwOnFail)
+        return
+      }
       if (throwOnFail) {
         hangUp(location, me)
         location = null
@@ -331,6 +339,7 @@ export async function publishCamera({ streamId, facingMode = 'environment', call
   return {
     transport: 'webrtc',
     path: 'hub',
+    getRoute: () => route,
     getStream: () => currentStream,
     getFacingMode: () => currentFacing,
     switchCamera,
@@ -354,6 +363,7 @@ export function playStream(streamId, video, { whep, onState } = {}) {
   let attempts = 0
   let timer = null
   let stallTimer = null
+  let route = ''
 
   function clearTimers() {
     if (timer) { clearTimeout(timer); timer = null }
@@ -395,10 +405,12 @@ export function playStream(streamId, video, { whep, onState } = {}) {
         onState?.('live')
       })
     })
+    let up = false                              // before that, `connected` below decides
     me.addEventListener('connectionstatechange', () => {
       if (pc !== me) return
       const st = me.connectionState
-      if (st === 'connected') { attempts = 0; onState?.('live') }
+      if (st === 'connected') { up = true; attempts = 0; onState?.('live') }
+      else if (!up) return
       else if (st === 'failed' || st === 'closed') retry('offline', backoff(++attempts))
       else if (st === 'disconnected') {
         stallTimer = setTimeout(() => { if (pc === me && me.connectionState === 'disconnected') retry('offline', 500) }, STALL_MS)
@@ -409,11 +421,14 @@ export function playStream(streamId, video, { whep, onState } = {}) {
       const res = await exchange(url, me)
       if (pc !== me) { hangUp(res.location, me); return }
       location = res.location
+      route = res.route
+      await connected(me, route)
     } catch (err) {
       if (pc !== me) return
       // 404: nobody publishes this stream (yet) — an annotated view takes a
       // second or two to start; a camera may still be connecting.
       if (err.status === 404) retry('waiting', ++attempts <= 10 ? 1000 : 3000)
+      else if (!err.status && location && routes.failed(route)) retry('connecting', 0)    // now over the server
       else retry('offline', backoff(++attempts))
     }
   }
@@ -432,13 +447,17 @@ export function playStream(streamId, video, { whep, onState } = {}) {
     },
     refresh() { attempts = 0; connect() },
     async getStats() {
-      const out = { transport: 'webrtc', state: pc?.connectionState || 'closed' }
+      const out = { transport: 'webrtc', state: pc?.connectionState || 'closed', route, at: Date.now() }
       try {
         const report = await pc?.getStats()
         report?.forEach((s) => {
           if (s.type === 'inbound-rtp' && s.kind === 'video') {
             Object.assign(out, { fps: s.framesPerSecond, width: s.frameWidth, height: s.frameHeight,
-              bytesReceived: s.bytesReceived, framesDropped: s.framesDropped, jitter: s.jitter })
+              bytesReceived: s.bytesReceived, packetsReceived: s.packetsReceived, packetsLost: s.packetsLost,
+              jitterBufferDelay: s.jitterBufferDelay, jitterBufferEmittedCount: s.jitterBufferEmittedCount,
+              framesDecoded: s.framesDecoded, framesDropped: s.framesDropped, jitter: s.jitter })
+          } else if (s.type === 'candidate-pair' && s.nominated && s.currentRoundTripTime !== undefined) {
+            out.roundTripTime = s.currentRoundTripTime
           }
         })
       } catch { /* no stats yet */ }
