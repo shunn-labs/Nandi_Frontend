@@ -10,6 +10,7 @@ import { startFrameProducer } from '../lib/visionFrames.js'
 import { getMediaConfig, publishCamera } from '../lib/mediaHub.js'
 import { absoluteUrl } from '../lib/filesApi.js'
 import { getCameraFacing } from '../lib/uiPrefs.js'
+import { microphoneError } from '../lib/tileSound.js'
 
 let boxCounter = 0
 const nextBoxId = () => `vbox_${++boxCounter}_${Date.now()}`
@@ -19,6 +20,8 @@ const nextBoxId = () => `vbox_${++boxCounter}_${Date.now()}`
 // never a stream, a live audio card or the user's camera preview.
 const MAX_FRAME_BOXES = 12
 const MAX_AUDIO_BOXES = 6
+
+const NO_SOUND_PATH = 'The camera is on, but without sound: this device cannot reach the video relay right now.'
 
 /** Drops the oldest boxes of `type` beyond `max`, leaving the rest alone. */
 function capType(boxes, type, max) {
@@ -53,7 +56,7 @@ const NANDI_VOICE_LABEL = 'Nandi'
  *   frame         imageB64, mime, camera, fileId   (a show_frame for a wid on screen updates it)
  *   file          file {file_id, filename, mime, size, kind}, url (signed download link),
  *                 preview {format, text, truncated} (a docx/xlsx/text preview, when the brain sends one)
- *   stream        streamId                 (deduped by id)
+ *   stream        streamId, sound          (deduped by id; sound false = he asked for the picture only)
  *   camera        streamId, producer
  *   audio         url, mime, autoplay, durationS, voice   (a clip from the audio server; deduped by
  *                                                   wid, the 6 most recent are kept; `voice`: it is
@@ -72,7 +75,7 @@ export default function useVisionBoxes() {
   const [cameraOn, setCameraOn] = useState(false)
   // How this device's camera reaches the vision server: { path: 'hub' | 'jpeg',
   // reason (why not the hub), failed (the hub was offered but unusable from
-  // here), width, height, fps (what the camera delivers) }.
+  // here), width, height, fps (what the camera delivers), sound (its microphone goes along) }.
   const [cameraPath, setCameraPath] = useState(null)
   const [focusRequest, setFocusRequest] = useState(null)
   const producerRef = useRef(null)
@@ -156,9 +159,15 @@ export default function useVisionBoxes() {
         setBoxes(prev => withAudioStream(prev, id, stream_id, label))
       } else if (action === 'show_stream') {
         const id = wid || `stream_${stream_id}`
+        const sound = msg.sound !== false
         if (boxesRef.current.some(b => b.id === id)) askFocus(id)
-        setBoxes(prev => (prev.some(b => b.id === id) ? prev
-          : [...prev, { id, type: 'stream', label: label || stream_id, streamId: stream_id, at: Date.now() }]))
+        setBoxes(prev => {
+          const open = prev.find(b => b.id === id)
+          if (!open) return [...prev, { id, type: 'stream', label: label || stream_id, streamId: stream_id, sound, at: Date.now() }]
+          // Open already: only with or without its sound can be new.
+          return open.type === 'stream' && (open.sound !== false) !== sound
+            ? prev.map(b => (b.id === id ? { ...b, sound } : b)) : prev
+        })
       } else if (action === 'close' && (wid || file_id)) {
         // By window id, or by file: "close that photo" closes every window
         // showing that file (a frame from a tool, or the file itself).
@@ -213,7 +222,7 @@ export default function useVisionBoxes() {
     setBoxes(prev => withAudioStream(prev, id, streamId, label))
   }, [])
 
-  const startCamera = useCallback(async () => {
+  const startCamera = useCallback(async ({ sound = false } = {}) => {
     // One camera producer at a time: a double tap, or the brain's ui_set arriving while
     // the first start is still waiting, must not open the camera twice (the phone allows one).
     if (producerRef.current || startingRef.current) return
@@ -224,7 +233,14 @@ export default function useVisionBoxes() {
       const opts = {
         streamId,
         facingMode: getCameraFacing(),           // the side used last on this device
-        callbacks: { onLog: (text, type) => console.log(`[producer] ${text}`, type) },
+        sound,
+        callbacks: {
+          onLog: (text, type) => console.log(`[producer] ${text}`, type),
+          onSound: (on, error) => {
+            if (error) setCameraError(microphoneError(error))
+            setCameraPath(p => (p ? { ...p, sound: on } : p))
+          },
+        },
       }
       // The media hub (WebRTC, the camera's own quality) when the vision server
       // offers it; otherwise, or if this network can't reach it, JPEG frames —
@@ -248,7 +264,9 @@ export default function useVisionBoxes() {
         reason: producer.path === 'hub' ? '' : (reason || 'the vision server has no media hub'),
         failed: Boolean(reason),            // the hub was offered but could not be used
         width: s.width || 0, height: s.height || 0, fps: Math.round(s.frameRate || 0),
+        sound: Boolean(producer.hasSound?.()),
       })
+      if (sound && !producer.setSound) setCameraError(NO_SOUND_PATH)
       const id = `camera_${streamId}`
       setBoxes(prev => (prev.some(b => b.id === id) ? prev
         : [...prev, { id, type: 'camera', label: 'My camera', streamId, producer, at: Date.now() }]))
@@ -263,6 +281,14 @@ export default function useVisionBoxes() {
       startingRef.current = false
     }
   }, [])
+
+  /** The microphone along with this device's camera, on or off. On also starts the camera. */
+  const setCameraSound = useCallback(async (on) => {
+    const producer = producerRef.current
+    if (producer?.setSound) await producer.setSound(on)
+    else if (producer && on) setCameraError(NO_SOUND_PATH)
+    else if (on) await startCamera({ sound: true })
+  }, [startCamera])
 
   const stopCamera = useCallback(() => {
     releaseCamera()
@@ -281,7 +307,7 @@ export default function useVisionBoxes() {
   // every render rebuilt them all (and everything that depended on them).
   return useMemo(() => ({
     boxes, ctrlConnected, ctrlError, cameraError, cameraOn, cameraPath, clearCameraError, focusRequest,
-    close, closeAll, openStream, openAudioStream, startCamera, stopCamera, toggleCamera,
+    close, closeAll, openStream, openAudioStream, startCamera, stopCamera, toggleCamera, setCameraSound,
   }), [boxes, ctrlConnected, ctrlError, cameraError, cameraOn, cameraPath, clearCameraError, focusRequest,
-    close, closeAll, openStream, openAudioStream, startCamera, stopCamera, toggleCamera])
+    close, closeAll, openStream, openAudioStream, startCamera, stopCamera, toggleCamera, setCameraSound])
 }

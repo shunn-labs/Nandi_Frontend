@@ -127,7 +127,9 @@ export const UI_VIEWS = new Set([
   'settings', 'streams',
 ])
 const UI_NAMES = new Set(['theme', 'scheme'])          // take a name
-const UI_SWITCHES = new Set(['ambient', 'camera', 'logs'])  // on / off
+// on / off. camera_sound: the microphone goes along with this device's camera (starts
+// the camera when it is off); microphone: this device's microphone alone.
+const UI_SWITCHES = new Set(['ambient', 'camera', 'camera_sound', 'microphone', 'logs'])
 
 function asSwitch(value) {
   if (typeof value === 'boolean') return value
