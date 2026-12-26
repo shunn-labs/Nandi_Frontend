@@ -1,0 +1,18 @@
+/* ── A long job's plan (JobPlanCard.jsx) ──────────────────────────────────────
+   Builds on the plan card (PlanCard.css), the memory plan's ticks and the prompt
+   card (App.css). Only theme tokens are used, so every appearance and accent works. */
+
+.job-plan__row {
+  display: grid; grid-template-columns: 16px 18px 1fr auto; column-gap: 8px; align-items: baseline;
+  color: var(--text-primary); line-height: 1.4; cursor: pointer;
+}
+.job-plan__row input { margin: 0; accent-color: var(--cyan); cursor: pointer; }
+.job-plan__row input:disabled { cursor: default; }
+
+.job-plan__uses { grid-column: 3 / -1; color: var(--text-secondary); font-size: 0.8rem; }
+.job-plan__effort {
+  font: 500 0.7rem var(--font-mono); letter-spacing: 0.02em;
+  color: var(--text-secondary); background: var(--bg-hover);
+  border: 1px solid var(--border-light); border-radius: 4px; padding: 1px 6px; white-space: nowrap;
+}
+.job-plan__effort--high { color: var(--cyan); border-color: var(--cyan-edge); background: var(--cyan-soft); }

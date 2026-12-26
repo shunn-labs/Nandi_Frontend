@@ -170,6 +170,7 @@ test('what opens the app instead: an Allow or a question waiting, a plan, a pict
   assert.equal(needsApp({ type: 'plan', alert: false }), false)
   assert.equal(needsApp({ type: 'memoryPlan', alert: true }), true, 'a memory plan waiting for his OK')
   assert.equal(needsApp({ type: 'memoryPlan', alert: false }), false)
+  assert.equal(needsApp({ type: 'jobPlan', alert: true }), true, 'a long job waiting for his yes')
   assert.equal(needsApp({ type: 'notification', data: { fileIds: ['f1'] } }), true)
   assert.equal(needsApp({ type: 'notification', data: { fileIds: [] } }), false)
   assert.equal(needsApp({ type: 'job' }), false, 'a job is the status line')

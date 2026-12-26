@@ -136,7 +136,7 @@ function fieldDefault(fields, name) {
 }
 
 /** 42s, 12:05, or 1:00:00: a plan may wait an hour or more for its OK. */
-function clock(seconds) {
+export function clock(seconds) {
   if (seconds < 60) return `${seconds}s`
   const pad = (n) => String(n).padStart(2, '0')
   const h = Math.floor(seconds / 3600)
