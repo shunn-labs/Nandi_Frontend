@@ -30,7 +30,9 @@ import { bitrateFor, cameraWish, createRouteMemory } from './mediaRoute.js'
 
 const CONFIG_TTL_MS = 30000
 const MAX_RECONNECT_DELAY = 15000
-const STALL_MS = 5000                 // no video for this long -> reconnect
+const STALL_MS = 2000                 // lost (the browser has waited some seconds by then), and still is -> reconnect
+const QUICK_TRIES = 8                 // a view that starts, or starts again, is there within a second or two:
+const QUICK_MS = 300                  // ask for it this often first
 // A connection that isn't up after this never comes up. In the house it takes a
 // fraction of a second; outside it may have to go through Cloudflare's relay first.
 const CONNECT_TIMEOUT_MS = { home: 5000, server: 10000 }
@@ -166,6 +168,16 @@ function connected(pc, route) {
 }
 
 /**
+ * Calls `gone` as soon as the relay ends this connection (the camera's sender started again, or the relay
+ * did). The browser goes on calling it 'connected' for about seven seconds; only the encryption layer of
+ * its sender or receiver knows at once.
+ */
+function whenEnded(end, gone) {
+  const layer = end?.transport
+  layer?.addEventListener('statechange', () => { if (layer.state === 'closed' || layer.state === 'failed') gone() })
+}
+
+/**
  * End a WHIP/WHEP session: DELETE it first, then close the peer connection.
  * Closing first makes the hub drop the session on its own, so the DELETE
  * that follows is answered 404 (and the browser logs it as an error).
@@ -275,6 +287,7 @@ export async function publishCamera({ streamId, facingMode = 'environment', soun
       if (pc !== me) { hangUp(res.location, me); return }
       location = res.location
       route = res.route
+      whenEnded(sender, () => { if (pc === me && up) scheduleReconnect('ended by the relay') })
       // The SDP exchange worked, but media also has to flow (this network may block
       // the relay's ports, or it is not the one at home).
       await connected(me, route)
@@ -485,6 +498,7 @@ export function playStream(streamId, video, { whep, onState, onSound, sound = tr
       if (pc !== me) { hangUp(res.location, me); return }
       location = res.location
       route = res.route
+      whenEnded(me.getReceivers()[0], () => { if (pc === me && up) retry('connecting', QUICK_MS) })
       if (audible) {
         const r = me.getReceivers().find(x => x.track?.kind === 'video')
         if (r && 'jitterBufferTarget' in r) r.jitterBufferTarget = WITH_SOUND_MS
@@ -494,8 +508,9 @@ export function playStream(streamId, video, { whep, onState, onSound, sound = tr
     } catch (err) {
       if (pc !== me) return
       // 404: nobody publishes this stream (yet) — an annotated view takes a
-      // second or two to start; a camera may still be connecting.
-      if (err.status === 404) retry('waiting', ++attempts <= 10 ? 1000 : 3000)
+      // second or two to start; a camera may still be connecting, or connect anew.
+      if (err.status === 404 && ++attempts <= QUICK_TRIES) retry('connecting', QUICK_MS)
+      else if (err.status === 404) retry('waiting', attempts <= QUICK_TRIES + 10 ? 1000 : 3000)
       else if (err.status === 403) retry('refused', 30000)                      // until its microphone is off
       else if (!err.status && location && routes.failed(route)) retry('connecting', 0)    // now over the server
       else retry('offline', backoff(++attempts))

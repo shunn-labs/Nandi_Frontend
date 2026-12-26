@@ -45,6 +45,7 @@ test('what a tile says about its picture', () => {
     jitterBufferDelay: 5.16, jitterBufferEmittedCount: 160 })
   assert.deepEqual(quality(look(), now), { short: '1080p · 30/s', long: 'home network · 5.0 Mbit/s · 38 ms · 1% lost' })
   assert.equal(quality(look(), look({ at: 12_000, width: 1080, height: 1920, framesDecoded: 530 })).short, '1080p · 15/s')   // upright phone
+  assert.equal(quality(look(), look({ at: 12_000 })).short, 'the picture stands still')      // connected, nothing comes
   assert.equal(quality(null, look()).short, '1080p')         // the first look can't count yet
   assert.equal(quality(null, look({ route: 'server' })).long, 'over the server · 32 ms · 0% lost')
 })
