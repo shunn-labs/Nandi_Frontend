@@ -11,8 +11,8 @@
 //  views (<camera>_<task>) are streams the GPU backend publishes to the hub.
 //  A camera can carry its microphone along: one stream, picture and sound together.
 //
-//  The hub is two relays: one on the PC at home, one on the server. The vision
-//  server picks one for each call (mediaRoute.js has this side of it).
+//  The hub is several relays: on the PC at home, on the PC for those outside, and on
+//  the server. The vision server picks one for each call (mediaRoute.js has this side).
 //
 //  The vision server says whether to use this (GET /api/media/config ->
 //  usable) and, per stream id, how to play it (GET /api/media/resolve/<id> ->
@@ -26,7 +26,7 @@
 
 import { getVisionApiBase, visionHeaders, visionLoginToken } from './endpoints.js'
 import { openCamera, switchFacing } from './cameraFacing.js'
-import { bitrateFor, cameraWish, createRouteMemory } from './mediaRoute.js'
+import { bitrateFor, cameraWish, createRouteMemory, hasRelayAddress } from './mediaRoute.js'
 
 const CONFIG_TTL_MS = 30000
 const MAX_RECONNECT_DELAY = 15000
@@ -35,7 +35,8 @@ const QUICK_TRIES = 8                 // a view that starts, or starts again, is
 const QUICK_MS = 300                  // ask for it this often first
 // A connection that isn't up after this never comes up. In the house it takes a
 // fraction of a second; outside it may have to go through Cloudflare's relay first.
-const CONNECT_TIMEOUT_MS = { home: 5000, server: 10000 }
+const CONNECT_TIMEOUT_MS = { home: 5000, outside: 10000, server: 10000 }
+const ADDRESS_MS = 2000               // getting an address at Cloudflare's relay service takes about a third of a second
 // With sound, the browser keeps each picture at least this long. A sound needs about
 // that long to be played, so the two fit from the start; without it the browser gets
 // there by itself, but takes ten seconds.
@@ -44,9 +45,10 @@ const SOUND_BITRATE = 48000
 const MEDIA_KEY_STORAGE = 'nandi_media_key'
 
 const routes = createRouteMemory()
-if (typeof navigator !== 'undefined') navigator.connection?.addEventListener?.('change', () => routes.reset())
-
 let configCache = null                // { at, value }
+if (typeof navigator !== 'undefined') {
+  navigator.connection?.addEventListener?.('change', () => { routes.reset(); configCache = null })
+}
 
 function backoff(attempt) {
   const base = Math.min(1000 * 2 ** Math.max(0, attempt - 1), MAX_RECONNECT_DELAY)
@@ -119,20 +121,31 @@ function withStartBitrate(sdp, kbps) {
   }).join('\r\n')
 }
 
+/** Resolves when this device has its own address at Cloudflare's relay service, or after ADDRESS_MS. */
+function ownAddress(pc) {
+  return new Promise((resolve) => {
+    const on = () => { if (hasRelayAddress(pc.localDescription?.sdp) || pc.iceGatheringState === 'complete') done() }
+    const t = setTimeout(() => done(), ADDRESS_MS)
+    function done() { clearTimeout(t); pc.removeEventListener('icecandidate', on); resolve() }
+    pc.addEventListener('icecandidate', on)
+  })
+}
+
 /**
- * POST the offer (WHIP or WHEP); returns { route: 'home' | 'server', location } or
- * throws {status}. The offer goes out at once, without this device's addresses
- * (RFC 9725, 4.3.2): the relay learns them from the first packet it gets.
+ * POST the offer (WHIP or WHEP); returns { route: 'home' | 'outside' | 'server', location }
+ * or throws {status}. The offer goes out at once, without this device's addresses
+ * (RFC 9725, 4.3.2): the relay learns them from the first packet it gets. Only the relay
+ * for those outside must know one before: Cloudflare lets in nobody it wasn't told about.
  */
-async function exchange(url, pc, { startKbps = 0 } = {}) {
-  const offer = await pc.createOffer()
-  await pc.setLocalDescription(offer)
+async function exchange(url, pc, { startKbps = 0, said = '' } = {}) {
+  await pc.setLocalDescription(await pc.createOffer())
+  if (routes.likely(said) === 'outside') await ownAddress(pc)
   const headers = { 'Content-Type': 'application/sdp' }
   const key = mediaKey()
   if (key) headers.Authorization = `Bearer ${key}`
   let r
   try {
-    r = await fetch(routes.url(url), { method: 'POST', headers, body: offer.sdp })
+    r = await fetch(routes.url(url), { method: 'POST', headers, body: pc.localDescription.sdp })
   } catch (err) {
     // DNS, TLS or the network: name the host, so the reason means something
     // where it is shown (this device's Devices panel, the vision server's log).
@@ -147,8 +160,8 @@ async function exchange(url, pc, { startKbps = 0 } = {}) {
   if (startKbps) answer = withStartBitrate(answer, startKbps)
   const loc = r.headers.get('Location')
   await pc.setRemoteDescription({ type: 'answer', sdp: answer })
-  return { location: loc ? new URL(loc, url).toString() : null,
-    route: r.headers.get('X-Media-Route') === 'home' ? 'home' : 'server' }
+  const way = r.headers.get('X-Media-Route')
+  return { location: loc ? new URL(loc, url).toString() : null, route: CONNECT_TIMEOUT_MS[way] ? way : 'server' }
 }
 
 /** Resolves when the connection to the relay is up, rejects if it doesn't come up in time. */
@@ -283,7 +296,7 @@ export async function publishCamera({ streamId, facingMode = 'environment', soun
     })
     try {
       onState?.('connecting')
-      const res = await exchange(url, me, { startKbps: Math.round(bits * 0.6 / 1000) })
+      const res = await exchange(url, me, { startKbps: Math.round(bits * 0.6 / 1000), said: cfg.route })
       if (pc !== me) { hangUp(res.location, me); return }
       location = res.location
       route = res.route
@@ -293,7 +306,7 @@ export async function publishCamera({ streamId, facingMode = 'environment', soun
       await connected(me, route)
     } catch (err) {
       if (pc === me && !err.status && location && routes.failed(route)) {
-        log('The relay at home is not reachable from here, using the server\'s', 'warn')
+        log(`No connection on the way "${route}", trying the next one`, 'warn')
         await connect(throwOnFail)
         return
       }
@@ -494,7 +507,7 @@ export function playStream(streamId, video, { whep, onState, onSound, sound = tr
     })
     try {
       onState?.('connecting')
-      const res = await exchange(url, me)
+      const res = await exchange(url, me, { said: cfg.route })
       if (pc !== me) { hangUp(res.location, me); return }
       location = res.location
       route = res.route
@@ -512,7 +525,7 @@ export function playStream(streamId, video, { whep, onState, onSound, sound = tr
       if (err.status === 404 && ++attempts <= QUICK_TRIES) retry('connecting', QUICK_MS)
       else if (err.status === 404) retry('waiting', attempts <= QUICK_TRIES + 10 ? 1000 : 3000)
       else if (err.status === 403) retry('refused', 30000)                      // until its microphone is off
-      else if (!err.status && location && routes.failed(route)) retry('connecting', 0)    // now over the server
+      else if (!err.status && location && routes.failed(route)) retry('connecting', 0)    // the next way
       else retry('offline', backoff(++attempts))
     }
   }
