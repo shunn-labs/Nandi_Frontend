@@ -267,6 +267,10 @@ A camera can send its microphone along: picture and sound are one stream, and bo
 - A stream with sound counts as a microphone: Sanjay opens it only for its owner's login. Another login sees a
   note instead of the picture, until the microphone is off again.
 
+- When a connection ends (a camera's sound is switched, a phone changes networks, a relay restarts), the tile
+  notices at once and is back in a second or two. If a camera is connected but sends nothing, the tile says "the
+  picture stands still".
+
 Where the code is: `src/lib/mediaHub.js` (sending and playing), `src/lib/tileSound.js` (when a tile starts muted
 and what its button says; tested by `npm test`), `src/components/VisionBox.jsx` (the tile).
 

@@ -54,7 +54,7 @@ export function bitrateFor(width, height, route) {
 export function quality(before, now) {
   if (!now?.width || !now?.height) return null
   const secs = before?.at ? (now.at - before.at) / 1000 : 0
-  const same = secs > 0.2 && now.bytesReceived >= (before.bytesReceived || 0)     // not a new connection
+  const same = secs > 0.2 && ['bytesReceived', 'framesDecoded'].every(k => (now[k] || 0) >= (before[k] || 0))   // not a new connection
   const part = (key) => Math.max(0, (now[key] || 0) - (same ? before[key] || 0 : 0))
   const long = []
   if (now.route) long.push(now.route === 'home' ? 'home network' : 'over the server')
@@ -67,9 +67,10 @@ export function quality(before, now) {
   const got = part('packetsReceived')
   if (got) long.push(`${(100 * part('packetsLost') / (got + part('packetsLost'))).toFixed(1).replace('.0', '')}% lost`)
   const size = `${Math.min(now.width, now.height)}p`
+  // counted over the time between the two looks: the browser's own number jumps at the start
+  const rate = same ? Math.round(part('framesDecoded') / secs) : null
   return {
-    // counted over the time between the two looks: the browser's own number jumps at the start
-    short: same ? `${size} · ${Math.round(part('framesDecoded') / secs)}/s` : size,
+    short: rate === null ? size : rate ? `${size} · ${rate}/s` : 'the picture stands still',
     long: long.join(' · '),
   }
 }
