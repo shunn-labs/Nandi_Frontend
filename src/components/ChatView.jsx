@@ -16,6 +16,7 @@ import ProblemList from './ProblemList.jsx'
 import PromptCard from './PromptCard.jsx'
 import PlanCard from './PlanCard.jsx'
 import MemoryPlanCard from './MemoryPlanCard.jsx'
+import JobPlanCard from './JobPlanCard.jsx'
 import NotificationCard from './NotificationCard.jsx'
 import DakBox from './DakBox.jsx'
 import ActivityCard, { applyActivity } from './ActivityCard.jsx'
@@ -1216,6 +1217,7 @@ export default function ChatView({ onLogout }) {
       case 'vision': return <VisionBox box={m} onCapture={handleVisionCapture} onAspect={setAspect} />
       case 'plan': return <PlanCard msg={m} onAnswer={handlePromptAnswer} onChange={handlePlanChange} />
       case 'memoryPlan': return <MemoryPlanCard msg={m} onAnswer={handlePromptAnswer} onChange={handleMemoryPlanChange} />
+      case 'jobPlan': return <JobPlanCard msg={m} onAnswer={handlePromptAnswer} />
       case 'prompt': return <PromptCard msg={m} onAnswer={handlePromptAnswer} />
       case 'job': return <ActivityCard item={m} onStop={handleStopTask} />
       case 'notification': return <NotificationCard msg={m} onTalkAck={handleTalkAck} />

@@ -62,4 +62,5 @@ test('a summary or a plan gets more time', () => {
   assert.equal(listenSeconds(allow), 20)
   assert.equal(listenSeconds({ ...allow, memoryPlan: { steps: [] } }), 45)
   assert.equal(listenSeconds({ ...allow, plan: { steps: [] } }), 45)
+  assert.equal(listenSeconds({ ...allow, jobPlan: { steps: [] } }), 45)
 })
