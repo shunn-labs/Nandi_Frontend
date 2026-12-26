@@ -417,3 +417,22 @@ test('a_task_carries_its_own_hold_and_when_it_was_heard', () => runTest(async (s
   assert.equal(high.readyAt, now + hold)
   assert.deepEqual([low.heardAt, high.heardAt], [now - 1, now - 1])
 }))
+
+// ── spec L-020: the judge's quick-action pick rides on the task ─────────
+test('a_task_carries_the_judges_quick_action_pick_to_the_link', () => runTest(async (s) => {
+  const brain = new FakeBrain()
+  const seen = []
+  brain.reply = task => { seen.push(task.quick); return new BrainAnswer('ok', 'Done.', 'Done.', []) }
+  const r = rig(s)
+  r.tl.setLink(brain)
+  r.start()
+  const pick = { tool: 'ubuntu_control.set_volume', device: 'pc', args: { percent: '30' }, confidence: 0.95 }
+  const a = r.tl.add('set the PC volume to 30', 'PC ka volume 30', 'hi', { holdS: 0, quick: pick })
+  const b = r.tl.add('what time is it', 'time?', 'en', { holdS: 0 })
+  assert.deepEqual([a.quick, b.quick], [pick, null], 'the pick, or null when the judge named none')
+  assert.equal(r.tl.add('set the PC volume to 30', 'volume 30', 'hi', { holdS: 0, quick: pick }), null, 'a repeat is still a repeat')
+  await s.advanceUntilIdle()
+  assert.deepEqual(seen, [pick, null], 'the link gets the task with its pick (brainLink.js puts it in the query frame)')
+  assert.ok(!('quick' in a.public()), 'the screen does not need it')
+  r.stop()
+}))

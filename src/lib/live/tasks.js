@@ -119,6 +119,11 @@ export class LiveTask {
     /** Clock times for the speed marks: the end of the line it came from, when it was sent. */
     this.heardAt = 0
     this.sentAt = 0
+    /**
+     * spec L-020: Chetana's pick of a listed quick action, { tool, device, args, confidence }, or null. It rides in the
+     * query frame as `quick`; the brain runs it by rule when its own checks pass, else the command goes its normal way.
+     */
+    this.quick = null
   }
 
   get finished() {
@@ -213,8 +218,8 @@ export class TaskList {
   }
 
   // ── what the conductor uses ─────────────────────────────────────────
-  /** A new command. Null when it repeats one that is still waiting or running. */
-  add(text, words, lang, { lineId = '', holdS = this.defaultHoldS, heardAt = 0 } = {}) {
+  /** A new command. Null when it repeats one that is still waiting or running. quick: the judge's quick-action pick (spec L-020). */
+  add(text, words, lang, { lineId = '', holdS = this.defaultHoldS, heardAt = 0, quick = null } = {}) {
     const now = this.clock()
     const key = norm(text)
     for (const t of this.tasks) {
@@ -227,6 +232,7 @@ export class TaskList {
     t.created = now
     t.readyAt = now + holdS
     t.heardAt = heardAt
+    t.quick = quick
     this.tasks.push(t)
     this.trim()
     this.changed(t)

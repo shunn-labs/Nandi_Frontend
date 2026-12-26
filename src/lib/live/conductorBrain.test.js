@@ -426,3 +426,97 @@ test('small_talk_haiku_answered_is_passed_on_commands_are_not', () => runTest(as
   await s.advanceUntilIdle()
   assert.deepEqual(got, [['Nandi kaisa hai', 'बढ़िया! तुम बताओ?', 'hi'], ["Nandi what's the capital of Japan", 'Tokyo.', 'en']])
 }))
+
+// ── spec L-020: the judge's pick of a quick action rides to the brain ───
+const va = (command, action, { risk = 'low', kind = 'quick_command', conf = 0.95, say = '' } = {}) =>
+  new Verdict('nandi', kind, conf, say, command, 'en', 0, {}, false, risk, action)
+const PICK = { tool: 'ubuntu_control.set_volume', device: 'pc', args: { percent: '30' } }
+
+test('a_low_risk_quick_command_carries_the_judges_pick_to_the_brain', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([['Nandi PC ka volume 30 kar do', va('Set the PC volume to 30', PICK)]]))
+  const b = brainMode(s, m, clock)
+  await m.c.handle(heard('Nandi PC ka volume 30 kar do'))
+  await s.advanceUntilIdle()
+  const t = b.tl.tasks[0]
+  assert.deepEqual(t.quick, { tool: 'ubuntu_control.set_volume', device: 'pc', args: { percent: '30' }, confidence: 0.95 })
+  assert.equal(t.text, 'Set the PC volume to 30', 'the command goes too: the brain takes its normal road when a check fails')
+  assert.equal(t.readyAt, clock.t + pack.timing.holdLowS, 'low risk: it goes at once')
+  assert.equal(last(lines(m.c)).quick, 'ubuntu_control.set_volume', 'the line record names the pick')
+  assert.equal(last(lines(m.c)).risk, 'low')
+}))
+
+test('a_risky_verdict_or_a_pack_risky_word_never_carries_a_pick', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([
+    ['Nandi PC band kar do', va('Shut down the PC', { tool: 'ubuntu_control.power', device: 'pc', args: { action: 'shutdown' } }, { risk: 'high', say: 'PC बंद कर रहा हूँ।' })],
+    // the judge said low, but "send" is a pack risky word (rules.isRisky): held, and the pick dropped
+    ['Nandi Rahul ko link bhejo', va('Send Rahul the link', { tool: 'android.open_url', device: 'phone', args: { url: 'https://example.invalid' } })],
+    ['Nandi fan on karo', va('Turn on the fan', { tool: 'home.intent__HassTurnOn', device: 'home', args: { name: 'fan' } }, { risk: '' })],   // no risk said
+  ]))
+  const b = brainMode(s, m, clock)
+  for (const l of ['Nandi PC band kar do', 'Nandi Rahul ko link bhejo', 'Nandi fan on karo']) {
+    await m.c.handle(heard(l))
+    clock.advance(5)
+  }
+  await s.advanceUntilIdle()
+  assert.equal(b.tl.tasks.length, 3)
+  assert.deepEqual(b.tl.tasks.map(t => t.quick), [null, null, null])
+  assert.deepEqual(b.tl.tasks.map(t => t.readyAt - t.created), [hold, hold, hold], 'all held (the first after its spoken ack)')
+  assert.deepEqual(lines(m.c).map(l => [l.risk, l.quick]), [['high', ''], ['high', ''], ['high', '']])
+}))
+
+test('only_a_quick_command_carries_a_pick_a_question_or_a_correction_does_not', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([
+    ['Nandi PC pe kya chal raha hai', va("What's playing on the PC?", { tool: 'ubuntu_control.now_playing', device: 'pc', args: {} }, { kind: 'question' })],
+    ['nahi PC ka volume 30', va('Set the PC volume to 30', PICK, { kind: 'correction' })],
+    ['Nandi PC ka volume 30 kar do', va('Set the PC volume to 30', PICK)],
+  ]))
+  const b = brainMode(s, m, clock)
+  for (const l of ['Nandi PC pe kya chal raha hai', 'nahi PC ka volume 30']) {
+    await m.c.handle(heard(l))
+    clock.advance(pack.brain.timing.duplicateS + 1)
+  }
+  await s.advanceUntilIdle()
+  assert.deepEqual(b.tl.tasks.map(t => [t.text, t.quick]), [["What's playing on the PC?", null], ['Set the PC volume to 30', null]], 'both become tasks, neither a quick one')
+  await m.c.handle(heard('Nandi PC ka volume 30 kar do'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(b.tl.tasks[2].quick, { ...PICK, confidence: 0.95 })
+}))
+
+test('a_pick_without_a_device_or_args_still_rides_and_a_verdict_without_action_sends_none', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([
+    ['Nandi kya baj raha hai PC pe', va("What's playing on the PC?", { tool: 'ubuntu_control.now_playing' })],
+    ['Nandi lights off', vr('', 'Turn off the lights', 'low')],
+  ]))
+  const b = brainMode(s, m, clock)
+  await m.c.handle(heard('Nandi kya baj raha hai PC pe'))
+  clock.advance(5)
+  await m.c.handle(heard('Nandi lights off'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(b.tl.tasks.map(t => t.quick), [{ tool: 'ubuntu_control.now_playing', device: '', args: {}, confidence: 0.95 }, null])
+  assert.deepEqual(lines(m.c).map(l => l.quick), ['ubuntu_control.now_playing', ''])
+}))
+
+test('the_judge_sees_the_brains_quick_actions_in_its_context', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, () => vr('', 'Turn on the fan', 'low'))
+  brainMode(s, m, clock)
+  let text = ''
+  m.c.quickActions = () => text
+  await m.c.handle(heard('Nandi fan on karo'))
+  assert.ok(!m.judge.calls[0].render().includes('quick_actions'), 'none known: the context is as before')
+  text = 'QUICK ACTIONS (one per line: domain.tool on devices — label; args):\n- home.intent__HassTurnOn on home — turn something on; args: name text (required)'
+  clock.advance(5)
+  await m.c.handle(heard('Nandi pankha chala do'))
+  const r = m.judge.calls[1].render()
+  assert.ok(r.includes(`\nquick_actions:\n${text}\nrecent:\n`), r)
+  assert.ok(r.indexOf('brain: connected\ntasks: ') < r.indexOf('quick_actions:'), 'after the brain line, before recent')
+  m.c.quickActions = () => { throw new Error('storage gone') }
+  clock.advance(5)
+  await m.c.handle(heard('Nandi fan chalao'))
+  assert.ok(!m.judge.calls[2].render().includes('quick_actions'), 'a failing getter never loses the line')
+  assert.equal(m.judge.calls.length, 3)
+}))

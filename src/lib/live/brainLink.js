@@ -43,8 +43,11 @@ import { arr, asText, bool, jsonObj, str } from './types.js'
 
 // ── the protocol (Nandi_Brain_Server api/chat.py) ───────────────────────
 //   → {"type":"auth","token"}                ← {"status":"authenticated","features":["speech"]}
-//   → {"query", client_id, device_name, request_id, attachments, stream, speech, mode, lang}
+//   → {"query", client_id, device_name, request_id, attachments, stream, speech, mode, lang, source?, quick?}
 //   ← progress / delta / speech_delta … then response
+//     (quick, spec L-020: {tool, device, args, confidence}, Chetana's pick of one of the brain's listed quick
+//     actions; the brain tries its quick road first and goes its normal way when a check fails; an older brain
+//     ignores the key)
 //   → {"type":"cancel","request_id"} · {"type":"ping"} ← {"type":"pong"}
 //   → {"type":"note","request_id","source":"live",client_id,device_name,"lines":[{who,text,lang}]}
 //                                             ← {"type":"noted"} | {"type":"note_error","error"}
@@ -73,12 +76,13 @@ export const ChatProtocol = {
   /**
    * stream false: the brain sends the whole answer in the final frame (Live's tasks). source 'live' (spec
    * L-015): the brain writes the spoken part as Live's short report (one sentence, at most 12 words); an
-   * older brain ignores it.
+   * older brain ignores it. quick (spec L-020): { tool, device, args, confidence }, Chetana's pick of a listed
+   * quick action; the brain tries its quick road first. Null = no key (an older brain never sees one either).
    */
-  query(text, clientId, deviceName, requestId, { attachments = [], voice = false, lang = '', stream = true, source = '' } = {}) {
+  query(text, clientId, deviceName, requestId, { attachments = [], voice = false, lang = '', stream = true, source = '', quick = null } = {}) {
     return JSON.stringify({
       query: text, client_id: clientId, device_name: deviceName, request_id: requestId,
-      attachments, stream, speech: true, mode: voice ? 'voice' : '', lang, ...(source ? { source } : {}),
+      attachments, stream, speech: true, mode: voice ? 'voice' : '', lang, ...(source ? { source } : {}), ...(quick ? { quick } : {}),
     })
   },
 
@@ -485,7 +489,7 @@ export class BrainLink {
   /** One task: resolves with its BrainAnswer; onProgress(message) for the brain's progress lines. */
   async run(task, onProgress, signal) {
     const query = ChatProtocol.query(task.query(), this.clientId, this.deviceName, task.id,
-      { voice: true, lang: task.lang === 'en' ? 'en' : 'hi', stream: false, source: 'live' })
+      { voice: true, lang: task.lang === 'en' ? 'en' : 'hi', stream: false, source: 'live', quick: task.quick })
     let s = null
     for (let attempt = 0; ; attempt++) {
       s = await this.acquire(signal)                             // LinkDown / LinkRefused: nothing was sent
