@@ -39,11 +39,18 @@ const LIVE_NAME = 'nandi-live'
 const asText = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 /** Why Live woke or slept, as the wake log keeps it: a short word (tap by default). */
 const reasonOf = (v) => asText(v).trim().slice(0, 40) || 'tap'
-/** A card as Live gets it (spec L-017): { id, say?, lang?, listen_s?, outcome? }, cut to size; null without an id. */
+/**
+ * A card as Live gets it (spec L-017): { id, say?, lang?, listen_s?, outcome? }, cut to size, plus requestId (spec L-021: the
+ * task it waits on, as the brain's frame names it); null without an id or a request id.
+ */
 export function cardOf(v) {
-  const id = v && typeof v === 'object' ? asText(v.id).slice(0, 80) : ''
-  if (!id) return null
-  const c = { id }
+  if (!v || typeof v !== 'object') return null
+  const id = asText(v.id).slice(0, 80)
+  const requestId = asText(v.requestId).slice(0, 80)               // spec L-021: the task the card waits on
+  if (!id && !requestId) return null
+  const c = {}
+  if (id) c.id = id
+  if (requestId) c.requestId = requestId
   const say = asText(v.say).trim().slice(0, 400)
   if (say) Object.assign(c, { say, lang: asText(v.lang).slice(0, 8), listen_s: Math.min(Number(v.listen_s) > 0 ? Number(v.listen_s) : 20, 120) })
   if (v.outcome) c.outcome = asText(v.outcome).slice(0, 40)

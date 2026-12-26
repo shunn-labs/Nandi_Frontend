@@ -176,7 +176,7 @@ export class LiveEngine {
     this.taskList = new TaskList({
       bus: this.bus, store: this.store, timing: pack.brain.timing, defaultHoldS: pack.timing.holdS,
       onFinished: t => this.reporter.add(t), onNotice: t => this.notice(t), clock, scheduler: this.sched, wallMs,
-      onEnded: t => this.timed(t),
+      onEnded: t => this.timed(t), onError,
     })
     this.reporter = new Reporter({
       voice: () => (this.session ? this.session.voice : null), judge: () => (this.session ? this.session.judge : null),
@@ -193,7 +193,7 @@ export class LiveEngine {
         freshS: pack.brain.timing.linkFreshS, checkS: pack.brain.timing.linkCheckS,
         controlS: pack.brain.timing.doorS, onFeatures: () => this.doorChanged(),
       })
-      launch(sig => this.taskList.run(sig), { signal: this.root.signal, onError })   // the one worker
+      launch(sig => this.taskList.run(sig), { signal: this.root.signal, onError })   // the worker: up to max_running tasks at once
     }
     /** The brain's quick actions for the judge (spec L-020); null without brain.httpUrl. */
     this.quickFeed = brain && brain.httpUrl
@@ -745,13 +745,15 @@ export class LiveEngine {
   /**
    * A card that waits for you came up on this screen, or closed. card (spec L-017, a brain with Munshi): { id }, and
    * with the brain's question for this device { id, say, listen_s }: Live asks it, and wakes for that if it is asleep.
+   * card.requestId (spec L-021): the task it waits on, so the right one of several running tasks is marked.
    */
   async needsYou(title, open = true, card = null) {
     if (open && card && card.say && this.asleep) await this.wake('card')
     const c = this.session && this.session.conductor
+    const taskId = card && card.requestId ? String(card.requestId).slice(0, 80) : ''
     if (c) c.needsYou(title, open, card)
-    else if (open) this.taskList.needsYou(title)
-    else this.taskList.answered()
+    else if (open) this.taskList.needsYou(title, taskId)
+    else this.taskList.answered(taskId)
   }
 
   // ── the echo check (Settings › Check echo) ──────────────────────────

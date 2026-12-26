@@ -4,7 +4,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createLiveClient, initialLive, liveReduce } from './live.js'
+import { cardOf, createLiveClient, initialLive, liveReduce } from './live.js'
 import { BRAIN_URL, LINE, engineRig } from './live/web/test/engineRig.js'
 import { FakeLocks, settle } from './live/web/test/fakes.js'
 
@@ -169,6 +169,12 @@ test('another page drives Live: this one follows, sees what it hears, and its St
   await settle()
   assert.deepEqual(calls, [['needs_you', 'Send to Rahul', true, { id: 'p1', say: 'Shall I tell Rahul?', lang: 'en', listen_s: 20 }],
     ['needs_you', '', false, { id: 'p1', outcome: 'accept' }]])
+  calls.length = 0
+  b.client.needsYou('Allow the PC?', true, { id: 'p2', requestId: 'live-1-7' })                                   // spec L-021
+  b.client.needsYou('Allow the camera?', true, { requestId: 'live-1-8' })
+  await settle()
+  assert.deepEqual(calls, [['needs_you', 'Allow the PC?', true, { id: 'p2', requestId: 'live-1-7' }],
+    ['needs_you', 'Allow the camera?', true, { requestId: 'live-1-8' }]], 'the task a card waits on travels with it')
 
   b.client.stop()                                                // Off on the following page stops Live on page A
   await settle()
@@ -503,3 +509,15 @@ test('a Dak offer still open when Live goes off goes back to the brain', async (
   assert.deepEqual(daks, [{ offer_id: 'dak-2', outcome: 'no_answer' }])
 })
 
+test('cardOf keeps the task a card waits on (spec L-021) and still drops what Live does not need', () => {
+  assert.deepEqual(cardOf({ id: 'p1', requestId: 'live-1-1', more: 'dropped' }), { id: 'p1', requestId: 'live-1-1' })
+  assert.deepEqual(cardOf({ requestId: 'live-1-1' }), { requestId: 'live-1-1' }, "an older brain's card has no id, the page still knows its task")
+  assert.deepEqual(cardOf({ id: 'p1' }), { id: 'p1' })
+  assert.equal(cardOf({ requestId: '' }), null)
+  assert.equal(cardOf({}), null)
+  assert.equal(cardOf(null), null)
+  assert.equal(cardOf('p1'), null)
+  assert.equal(cardOf({ id: 'p1', requestId: 'r'.repeat(100) }).requestId.length, 80)
+  assert.deepEqual(cardOf({ id: 'p1', requestId: 'live-1-1', say: 'Shall I?', lang: 'en', listen_s: 20, outcome: 'accept' }),
+    { id: 'p1', requestId: 'live-1-1', say: 'Shall I?', lang: 'en', listen_s: 20, outcome: 'accept' })
+})

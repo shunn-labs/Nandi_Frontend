@@ -317,7 +317,7 @@ export function doorMode(s, m, clock, answers) {
 export function running(tl, text = 'Send Rahul a WhatsApp: running late') {
   const t = tl.add(text, text, 'en', { holdS: 0 })
   t.status = 'running'
-  tl.current = t
+  tl.running.add(t)
   return t
 }
 

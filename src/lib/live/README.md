@@ -16,13 +16,13 @@ Android app's Kotlin core (`core/live/`, itself a port of the agent's Python,
 | `ears.js` | Scribe sessions per stretch of speech (LiveEars / scribe.py) |
 | `voice.js` | LiveVoice, LiveClips, PretendExecutor (LiveVoice / voice.py, clips.py, pretend.py) |
 | `conductor.js` | modes, judge cascade, talk-over, dictation; quicker turns: the early judge and a sentence split by a pause joined (spec L-015); the brain's Dak offers (spec L-016); the judge started on a partial transcript that stays unchanged, an `ok` clip for an ack without words (spec L-019) (Conductor / modes.py) |
-| `tasks.js` | brain-mode task list (TaskList / brain.py); a task carries the judge's quick-action pick to the brain as `quick` (spec L-020) |
+| `tasks.js` | brain-mode task list (TaskList / brain.py); a task carries the judge's quick-action pick to the brain as `quick` (spec L-020) and its effort level as `effort`; up to `brain.timing.max_running` tasks run at once, each in its own job, a held one never blocking the others; a card names its task by request id (spec L-021) |
 | `quickActions.js` | the brain's quick actions (the one-step commands it runs by rule), fetched from `GET /api/live/quick-actions` with the login at start, every 5 min and at a new sign-in, for the judge's context (spec L-020) |
 | `reporter.js` | one spoken report at your pause (Reporter / report.py) |
 | `sleeper.js` | asleep / awake: the order of things at a wake and at a sleep, the wake log (Sleeper / sleep.py) |
 | `asleepEars.js` | asleep: the mic feeds only the wake word, keeps 6 s, hands Live the 2 s before "hey Nandi" (AsleepEars / asleep.py) |
 | `chimes.js` | the wake and sleep chimes, made in code (LiveChimes / chime.py) |
-| `brainLink.js` | `/ws/chat`, one kept connection while awake; tasks, notes and the voice door's `control` frames (BrainLink, ChatProtocol) |
+| `brainLink.js` | `/ws/chat`, one kept connection while awake; tasks, notes and the voice door's `control` frames (BrainLink, ChatProtocol); several tasks share the connection, each frame sorted to its task by `request_id` (spec L-021) |
 | `echoCheck.js`, `testRun.js`, `meter.js`, `store.js`, `bus.js` | echo check, test lines, cost meter, records, events |
 | `scheduler.js`, `queue.js` | time and jobs without page timers; Kotlin's Channel |
 | `web/` | the browser half: mic, Silero VAD, Scribe tokens, the voice, the speaker, the Claude judge, the keys, and `engine.js` that wires it all (LiveEngine.kt). The browser-only files are loaded with `import()`, never by the tests |
@@ -56,7 +56,7 @@ Kotlin's `scope.launch`: it starts on a microtask and never leaves a rejected pr
 | wake word (asleep) | `{ feed(frame) → a score when it fires on this 10 ms frame, else null, reset() }` (`web/wake.js` adapts the openWakeWord detector) |
 | judge | `{ lastError, judge(ctx, signal) → Verdict or null, tidy(lines, signal) → Tidy or null, report(facts, signal) → string or null }`. Build each call with `judgeRequest(pack, ctx)` / `tidyRequest(pack, lines)` / `reportRequest(pack, facts)` → `{ model, maxTokens, system, user, schema, effort, thinking }` (one Messages call, system cached, thinking off, the schema as the output format); read the answer with `Verdict.parse(text, ms, tokens)`, `Tidy.parse(text)`, `parseReportSay(text)`; count with `meter.llm({in, out, cache_read, cache_write}, ms)` (ms 0 for reports). A check button can send "Reply with: OK" with 8 max tokens (the agent's `ping`). `judgeRequest` also returns `line`, the judged words: `web/judge.js` hands them in the request options to a client that declares `takesLine` (Chetana's brain look-alike), never to the SDK (spec L-019) |
 | executor (no brain) | `PretendExecutor`, or `{ run(command, signal) → Promise<boolean>, cancel() → boolean }` |
-| brain link | `new BrainLink({ url, getToken, clientId, deviceName, connectS: pack.brain.timing.brainConnectS, WebSocket, scheduler })`; `getToken()` is called for every task (null or "" = signed out), then `taskList.setLink(link)` |
+| brain link | `new BrainLink({ url, getToken, clientId, deviceName, connectS: pack.brain.timing.brainConnectS, WebSocket, scheduler })`; `getToken()` is called for every task (null or "" = signed out), then `taskList.setLink(link)`. A card the page shows: `needsYou(title, open, { id?, requestId? })`, requestId = the brain frame's `request_id`, so the right one of several running tasks is marked (spec L-021) |
 | quick actions (brain mode) | `new QuickActionsFeed({ fetch, httpUrl, getToken, setRepeat, clearRepeat })`, `start()` / `stop()` / `refresh()` at a new sign-in; give the conductor `quickActions: () => feed.text` so the judge sees the brain's list (spec L-020) |
 | storage | `{ getItem, setItem, removeItem? }` for `LiveMeter`, `LiveStore`, `LiveEchoCheck` (localStorage works; keys `nandi.live.*`; it holds about 5 MB, so keep `keep_days` short or pass a bigger store) |
 
@@ -99,7 +99,7 @@ sends, so each one can go straight into `liveReduce` in `../live.js`:
 | `sleep` | `{ asleep, reason, score?, wakes? }`: Live fell asleep (reason start / rule / asked / then / tap …) or woke (word / tap / shortcut …) |
 | `partial` | `{ text }` |
 | `said` | `{ text, how }`, how = voice / clip / error |
-| `line` | `{ id, text, lang, mode, stt_ms, to, what, source, conf?, llm_ms?, tokens?, say?, command?, risk?, quick? }`; `to: "echo"` clears the partial; `quick` names the quick action the judge picked ('' = none, spec L-020) |
+| `line` | `{ id, text, lang, mode, stt_ms, to, what, source, conf?, llm_ms?, tokens?, say?, command?, risk?, quick?, effort? }`; `to: "echo"` clears the partial; `quick` names the quick action the judge picked ('' = none, spec L-020); `effort` is the judge's level for a command, quick / auto / deep (spec L-021) |
 | `task` | `{ id, text, words, status, step, answer, shown, error, told }` |
 | `link` | `{ state, why }`, state = none / ok / down / refused |
 | `door` | `{ on }`: he can answer cards by voice here — the brain has the voice door and this Live has voice ID (spec L-013; sent by `web/engine.js`, also in `hello_ok.door`) |

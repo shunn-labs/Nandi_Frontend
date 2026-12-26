@@ -1,13 +1,15 @@
 // The agent's tests/test_brain_link.py, via Kotlin TaskListTest.kt: the task list against a fake brain
-// link: order, one at a time, cancel, lost links, sign-in refused, never sending a task twice. (The wire
-// itself, /ws/chat, is brainLink.js and is tested in brainLink.test.js.)
+// link: order, one at a time (an older pack) or up to max_running at once (spec L-021), cancel, lost links,
+// sign-in refused, never sending a task twice. (The wire itself, /ws/chat, is brainLink.js and is tested in
+// brainLink.test.js.)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { LiveBus } from './bus.js'
+import { parsePack } from './pack.js'
 import { deferred, guard } from './scheduler.js'
 import { LiveStore } from './store.js'
 import { BrainAnswer, LinkDown, LinkLost, LinkRefused, TaskList, norm } from './tasks.js'
-import { MemoryStorage, pack, runTest } from './test/testRig.js'
+import { MemoryStorage, pack, packText, runTest } from './test/testRig.js'
 
 const bt = pack.brain.timing
 const hold = pack.timing.holdS
@@ -25,6 +27,9 @@ class FakeBrain {
     this.maxRunning = 0
     /** Set it to keep turns running until it completes ("ok", or "cancelled" by a cancel). */
     this.gate = null
+    /** hold: every turn waits for its own release(id, status) (spec L-021: several at once); a cancel releases it "cancelled". */
+    this.hold = false
+    this.holds = new Map()                // request id → deferred
     this.dropNext = false                 // the socket closes in the middle of the next turn
     this.token = TOKEN                    // the link's token, as the brain sees it
     this.reachable = true
@@ -49,15 +54,31 @@ class FakeBrain {
       }
       const g = this.gate
       if (g != null && (await guard(g.promise, signal)) === 'cancelled') return new BrainAnswer('cancelled', '', '', [])
+      if (this.hold) {
+        const h = deferred()
+        this.holds.set(task.id, h)
+        const status = await guard(h.promise, signal)
+        if (status !== 'ok') return new BrainAnswer(status, '', '', status === 'error' ? ['it broke'] : [])
+      }
       return this.reply(task)
     } finally {
       this.running--
+      this.holds.delete(task.id)
     }
+  }
+
+  /** The brain finishes the held turn `id` with `status`. */
+  release(id, status = 'ok') {
+    const h = this.holds.get(id)
+    assert.ok(h, `${id} is held by the brain`)
+    h.complete(status)
   }
 
   async cancel(task) {
     this.cancels.push(task.id)
     if (this.gate) this.gate.complete('cancelled')
+    const h = this.holds.get(task.id)
+    if (h) h.complete('cancelled')
   }
 
   async check() {
@@ -71,14 +92,15 @@ class FakeBrain {
   }
 }
 
-function rig(s, timeoutS = bt.taskTimeoutS) {
+/** maxRunning: the pack's (4 since v18); 1 = the older packs' one at a time (spec L-021). */
+function rig(s, timeoutS = bt.taskTimeoutS, { maxRunning = bt.maxRunning, timing = { ...bt, maxRunning } } = {}) {
   const bus = new LiveBus()
   const store = new LiveStore({ storage: new MemoryStorage() })
   const finished = []
   const notices = []
   // the test scheduler's virtual time: holds and retries advance with advanceTimeBy / advanceUntilIdle
-  const tl = new TaskList({ bus, store, timing: bt, defaultHoldS: hold, onFinished: (t) => { finished.push(t) },
-    onNotice: (n) => { notices.push(n) }, clock: s.clock, scheduler: s.sched, timeoutS })
+  const tl = new TaskList({ bus, store, timing, defaultHoldS: hold, onFinished: (t) => { finished.push(t) },
+    onNotice: (n) => { notices.push(n) }, clock: s.clock, scheduler: s.sched, timeoutS, onError: s.onError })
   const r = {
     bus, store, finished, notices, tl, worker: null,
     start() { r.worker = s.launch(sig => tl.run(sig)) },
@@ -89,7 +111,7 @@ function rig(s, timeoutS = bt.taskTimeoutS) {
 
 test('tasks_go_one_at_a_time_in_the_order_given', () => runTest(async (s) => {
   const brain = new FakeBrain()
-  const r = rig(s)
+  const r = rig(s, undefined, { maxRunning: 1 })                   // an older pack: one at a time (spec L-021 keeps it so)
   r.tl.setLink(brain)
   r.start()
   for (const text of ['turn off the lights', 'what time is it', 'add a task: buy milk']) r.tl.add(text, text, 'en', { holdS: 0 })
@@ -131,7 +153,7 @@ test('the_same_command_twice_is_dropped', () => runTest(async (s) => {
 test('cancel_all_stops_the_running_task_and_drops_the_waiting', () => runTest(async (s) => {
   const brain = new FakeBrain()
   brain.gate = deferred()
-  const r = rig(s)
+  const r = rig(s, undefined, { maxRunning: 1 })                   // one at a time: the second still waits
   r.tl.setLink(brain)
   r.start()
   const a = r.tl.add('send a WhatsApp to Rahul', 'Rahul ko WhatsApp bhejo', 'hi', { holdS: 0 })
@@ -240,7 +262,7 @@ test('an_unreachable_brain_is_tried_three_times_then_reported', () => runTest(as
 test('a_link_lost_mid_task_is_unknown_and_never_sent_again', () => runTest(async (s) => {
   const brain = new FakeBrain()
   brain.dropNext = true
-  const r = rig(s)
+  const r = rig(s, undefined, { maxRunning: 1 })
   r.tl.setLink(brain)
   r.start()
   const a = r.tl.add('send a WhatsApp to Rahul', 'Rahul ko WhatsApp bhejo', 'hi', { holdS: 0 })
@@ -380,7 +402,7 @@ test('norm_keeps_every_script_like_the_python', () => {
 test('live_off_drops_waiting_tasks_and_quiets_the_running_one', () => runTest(async (s) => {
   const brain = new FakeBrain()
   brain.gate = deferred()
-  const r = rig(s)
+  const r = rig(s, undefined, { maxRunning: 1 })                   // one at a time: the second still waits
   const ended = []
   r.tl.onEnded = t => { ended.push(t.id) }
   const shown = []
@@ -435,4 +457,200 @@ test('a_task_carries_the_judges_quick_action_pick_to_the_link', () => runTest(as
   assert.deepEqual(seen, [pick, null], 'the link gets the task with its pick (brainLink.js puts it in the query frame)')
   assert.ok(!('quick' in a.public()), 'the screen does not need it')
   r.stop()
+}))
+
+// ── spec L-021: up to max_running tasks at once ─────────────────────────
+/** A rig with the brain holding every turn, `n` tasks given at once (no hold), and the worker started. */
+function parallelRig(s, n, { maxRunning, texts = [] } = {}) {
+  const brain = new FakeBrain()
+  brain.hold = true
+  const r = rig(s, undefined, maxRunning != null ? { maxRunning } : {})
+  r.brain = brain
+  r.tl.setLink(brain)
+  r.start()
+  r.given = Array.from({ length: n }, (_, i) => r.tl.add(texts[i] ?? `task number ${i + 1}`, `words ${i + 1}`, 'en', { holdS: 0 }))
+  return r
+}
+
+test('up_to_four_tasks_run_at_once_and_the_fifth_starts_when_one_ends', () => runTest(async (s) => {
+  const r = parallelRig(s, 5)
+  const [a, b, c, d, e] = r.given
+  await s.runCurrent()
+  assert.equal(r.tl.maxRunning, 4, 'the pack says four')
+  assert.deepEqual(r.given.map(t => t.status), ['running', 'running', 'running', 'running', 'waiting'])
+  assert.deepEqual(r.brain.queries.map(q => q[0]), [a.id, b.id, c.id, d.id], 'four went to the brain, in the order given')
+  assert.equal(r.brain.running, 4)
+  assert.equal(r.tl.running.size, 4)
+  assert.equal(r.tl.jobs.size, 4)
+  r.brain.release(b.id)                                           // one ends: the fifth takes its slot
+  await s.runCurrent()
+  assert.deepEqual([b.status, e.status], ['done', 'running'])
+  assert.equal(r.brain.queries.at(-1)[0], e.id)
+  assert.equal(r.brain.maxRunning, 4, 'never more than four on Nandi at once')
+  for (const t of [a, c, d, e]) r.brain.release(t.id)
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.given.map(t => t.status), ['done', 'done', 'done', 'done', 'done'])
+  assert.deepEqual(r.finished.map(t => t.id), [b.id, a.id, c.id, d.id, e.id], 'reported as they finished')
+  assert.equal(r.tl.running.size, 0)
+  assert.equal(r.tl.jobs.size, 0)
+  assert.equal(r.tl.linkState, 'ok')
+  r.stop()
+}))
+
+test('an_older_pack_without_max_running_runs_one_at_a_time', () => runTest(async (s) => {
+  const older = JSON.parse(packText)
+  delete older.brain.timing.max_running
+  const timing = parsePack(older).brain.timing
+  assert.equal(timing.maxRunning, 1)
+  const brain = new FakeBrain()
+  brain.hold = true
+  const r = rig(s, undefined, { timing })
+  r.tl.setLink(brain)
+  r.start()
+  const [a, b, c] = ['lights off', 'fan on', 'what time is it'].map(t => r.tl.add(t, t, 'en', { holdS: 0 }))
+  await s.runCurrent()
+  assert.deepEqual([a.status, b.status, c.status], ['running', 'waiting', 'waiting'])
+  brain.release(a.id)
+  await s.runCurrent()
+  assert.deepEqual([a.status, b.status, c.status], ['done', 'running', 'waiting'])
+  brain.release(b.id)
+  await s.runCurrent()
+  assert.equal(c.status, 'running')
+  brain.release(c.id)
+  await s.advanceUntilIdle()
+  assert.equal(brain.maxRunning, 1)
+  assert.deepEqual(brain.queries.map(q => q[1]), ['lights off', 'fan on', 'what time is it'], 'in order, one after another')
+  r.stop()
+}))
+
+test('a_task_in_its_hold_waits_while_the_others_run', () => runTest(async (s) => {
+  const brain = new FakeBrain()
+  brain.hold = true
+  const r = rig(s)
+  r.tl.setLink(brain)
+  r.start()
+  const risky = r.tl.add('call Papa', 'Papa ko call karo', 'hi')                 // the normal 2 s hold: "ruko" can still drop it
+  const low = r.tl.add('turn on the fan', 'fan on', 'en', { holdS: 0 })
+  await s.runCurrent()
+  assert.deepEqual([risky.status, low.status], ['waiting', 'running'], 'the held one does not block the next')
+  assert.ok(r.tl.hasHeld())
+  await s.advanceTimeBy(hold + 0.1)
+  await s.runCurrent()
+  assert.deepEqual([risky.status, low.status], ['running', 'running'], 'its hold over, it joins')
+  assert.deepEqual(brain.queries.map(q => q[0]), [low.id, risky.id])
+  brain.release(low.id)
+  brain.release(risky.id)
+  await s.advanceUntilIdle()
+  assert.deepEqual([risky.status, low.status], ['done', 'done'])
+  r.stop()
+}))
+
+test('cancel_all_stops_every_running_task_and_drops_the_waiting', () => runTest(async (s) => {
+  const r = parallelRig(s, 3)
+  const [a, b, c] = r.given
+  await s.runCurrent()
+  const w = r.tl.add('one more', 'one more', 'en')                   // still in its hold
+  assert.deepEqual([a.status, b.status, c.status, w.status], ['running', 'running', 'running', 'waiting'])
+  assert.equal(await r.tl.cancelAll(), 4)
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.brain.cancels, [a.id, b.id, c.id], 'the brain is asked to stop each running one')
+  assert.deepEqual(r.given.map(t => [t.status, t.error]), [['cancelled', 'stopped by you'], ['cancelled', 'stopped by you'], ['cancelled', 'stopped by you']])
+  assert.deepEqual([w.status, w.error], ['cancelled', 'stopped before it started'])
+  assert.equal(r.finished.length, 0, 'you stopped them: nothing to report')
+  assert.equal(r.brain.queries.length, 3, 'the held one never reached the brain')
+  assert.equal(r.tl.running.size, 0)
+  r.stop()
+}))
+
+test('live_off_quiets_every_running_task', () => runTest(async (s) => {
+  const r = parallelRig(s, 2, { texts: ['make a long report', 'find the three bills'] })
+  const [a, b] = r.given
+  const shown = []
+  r.bus.subscribe(ev => { if (ev.kind === 'answer') shown.push(ev.id) })
+  await s.runCurrent()
+  const c = r.tl.add('send Rahul the bill', 'bill bhejo', 'en')          // still in its hold
+  assert.deepEqual([a.status, b.status], ['running', 'running'])
+  assert.equal(r.tl.dropUnsent(), 1)
+  assert.equal(c.status, 'cancelled')
+  assert.ok(a.quiet && b.quiet, 'both results are shown, never spoken')
+  r.brain.release(a.id)
+  r.brain.release(b.id)
+  await s.advanceUntilIdle()
+  assert.deepEqual([a.status, b.status], ['done', 'done'])
+  assert.ok(a.told && b.told)
+  assert.deepEqual(r.finished, [], 'the reporter is given nothing')
+  assert.deepEqual(shown, [a.id, b.id], 'shown as cards instead')
+  r.stop()
+}))
+
+test('summary_names_every_running_task_for_the_judge', () => runTest(async (s) => {
+  const r = parallelRig(s, 2, { texts: ['turn off the lights', 'make a report on solar panels'] })
+  await s.runCurrent()
+  r.tl.add('what time is it', 'time?', 'en')
+  assert.equal(r.tl.summary(), 'running: "turn off the lights"; running: "make a report on solar panels"; 1 waiting')
+  assert.deepEqual(r.tl.doorTasks().map(t => t.status), ['running', 'running', 'waiting'], 'the voice door sees them all')
+  r.stop()
+}))
+
+test('a_card_marks_the_task_it_names_else_the_newest_running_one', () => runTest(async (s) => {
+  const r = parallelRig(s, 2, { texts: ['open YouTube on the PC', 'send Rahul the bill'] })
+  const [a, b] = r.given
+  await s.runCurrent()
+  const w = r.tl.add('what time is it', 'time?', 'en')
+  // the card's request id is the task's id (spec L-021): that one waits for you, the other runs on
+  assert.equal(r.tl.needsYou('Allow Nandi to control the PC?', a.id), a)
+  assert.deepEqual([a.status, b.status, a.step], ['needs_you', 'running', 'Allow Nandi to control the PC?'])
+  r.tl.answered(b.id)                                             // not the one waiting: nothing changes
+  assert.deepEqual([a.status, b.status], ['needs_you', 'running'])
+  assert.equal(r.tl.needsYou('Allow the files?', a.id), a, 'a second card of the same task: still its task, still waiting')
+  assert.deepEqual([a.status, a.step], ['needs_you', 'Allow the files?'])
+  r.tl.answered(a.id)
+  assert.deepEqual([a.status, b.status], ['running', 'running'])
+  // a card of another turn (typed on the screen) or of a task not running marks nothing
+  assert.equal(r.tl.needsYou('Allow?', 'typed-turn-7'), null)
+  assert.equal(r.tl.needsYou('Allow?', w.id), null)
+  assert.deepEqual([a.status, b.status, w.status], ['running', 'running', 'waiting'])
+  // no id (an older brain): the newest running task, as before
+  assert.equal(r.tl.needsYou('Send to Rahul on WhatsApp?'), b)
+  assert.deepEqual([a.status, b.status], ['running', 'needs_you'])
+  assert.equal(r.tl.needsYou('Another card'), a, 'the next card without an id: the newest still running')
+  r.tl.answered()                                                 // no id: the newest task waiting for you (b, given last)
+  assert.deepEqual([a.status, b.status], ['needs_you', 'running'])
+  r.tl.answered()
+  assert.deepEqual([a.status, b.status], ['running', 'running'])
+  r.tl.answered()                                                 // nobody waits: nothing happens
+  assert.deepEqual([a.status, b.status], ['running', 'running'])
+  r.brain.release(a.id)
+  r.brain.release(b.id)
+  await s.advanceUntilIdle()
+  r.stop()
+}))
+
+test('a_task_carries_the_judges_effort_to_the_link', () => runTest(async (s) => {
+  const brain = new FakeBrain()
+  const seen = []
+  brain.reply = task => { seen.push([task.id, task.effort]); return new BrainAnswer('ok', 'Done.', 'Done.', []) }
+  const r = rig(s)
+  r.tl.setLink(brain)
+  r.start()
+  const a = r.tl.add('turn off the fan', 'jaldi se fan off', 'hi', { holdS: 0, effort: 'quick' })
+  const b = r.tl.add('make a report on solar panels', 'achhe se socho', 'hi', { holdS: 0, effort: 'deep' })
+  const c = r.tl.add('what time is it', 'time?', 'en', { holdS: 0 })
+  assert.deepEqual([a.effort, b.effort, c.effort], ['quick', 'deep', ''], 'the level, or nothing when the judge said none')
+  assert.equal(r.tl.add('turn off the fan', 'fan off', 'en', { holdS: 0, effort: 'deep' }), null, 'a repeat is still a repeat')
+  await s.advanceUntilIdle()
+  assert.deepEqual(seen, [[a.id, 'quick'], [b.id, 'deep'], [c.id, '']], 'the link gets the task with its level (brainLink.js puts it in the query frame)')
+  assert.ok(!('effort' in a.public()), 'the screen does not need it')
+  r.stop()
+}))
+
+test('stopping_the_worker_stops_the_running_jobs', () => runTest(async (s) => {
+  const r = parallelRig(s, 2)
+  await s.runCurrent()
+  assert.equal(r.brain.running, 2)
+  r.stop()
+  await s.runCurrent()
+  assert.equal(r.brain.running, 0, 'each task\'s job ended with the worker')
+  assert.equal(r.tl.running.size, 0)
+  assert.equal(r.tl.jobs.size, 0)
 }))
