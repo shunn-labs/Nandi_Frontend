@@ -60,7 +60,12 @@
 //      already queued): his next line is judged together with it ("put the lab camera on the screen" …
 //      "and check it" = one task, one ack). Nothing comes within merge_wait_s of his pause, or the next
 //      line does not go on from it: it goes as it is. "ruko" drops it (it never left);
-//    the voice's connection is opened just before Nandi is likely to speak (voice.warm(), if it has one).
+//    the voice's connection is opened just before Nandi is likely to speak (voice.warm(), if it has one);
+//    (spec L-019, pack v16) the judge also starts on a partial transcript that has stayed unchanged
+//      early_judge_ms, before the line is final: the final line uses that answer when its words are the same
+//      (case and punctuation aside), else it is judged again; no final within final_wait_s + hang_ms drops it;
+//    (spec L-019) a command whose `say` is empty is acked with a clips.ok line (never the same one twice in a
+//      row), still only for the first command of a burst; a risky one with no words is held without an ack.
 //
 //  Dak (spec L-016, pack v13): the brain keeps what it has for the owner in his Dak (results, reminders,
 //  a reply he never heard, Bhringi's events) and offers it to ONE awake Live (offer(o), from the page). At his
@@ -101,7 +106,7 @@ import { cpTake, fmt0, isBlank, pyRound, roundHalfEven } from './pyfmt.js'
 import { Queue } from './queue.js'
 import { LiveRules } from './rules.js'
 import { CancelledError, childController, errMessage, guard, isCancel, launch, monotonicNow, throwIfCancelled } from './scheduler.js'
-import { JudgeContext, Verdict, liveData } from './types.js'
+import { HeardLine, JudgeContext, Verdict, liveData } from './types.js'
 
 export const LiveMode = Object.freeze({ IDLE: 'idle', TALKING: 'talking', DICTATION: 'dictation', BUSY: 'busy' })
 
@@ -274,8 +279,13 @@ export class Conductor {
     // quicker turns (spec L-015)
     /** A command waiting for his next line: { v, text, rec, line, named, at } (null = none). */
     this.parked = null
-    /** The judge call started while the line's voice was checked: { text, named, mode, promise, ctl, used }. */
+    /**
+     * The judge call started before the line was final: { text, named, mode, promise, ctl, used, at, fromPartial }
+     * (while its voice was checked, or, spec L-019, on a partial transcript that stayed unchanged: fromPartial).
+     */
     this.earlyJudge = null
+    /** spec L-019: the latest partial transcript that may start the judge early: { text, at } (null = none). */
+    this.partialEarly = null
     /** Lines being handled now (a waiting command is not let go meanwhile: that line may go on from it). */
     this.handling = 0
     /** When the gate last heard someone start talking. */
@@ -310,6 +320,7 @@ export class Conductor {
     const now = this.clock()
     this.bus.emit('partial', { text })
     const speaking = this.voice.speaking
+    this.notePartial(text, now, speaking)                        // spec L-019: it may start the judge early
     if (!(speaking || this.commandActive)) return
     if (speaking && this.rules.isEcho(text, this.voice.textsBetween(now - 6, now))) {
       this.talkOver = ''
@@ -381,6 +392,8 @@ export class Conductor {
     this.wakeSkipUntil = 0
     this.talkOver = ''
     this.queue.clear()                                           // dropped
+    this.partialEarly = null                                     // spec L-019: so is a call started on a partial
+    if (this.earlyJudge != null && this.earlyJudge.fromPartial && !this.earlyJudge.used) this.dropEarly()
     if (stopVoice && this.voice.speaking) {
       this.voice.stop()
       if (this.reporter) this.reporter.hush()
@@ -463,6 +476,7 @@ export class Conductor {
   /** Timers; called every 250 ms. */
   tick() {
     const now = this.clock()
+    this.partialTick(now)                                        // spec L-019: the judge on a partial that settled
     if (this.mode === LiveMode.TALKING && now > this.talkUntil && !this.voice.speaking && !this.commandActive &&
       this.pendingSave == null) {
       this.switchMode(LiveMode.IDLE)
@@ -519,6 +533,7 @@ export class Conductor {
 
   async handleLine(line, signal) {
     if (this.asleep) return                                      // nothing heard while asleep is acted on (none should arrive)
+    this.partialEarly = null                                     // spec L-019: the final text is here (a call already started stays)
     const now = this.clock()
     const text = line.text
     this.heardVoice = null
@@ -575,7 +590,9 @@ export class Conductor {
     }
 
     // spec L-015: Haiku starts on the line now, while its voice is still being checked
-    if (voiceCheck != null && !replaced && this.mayJudgeEarly(line, named, stop, now)) this.startEarly(line, named, now)
+    if (voiceCheck != null && !replaced && !this.sameEarly(line, named) && this.mayJudgeEarly(line, named, stop, now)) {
+      this.startEarly(line, named, now)
+    }
 
     // spec L-011: past the stop and sleep words (anyone may say those), only the owner's voice acts
     if (voiceCheck != null) {
@@ -764,6 +781,7 @@ export class Conductor {
   mayJudgeEarly(line, named, stop, now) {
     const text = line.text
     if (stop || this.mode === LiveMode.DICTATION || this.pendingSave != null || this.pendingSleep > 0) return false
+    if (this.sleeper != null && this.rules.isSleep(text)) return false
     if (this.rules.isPresence(text) || this.rules.isBusyOn(text) || this.rules.isNotForYou(text)) return false
     if (this.mode === LiveMode.BUSY && (!named || this.rules.isBusyOff(text))) return false
     if (this.lastIgnored != null && this.rules.isWasForYou(text)) return false
@@ -772,8 +790,11 @@ export class Conductor {
     return true
   }
 
-  /** Starts the judge on the line (joined to a waiting command it goes on from), before its voice is known. */
-  startEarly(line, named, now) {
+  /**
+   * Starts the judge on the line (joined to a waiting command it goes on from) before its voice is known, or
+   * (spec L-019, fromPartial) on a partial transcript that stayed unchanged, before the line is final.
+   */
+  startEarly(line, named, now, fromPartial = false) {
     this.dropEarly()
     const p = this.mergeable(line)
     const text = p != null ? `${p.text} ${line.text}` : line.text
@@ -782,16 +803,65 @@ export class Conductor {
     const promise = Promise.resolve().then(() => this.judge.judge(this.judgeContext(text, namedJ, now), ctl.signal))
     promise.catch(() => {})                                      // cancelled when not needed
     this.thinking++                                              // no report starts meanwhile
-    this.earlyJudge = { text, named: namedJ, mode: this.mode, promise, ctl, used: false }
+    this.earlyJudge = { text, named: namedJ, mode: this.mode, promise, ctl, used: false, at: now, fromPartial }
     this.warmVoice()
   }
 
-  /** The early call's answer when it judged these same words in this same mode, else null. */
+  /**
+   * The early call's answer when it judged these same words (case and punctuation aside: a partial and its
+   * final differ in those) in this same mode, else null.
+   */
   takeEarly(text, named) {
     const e = this.earlyJudge
-    if (e == null || e.text !== text || e.named !== named || e.mode !== this.mode) return null
+    if (e == null || LiveRules.norm(e.text) !== LiveRules.norm(text) || e.named !== named || e.mode !== this.mode) return null
     e.used = true
     return e.promise
+  }
+
+  /** An unused early call already judged this line's words (joined as it would be), in this mode: keep it, do not start another. */
+  sameEarly(line, named) {
+    const e = this.earlyJudge
+    if (e == null || e.used || e.mode !== this.mode) return false
+    const p = this.mergeable(line)
+    const text = p != null ? `${p.text} ${line.text}` : line.text
+    return e.named === (named || (p != null && p.named)) && LiveRules.norm(e.text) === LiveRules.norm(text)
+  }
+
+  // ── the judge on a partial transcript (spec L-019, pack v16) ────────
+  /**
+   * A partial transcript (cumulative within one stretch of speech). The latest different one is kept with its
+   * time; partialTick() starts the judge once it has stayed unchanged early_judge_ms, so Haiku's answer is
+   * ready when the final line comes hang_ms + the transcriber's commit later. A partial that changes drops a
+   * call started on the words before. Not while Nandi speaks (his words then are about talking over her, above),
+   * nor Nandi's own voice transcribed just after she stopped (the echo check onPartial uses: its final is
+   * dropped as echo, so a call on it could only be wasted), not in dictation (no model call there), not a stop
+   * word (a rule settles it), and never in an older pack (0).
+   */
+  notePartial(text, now, speaking) {
+    if (!(this.t.earlyJudgeMs > 0) || speaking || this.mode === LiveMode.DICTATION || this.rules.isStop(text)) return
+    if (this.rules.isEcho(text, this.voice.textsBetween(now - 6, now))) return
+    const p = this.partialEarly
+    if (p != null && LiveRules.norm(p.text) === LiveRules.norm(text)) return
+    this.partialEarly = { text, at: now }
+    const e = this.earlyJudge
+    if (e != null && e.fromPartial && !e.used && LiveRules.norm(e.text) !== LiveRules.norm(text)) this.dropEarly()   // the words changed
+  }
+
+  /** Every tick: a call started on a partial that no final followed is dropped; a partial that settled starts one. */
+  partialTick(now) {
+    const e = this.earlyJudge
+    if (e != null && e.fromPartial && !e.used && this.handling === 0 && !this.lineQueued() &&
+      now - e.at > this.t.finalWaitS + this.t.hangMs / 1000) {
+      this.dropEarly()                                           // no final came: thinking must not stay > 0
+    }
+    const p = this.partialEarly
+    if (p == null || this.earlyJudge != null || this.asleep || this.voice.speaking || this.handling > 0) return
+    if (Math.round((now - p.at) * 1000) < this.t.earlyJudgeMs) return
+    this.partialEarly = null
+    // the line as the final will most likely come: his words, begun when the gate heard him start
+    const line = new HeardLine(p.text, '', this.userStartedAt > 0 ? this.userStartedAt : now, now, 0, null)
+    const named = this.rules.hasName(p.text)
+    if (this.mayJudgeEarly(line, named, false, now)) this.startEarly(line, named, now, true)
   }
 
   /** Cancels an early call nobody used (the line was not his voice, a rule settled it, the words changed). */
@@ -943,7 +1013,7 @@ export class Conductor {
       this.clip('dictation_start')
     } else if ((v.kind === 'quick_command' || v.kind === 'correction') && v.command) {
       rec.command = v.command
-      this.startCommand(v.say || 'Okay.', v.command)
+      this.startCommand(v.say, v.command)                        // spec L-019: no say → a clips.ok line
     } else if (v.kind === 'cancel') {
       if (this.commandActive) this._cancelCommand(true)
       else this.clip('ok')
@@ -1012,22 +1082,28 @@ export class Conductor {
     rec.risk = risky ? 'high' : 'low'
     const task = tl.add(v.command, text, v.lang, { lineId: rec.id, holdS: risky ? this.t.holdS : this.t.holdLowS,
       heardAt: line ? line.ended : 0 })
-    // the ack (spec L-006): never while you talk; a risky one always (it names what will happen); a
-    // low-risk one only for the first command of a burst, and never the same words as a line just said
+    // the ack (spec L-006): never while you talk; a risky one always (it names what will happen; with no words
+    // from the judge it is simply held); a low-risk one only for the first command of a burst, and never the
+    // same words as a line just said. spec L-019: a low-risk one with no words gets a clips.ok line (LiveClips
+    // never picks one of the last two used, so it is never the same twice in a row).
     const now = this.clock()
     const burst = this.t.ackBurstS > 0 && now - this.lastCommandAt < this.t.ackBurstS
     this.lastCommandAt = now
-    const repeated = !risky && this.saidLately(v.say)
-    const ack = mayAck && !!v.say && !this.userTalking && (risky || (!burst && !repeated))
-    if (task != null && v.say && !ack) {
+    const say = v.say || ''
+    const repeated = !risky && !!say && this.saidLately(say)
+    const ack = mayAck && !this.userTalking && (risky ? !!say : (!burst && !repeated))
+    if (task != null && !ack && (say || !risky)) {
       rec.ack = !mayAck ? 'skipped: asleep' : this.userTalking ? 'skipped: talking' : burst ? 'skipped: burst' : 'skipped: repeat'
     }
     if (task != null && ack) {
       if (risky) {
         task.readyAt = Infinity                                  // its hold starts after the ack
-        this.spawn(sig => this.ack(v.say, task, sig))
+        this.spawn(sig => this.ack(say, task, sig))
+      } else if (say) {
+        this.say(say)                                            // the brain starts now; the ack plays meanwhile
       } else {
-        this.say(v.say)                                          // the brain starts now; the ack plays meanwhile
+        this.clip('ok')
+        rec.ack = 'clip'
       }
     }
     return task
@@ -1562,6 +1638,7 @@ export class Conductor {
     return this.tasks ? this.tasks.hasHeld() : (this.cmdJob != null && this.cmdJob.isActive)
   }
 
+  /** ack: the judge's words, or '' for a clips.ok line (spec L-019). */
   startCommand(ack, command) {
     if (this.commandActive) {
       this.executor.cancel()
@@ -1574,7 +1651,7 @@ export class Conductor {
   async commandFlow(ack, command, signal) {
     try {
       this.phase('speaking')
-      await guard(this.voice.say(ack, signal), signal)
+      await guard(ack ? this.voice.say(ack, signal) : this.voice.clip('ok', signal), signal)
       this.phase('holding')
       await this.sleep(this.t.holdS, signal)
       throwIfCancelled(signal)

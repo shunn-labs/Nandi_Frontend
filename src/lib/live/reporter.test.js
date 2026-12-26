@@ -123,6 +123,28 @@ test('results_that_finish_together_are_told_together', () => runTest(async (s) =
   assert.ok(a.told && b.told)
 }))
 
+// ── spec L-019 (pack v16): the brain's own line is said as it is up to 12 words ──
+test('a_brain_line_longer_than_12_words_goes_through_the_report_call', () => runTest(async (s) => {
+  assert.equal(pack.brain.reportVerbatimMaxWords, 12)
+  const twelve = 'The lights are off and the fan is on in the study.'
+  const thirteen = `${twelve} Done.`
+  const R = r(s)
+  const a = R.task({ answer: thirteen })
+  R.rep.add(a)
+  R.clock.advance(5)
+  await R.tick()
+  assert.deepEqual(R.voice.said, ['Sir, two things are done.'], 'too long for its own words: the report call says it briefly')
+  assert.equal(R.judge.facts.length, 1)
+  assert.equal(R.judge.facts[0].finished[0].brain_said, thirteen)
+  const b = R.task({ text: 'turn on the fan', answer: twelve })
+  R.rep.add(b)
+  R.clock.advance(5)
+  await R.tick()
+  assert.equal(R.voice.said[R.voice.said.length - 1], twelve, '12 words: said as the brain said it')
+  assert.equal(R.judge.facts.length, 1, 'no second report call')
+  assert.ok(a.told && b.told)
+}))
+
 // ── spec L-004: one result with nothing else open is told without the batch wait ──
 test('one_result_with_nothing_else_open_needs_no_batch_wait', () => runTest(async (s) => {
   const R = r(s)

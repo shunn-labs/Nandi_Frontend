@@ -35,7 +35,7 @@ test('every_section_the_core_needs_is_there', () => {
   assert.ok(pack.brain.timing.linkTries >= 1 && pack.brain.timing.taskTimeoutS > 0)
   assert.ok(pack.brain.needsYou.en.includes('{title}') && pack.brain.needsYou.hi.includes('{title}'))
   for (const key of ['presence', 'ok', 'go_on', 'dictation_start', 'cancelled', 'done', 'sorry', 'busy_on', 'busy_off',
-    'removed', 'saved', 'discarded', 'my_mistake', 'end_ask']) assert.ok(pack.clips[key].length >= 1, `clip ${key}`)
+    'removed', 'saved', 'discarded', 'my_mistake', 'end_ask', 'job_started']) assert.ok(pack.clips[key].length >= 1, `clip ${key}`)
   assert.ok(pack.judge.system && pack.judge.tidySystem && pack.brain.reportSystem)
   assert.equal(pack.judge.tidySchema.type, 'object')
   assert.equal(pack.brain.reportSchema.type, 'object')
@@ -195,7 +195,7 @@ test('pack_v12_quicker_turns', () => {
 
 test('pack_v9_reports_are_short_batched_and_skip_what_is_still_open', () => {
   assert.ok(pack.version >= 9)
-  assert.equal(pack.brain.reportVerbatimMaxWords, 15)
+  assert.equal(pack.brain.reportVerbatimMaxWords, 12)             // 15 in v9; 12 since v16 (spec L-019: the brain's own line stays short)
   assert.equal(pack.brain.timing.reportHoldOpenS, 20)
   assert.equal(pack.brain.timing.reportQuietS, 2.5)
   const r = pack.brain.reportSystem
@@ -222,4 +222,23 @@ test('pack_v13_dak_offers', () => {
   const noClip = JSON.parse(packText)
   delete noClip.clips.dak_later
   assert.throws(() => parsePack(noClip), /clips\.dak_later/)
+})
+
+test('pack_v16_early_judge_short_acks_and_job_started', () => {
+  assert.ok(pack.version >= 16)
+  assert.equal(pack.timing.earlyJudgeMs, 300)                     // spec L-019: the judge starts on a partial unchanged this long
+  assert.equal(parsePack(packText.replace('"early_judge_ms": 300,', '')).timing.earlyJudgeMs, 0, 'an older pack: only on the final line')
+  const job = pack.clips.job_started                              // the long road's line, reserved for the ports (nothing plays it yet)
+  assert.ok(job.length >= 6 && job.length <= 12)
+  assert.ok(job.some(t => /[\u0900-\u097F]/.test(t)) && job.some(t => /^[\x20-\x7E]+$/.test(t)), 'English and Hindi')
+  for (const t of job) assert.ok(/screen|स्क्रीन/i.test(t), `names the screen: ${t}`)
+  for (const [name, system] of Object.entries({ judge: pack.judge.system, brain: pack.brain.system, sleep: pack.sleep.system,
+    sleepBrain: pack.sleep.brainSystem })) {
+    assert.ok(system.includes('"say" is "" or 1 to 3 words'), `${name}: the short ack rule`)
+    assert.ok(system.includes('never the content of the command and never his words read back'), `${name}: no read-back`)
+    assert.ok(system.includes('name the target in at most 4 words'), `${name}: a risky one names its target`)
+    assert.ok(!system.includes('a tiny acknowledgement of 0 to 4 words'), `${name}: the old rule is gone`)
+    assert.ok(!system.includes('Good night!'), `${name}: the example ack is short`)
+  }
+  assert.equal(pack.brain.reportVerbatimMaxWords, 12)
 })

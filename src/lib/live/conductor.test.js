@@ -75,6 +75,17 @@ test('named_command_runs_after_ack_and_hold', () => runTest(async (s) => {
   assert.equal(last(lines(m.c)).command, 'shut down the PC; lights off')
 }))
 
+test('a_command_with_no_say_plays_an_ok_clip_then_runs', () => runTest(async (s) => {
+  // spec L-019: the judge may give no words at all ("" when the effect speaks for itself); a quick line of the pack
+  // is played instead of an invented "Okay."
+  const m = make(s, undefined, map(['Nandi lights off', v('nandi', 'quick_command', 0.95, '', 'lights off')]))
+  await m.c.handle(l('Nandi lights off'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.voice.said, [])
+  assert.deepEqual(m.voice.clips, ['ok', 'done'])
+  assert.deepEqual(m.ex.ran, ['lights off'])
+}))
+
 test('ruko_while_command_runs_cancels_it', () => runTest(async (s) => {
   const m = make(s, undefined, map(['Nandi lights off', v('nandi', 'quick_command', 0.95, 'Okay sir.', 'lights off')]))
   m.ex.slow = true
