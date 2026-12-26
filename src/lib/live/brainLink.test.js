@@ -246,6 +246,12 @@ test('chat_protocol_frames', () => {
     ['query', 'client_id', 'device_name', 'request_id', 'attachments', 'stream', 'speech', 'mode', 'lang'])
   // spec L-015: Live's tasks say where they come from, so the brain keeps the spoken report short
   assert.equal(JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { voice: true, lang: 'en', stream: false, source: 'live' })).source, 'live')
+  // spec L-020: the judge's quick-action pick rides as `quick`, after source; none = no key (an older brain sees nothing new)
+  const pick = { tool: 'ubuntu_control.set_volume', device: 'pc', args: { percent: '30' }, confidence: 0.9 }
+  const withPick = JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { voice: true, lang: 'en', stream: false, source: 'live', quick: pick }))
+  assert.deepEqual(withPick.quick, pick)
+  assert.deepEqual(Object.keys(withPick), ['query', 'client_id', 'device_name', 'request_id', 'attachments', 'stream', 'speech', 'mode', 'lang', 'source', 'quick'])
+  assert.ok(!('quick' in JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { voice: true, lang: 'en', stream: false, source: 'live', quick: null }))))
   assert.deepEqual(JSON.parse(ChatProtocol.cancel('r')), { type: 'cancel', request_id: 'r' })
   assert.equal(ChatProtocol.parse('{"error":"Invalid or expired token"}').type, 'auth_failed')
   assert.equal(ChatProtocol.parse('{"type":"pong"}').type, 'pong')
@@ -253,6 +259,30 @@ test('chat_protocol_frames', () => {
   const r = ChatProtocol.parse('{"type":"response","conversation_output":"hi","status":"duplicate","errors":["x",{"hint":"h"},{"message":" "}]}')
   assert.deepEqual([r.type, r.response, r.duplicate, r.errors], ['response', 'hi', true, ['h']])
   assert.equal(ChatProtocol.parse('{"response":"old style"}').status, 'ok')
+})
+
+test('a_task_with_a_quick_pick_sends_it_in_the_query_frame', async () => {
+  // spec L-020: the task's pick goes to the brain with the query, which the brain checks before its quick road runs it
+  up()
+  const seen = []
+  server.enqueue(brain({}, (q, ws) => {
+    seen.push(q)
+    ws.send(JSON.stringify({ type: 'response', request_id: q.request_id, status: 'ok', response: 'Done.', speech: 'Done.', errors: [] }))
+  }))
+  const t = task('set the PC volume to 30', 'hi')
+  t.quick = { tool: 'ubuntu_control.set_volume', device: 'pc', args: { percent: '30' }, confidence: 0.95 }
+  const l = link()
+  const a = await l.run(t, () => {})
+  assert.equal(a.status, 'ok')
+  assert.deepEqual(seen[0].quick, t.quick)
+  assert.deepEqual([seen[0].query, seen[0].lang, seen[0].source, seen[0].mode], ['set the PC volume to 30', 'hi', 'live', 'voice'])
+  server.enqueue(brain({}, (q, ws) => {
+    seen.push(q)
+    ws.send(JSON.stringify({ type: 'response', request_id: q.request_id, status: 'ok', response: '', speech: 'Ten.', errors: [] }))
+  }))
+  await l.run(task(), () => {})                                   // no pick: no key at all
+  assert.equal(seen.length, 2)
+  assert.ok(!('quick' in seen[1]))
 })
 
 test('no_sign_in_answer_in_connect_s_is_down', async () => {

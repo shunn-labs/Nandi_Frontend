@@ -165,6 +165,7 @@ export class Conductor {
     signal,
     onError = (e) => console.error('[live] conductor job failed:', e),
     wallMs = () => Date.now(),
+    quickActions = () => '',
   }) {
     this.voice = voice
     this.judge = judge
@@ -220,6 +221,11 @@ export class Conductor {
     this.ownerName = () => ''
     /** The chat with the brain just before this conversation (["owner: …", "nandi: …"], oldest first), set at a wake. */
     this.earlier = []
+    /**
+     * () → the brain's QUICK ACTIONS list as prompt text ('' = none known), read for every judge call (spec L-020; the
+     * web engine's QuickActionsFeed keeps it fresh). The judge names one in its verdict when it does the whole command.
+     */
+    this.quickActions = quickActions
     /** (heard, said, lang): a line for Nandi that Haiku answered itself, for Nandi's memory (spec L-008). */
     this.onExchange = () => {}
     this.lastIgnored = null
@@ -770,7 +776,17 @@ export class Conductor {
       canSleep: this.sleeper != null,
       ownerName: this.ownerName(),
       earlier: this.earlier,
+      quickActions: this.quickText(),
     })
+  }
+
+  /** The brain's quick-actions text for the judge: '' when none is known, or when the getter fails (never a lost line). */
+  quickText() {
+    try {
+      return String(this.quickActions() ?? '')
+    } catch {
+      return ''
+    }
   }
 
   // ── quicker turns (spec L-015) ──────────────────────────────────────
@@ -1080,8 +1096,14 @@ export class Conductor {
     rec.command = v.command
     const risky = v.risk !== 'low' || this.rules.isRisky(v.command)    // missing = held, to be safe
     rec.risk = risky ? 'high' : 'low'
+    // spec L-020: the judge's pick of a listed quick action rides to the brain only on a low-risk quick_command. A risky
+    // verdict or a pack risky word drops it even when the judge filled one; a question or a correction never carries
+    // one. The brain checks the pick again (the row, the arguments, the device, his hard rules) before it runs it by rule.
+    const quick = !risky && v.kind === 'quick_command' && v.action != null && v.action.tool
+      ? { tool: v.action.tool, device: v.action.device || '', args: v.action.args || {}, confidence: v.confidence } : null
+    rec.quick = quick ? quick.tool : ''
     const task = tl.add(v.command, text, v.lang, { lineId: rec.id, holdS: risky ? this.t.holdS : this.t.holdLowS,
-      heardAt: line ? line.ended : 0 })
+      heardAt: line ? line.ended : 0, quick })
     // the ack (spec L-006): never while you talk; a risky one always (it names what will happen; with no words
     // from the judge it is simply held); a low-risk one only for the first command of a burst, and never the
     // same words as a line just said. spec L-019: a low-risk one with no words gets a clips.ok line (LiveClips

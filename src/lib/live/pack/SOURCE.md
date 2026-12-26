@@ -92,6 +92,21 @@ Version history:
   plays it yet). `brain.report_verbatim_max_words` 15 → 12: a brain line of 13 words or more goes through the
   report call. Not in the pack: a judge client that declares `takesLine` gets the judged words in the request
   options (Chetana's brain look-alike hands them to the brain, which prepares his memory meanwhile).
+- **17** (2026-12-26): Chetana picks the quick action (spec L-020). The brain keeps a short list of one-step device
+  commands it runs at once, by rule, without a model call (its quick road: open an app, the volume, media, a timer, a
+  light). The brain-mode verdict gains `action` (`brain.verdict_schema` and `sleep.brain_verdict_schema`, both required):
+  null, or `{tool, device, args}` with `tool` exactly as listed (`domain.tool`), `device` one of pc | phone | tab | home and
+  `args` as `[{name, value}]` text pairs (structured outputs allow no free-form object). Both brain prompts get the field
+  text ("7. action": only when kind is quick_command, risk is low and exactly ONE listed action does the WHOLE command
+  with every required argument in his words; otherwise null) and two examples (a PC volume line with the action filled,
+  a two-part "shut down the PC and lights off" with null); the brain-connected examples carry `"action":null`. The list
+  itself is NOT in the pack: it changes, and the system text is cached, so the judge reads it in its user context
+  (`quick_actions:` before `recent:`, `JudgeContext.quickActions`), fetched from the brain's `GET /api/live/quick-actions`
+  with the login token at each Live start, every 5 min and at a new sign-in (`quickActions.js`, `QuickActionsFeed`; the
+  web engine gets the brain's http base as `brain.httpUrl`). A low-risk quick_command carries the pick to the brain as
+  `quick {tool, device, args, confidence}` in the query frame (`task.quick`, `ChatProtocol.query`); a risky verdict, a
+  pack risky word, a question or a correction never does. The brain re-checks everything and runs it by rule ("Done." /
+  "हो गया।"), or goes its normal way. An older brain ignores `quick`; a brain without the route (404) leaves the list empty.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.

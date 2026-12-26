@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { NOTE_S } from '../chimes.js'
 import { LINE, engineRig } from './test/engineRig.js'
-import { pack, settle } from './test/fakes.js'
+import { QUICK_ACTIONS_TEXT, pack, settle } from './test/fakes.js'
 
 /** Two notes and a 50 ms tail at the voice rate: what each chime plays. */
 const CHIME = 2 * Math.trunc(NOTE_S * pack.voiceRate) + Math.trunc(0.05 * pack.voiceRate)
@@ -287,8 +287,9 @@ test('at each wake the judge gets the chat just before (spec L-005), and the nam
   await r.feed(5)
   const user = r.claude.calls[0].params.messages[0].content
   assert.ok(user.includes('\nhis_name: Ravi\n'), user)
+  // spec L-020: the brain's quick actions sit between the earlier chat and recent (the rig's brain has an http base)
   assert.ok(user.includes('earlier_in_chat (before this conversation, oldest first):\nowner: remind me to call the bank at 5\n' +
-    'nandi: Done, reminder set for 5 PM.\nrecent:'), user)
+    `nandi: Done, reminder set for 5 PM.\nquick_actions:\n${QUICK_ACTIONS_TEXT}\nrecent:`), user)
   assert.deepEqual(r.errors, [])
 })
 

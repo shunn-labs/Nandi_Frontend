@@ -7,8 +7,8 @@ import { LiveMeter } from '../meter.js'
 import { LiveStore } from '../store.js'
 import { MemoryClipStore } from '../voice.js'
 import { IDLE_PUMP_MS, LOCK_NAME, LiveEngine, MAX_BACKLOG, acquireLock, testKeys } from './engine.js'
-import { BRAIN_URL, LINE, engineRig } from './test/engineRig.js'
-import { FakeClaude, FakeLocks, FakeNet, FakeSpeaker, MemoryStorage, frame, pack, settle } from './test/fakes.js'
+import { BRAIN_HTTP_URL, BRAIN_URL, LINE, engineRig } from './test/engineRig.js'
+import { FakeClaude, FakeLocks, FakeNet, FakeSpeaker, MemoryStorage, QUICK_ACTIONS_TEXT, frame, pack, settle } from './test/fakes.js'
 
 const SCRIBE_BASE = ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, true, pack.micRate)
 const LIVE_ON = "Live is on (scribe_v3_live · eleven_v4_turbo · claude-haiku-5-5). Say “Nandi …”; commands go to Nandi's brain."
@@ -548,4 +548,118 @@ test('the voice door: the panel is told when he can answer cards by voice (a bra
   await old.engine.start()
   await settle()
   assert.equal(old.state.door, false)
+})
+
+// ── spec L-020: the brain's quick actions, and the judge's pick ─────────
+test('the brain\'s quick actions: fetched with the login at start, on the timer and at a new sign-in; in the judge\'s context; the pick rides to the brain (L-020)', async () => {
+  const r = engineRig()
+  assert.deepEqual(await r.engine.start(), { ok: true })
+  await settle()
+  assert.deepEqual(r.net.quickCalls, [{ url: `${BRAIN_HTTP_URL}/api/live/quick-actions`, auth: 'Bearer jwt-test' }], 'one GET at start, with the login')
+  assert.deepEqual([r.engine.quickFeed.text, r.engine.quickFeed.count, r.engine.quickFeed.version], [QUICK_ACTIONS_TEXT, 1, 'abc123def456'])
+  assert.equal(r.engine.quickFeed.running, true)
+
+  // the judge sees the list in its USER context (the cached system text is the pack's), and its pick rides to the brain as `quick`
+  const line = 'Nandi, PC ka volume 30 kar do.'
+  r.verdicts.set(line, { to: 'nandi', kind: 'quick_command', confidence: 0.95, say: '', command: 'Set the PC volume to 30', lang: 'hi', risk: 'low',
+    action: { tool: 'ubuntu_control.set_volume', device: 'pc', args: [{ name: 'percent', value: '30' }] } })
+  await r.say(line)
+  await r.feed(5)
+  assert.deepEqual(r.errors, [])
+  const user = r.claude.calls[0].params.messages[0].content
+  assert.ok(user.includes(`\nbrain: connected\ntasks: none\nquick_actions:\n${QUICK_ACTIONS_TEXT}\nrecent:\n`), user)
+  assert.equal(r.claude.calls[0].params.system[0].text, pack.brain.system)
+  const q = r.net.brainSockets[0].sent.find(m => m.query)
+  assert.deepEqual(q.quick, { tool: 'ubuntu_control.set_volume', device: 'pc', args: { percent: '30' }, confidence: 0.95 })
+  assert.equal(q.source, 'live')
+  assert.equal(r.state.tasks[0].status, 'done')
+
+  // the repeating timer (every 5 min in the page; the fake fires each repeat once per idle second)
+  await r.idle(1)
+  assert.equal(r.net.quickCalls.length, 2)
+  // a new sign-in: fetched at once, with the new login
+  r.token = 'jwt-2'
+  r.engine.refreshLink()
+  await settle()
+  assert.equal(r.net.quickCalls.length, 3)
+  assert.equal(r.net.quickCalls.at(-1).auth, 'Bearer jwt-2')
+  // signed out: nothing is asked, and the judge knows no quick actions
+  r.token = ''
+  r.engine.refreshLink()
+  await settle()
+  assert.equal(r.net.quickCalls.length, 3)
+  assert.equal(r.engine.quickFeed.text, '')
+  assert.equal(r.engine.session.conductor.quickText(), '')
+  // signed in again: the list is back
+  r.token = 'jwt-test'
+  r.engine.refreshLink()
+  await settle()
+  assert.equal(r.net.quickCalls.length, 4)
+  assert.equal(r.engine.quickFeed.text, QUICK_ACTIONS_TEXT)
+  // an older brain (404): no quick road, an empty list, no error
+  r.net.quickStatus = 404
+  await r.engine.quickFeed.refresh()
+  assert.equal(r.net.quickCalls.length, 5)
+  assert.deepEqual([r.engine.quickFeed.text, r.engine.quickFeed.failed], ['', '404'])
+  assert.deepEqual(r.errors, [])
+
+  // Live off: nothing is fetched while off (no judge runs); the next start fetches again; dispose leaves no timer
+  r.engine.stop()
+  assert.equal(r.engine.quickFeed.running, false)
+  await r.idle(1)
+  assert.equal(r.timers.repeats.size, 0)
+  assert.equal(r.net.quickCalls.length, 5, 'nothing while off')
+  r.net.quickStatus = 200
+  assert.deepEqual(await r.engine.start(), { ok: true })
+  await settle()
+  assert.equal(r.net.quickCalls.length, 6)
+  assert.equal(r.engine.quickFeed.text, QUICK_ACTIONS_TEXT)
+  r.engine.dispose()
+  assert.equal(r.engine.quickFeed.running, false)
+  assert.equal(r.timers.repeats.size, 0)
+})
+
+test('without the brain\'s http base there is no quick-actions feed: nothing is fetched, the judge\'s context and the frame are as before (L-020)', async () => {
+  const r = engineRig({ httpUrl: '' })
+  await r.engine.start()
+  await r.say(LINE)
+  await r.feed(5)
+  assert.equal(r.engine.quickFeed, null)
+  assert.equal(r.net.quickCalls.length, 0)
+  assert.ok(!r.claude.calls[0].params.messages[0].content.includes('quick_actions'))
+  assert.ok(!('quick' in r.net.brainSockets[0].sent.find(m => m.query)))
+  assert.deepEqual(r.errors, [])
+})
+
+test('signed out at start: no quick-actions call until the sign-in the page timer reads (L-020)', async () => {
+  const r = engineRig({ token: '' })
+  await r.engine.start()
+  await settle()
+  assert.equal(r.net.quickCalls.length, 0)
+  assert.equal(r.engine.quickFeed.text, '')
+  r.token = 'jwt-test'
+  await r.idle(1)                                                // the page timer reads the sign-in
+  await settle()
+  assert.equal(r.net.quickCalls.length, 1, 'one GET, with the new login (the timer and the sign-in share it)')
+  assert.equal(r.net.quickCalls[0].auth, 'Bearer jwt-test')
+  assert.equal(r.engine.quickFeed.text, QUICK_ACTIONS_TEXT)
+})
+
+test('a risky verdict\'s pick never reaches the brain, and a verdict without one sends no key (L-020)', async () => {
+  const r = engineRig()
+  await r.engine.start()
+  const risky = 'Nandi, Papa ko call karo.'
+  r.verdicts.set(risky, { to: 'nandi', kind: 'quick_command', confidence: 0.95, say: 'Papa ko call karta hoon.', command: 'Call Papa', lang: 'hi', risk: 'low',
+    action: { tool: 'android.place_call', device: 'phone', args: [{ name: 'name', value: 'Papa' }] } })   // the judge said low; "call" is a pack risky word
+  await r.say(risky)
+  await r.feed(8)
+  const frames = r.net.brainSockets.flatMap(s => s.sent).filter(m => m.query)
+  assert.equal(frames.length, 1)
+  assert.ok(!('quick' in frames[0]), 'held, and no pick')
+  await r.say(LINE)                                              // no action in the verdict
+  await r.feed(8)
+  const all = r.net.brainSockets.flatMap(s => s.sent).filter(m => m.query)
+  assert.equal(all.length, 2)
+  assert.ok(!('quick' in all[1]))
+  assert.deepEqual(r.errors, [])
 })

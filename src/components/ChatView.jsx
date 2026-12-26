@@ -67,7 +67,7 @@ import {
 import { stripEmotionTag } from '../lib/emotionTag.js'
 import { micStreamId, publishMic } from '../lib/audioStreams.js'
 import { getClientId, getDeviceName } from '../lib/clientId.js'
-import { CHAT_WS } from '../lib/endpoints.js'
+import { API_BASE, CHAT_WS } from '../lib/endpoints.js'
 import {
   isDesktop, desktop, desktopContract, appInFront, onDesktopCommand, reportDesktopState, canOpenDesktopSettings, openDesktopSettings,
   canPopup,
@@ -342,6 +342,7 @@ export default function ChatView({ onLogout }) {
       brain: {
         getToken: () => localStorage.getItem('user_token') || '',     // read for every task
         url: CHAT_WS, clientId: getClientId(), deviceName: getDeviceName(),
+        httpUrl: API_BASE,                                             // GET /api/live/quick-actions: the brain's quick road list for the judge (L-020)
         recentChat: n => loadRecentLines(n),                           // at each wake: what was just said in chat
       },
     })

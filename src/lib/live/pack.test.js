@@ -242,3 +242,49 @@ test('pack_v16_early_judge_short_acks_and_job_started', () => {
   }
   assert.equal(pack.brain.reportVerbatimMaxWords, 12)
 })
+
+test('pack_v17_chetana_picks_the_quick_action', () => {
+  assert.ok(pack.version >= 17)
+  // spec L-020: `action` in BOTH brain verdict schemas (the web and Chetana judge with the sleep one), required, null or a closed
+  // object; args as name/value text pairs (structured outputs: every object closed, no free-form object, no `nullable`)
+  for (const [name, schema] of Object.entries({ brain: pack.brain.verdictSchema, sleepBrain: pack.sleep.brainVerdictSchema })) {
+    const a = schema.properties.action
+    assert.ok(a, `${name}: action`)
+    assert.ok(schema.required.includes('action'), `${name}: required`)
+    assert.deepEqual(a.anyOf.map(x => x.type), ['null', 'object'], name)
+    const o = a.anyOf[1]
+    assert.equal(o.additionalProperties, false, name)
+    assert.deepEqual(o.required, ['tool', 'device', 'args'], name)
+    assert.equal(o.properties.tool.type, 'string')
+    assert.deepEqual(o.properties.device.enum, ['pc', 'phone', 'tab', 'home'], name)
+    assert.equal(o.properties.args.type, 'array')
+    const pair = o.properties.args.items
+    assert.equal(pair.additionalProperties, false, name)
+    assert.deepEqual(pair.required, ['name', 'value'], name)
+    assert.deepEqual([pair.properties.name.type, pair.properties.value.type], ['string', 'string'], `${name}: text pairs`)
+    assert.ok(!JSON.stringify(schema).includes('nullable'), `${name}: no nullable (a 400)`)
+    assert.ok(schema.required.includes('risk') && schema.additionalProperties === false, `${name}: the rest as in v4`)
+  }
+  for (const schema of [pack.judge.verdictSchema, pack.sleep.verdictSchema]) assert.ok(!('action' in schema.properties), 'no brain: no action')
+  for (const [name, system] of Object.entries({ brain: pack.brain.system, sleepBrain: pack.sleep.brainSystem })) {
+    assert.ok(system.includes('7. action — the user context may hold a QUICK ACTIONS list'), `${name}: the field text`)
+    assert.ok(system.includes('Fill action only when kind is quick_command, risk is low, and exactly ONE listed action does the WHOLE command'), name)
+    assert.ok(system.includes('Otherwise null: two actions, a vague target, a missing argument, anything not listed, a question that is not a listed read.'), name)
+    assert.ok(system.includes('quick_actions'), `${name}: the examples show the context key`)
+    assert.ok(system.includes('"action":{"tool":"ubuntu_control.set_volume","device":"pc","args":[{"name":"percent","value":"30"}]}'), `${name}: the filled example`)
+    assert.ok(system.includes('NEW LINE: "Nandi, shut down the PC and lights off"'), `${name}: the two-part example`)
+    assert.equal((system.match(/"action":null/g) || []).length, 7, `${name}: every brain-connected example carries action`)
+    assert.ok(!system.includes('QUICK ACTIONS (one per line'), `${name}: the list itself is not in the cached system text`)
+  }
+  for (const system of [pack.judge.system, pack.sleep.system]) assert.ok(!system.includes('7. action') && !system.includes('"action"'), 'no brain: no action field')
+  // the brain's quick road keeps a copy of this list (claude_engine/quickroad.py RISKY_WORDS, "pack v15"): a change here must follow there
+  assert.equal(pack.words.risky.length, 40)
+  // an older pack without the field still loads (the core reads action leniently; the judge simply never fills it)
+  const old = JSON.parse(packText)
+  for (const schema of [old.brain.verdict_schema, old.sleep.brain_verdict_schema]) {
+    delete schema.properties.action
+    schema.required = schema.required.filter(k => k !== 'action')
+  }
+  const p = parsePack(old)
+  assert.ok(!('action' in p.brain.verdictSchema.properties) && !('action' in p.sleep.brainVerdictSchema.properties))
+})
