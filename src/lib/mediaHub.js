@@ -9,6 +9,7 @@
 //  sees the camera's real resolution and frame rate, with WebRTC's congestion
 //  control (a weak link lowers the bitrate instead of freezing). Annotated
 //  views (<camera>_<task>) are streams the GPU backend publishes to the hub.
+//  A camera can carry its microphone along: one stream, picture and sound together.
 //
 //  The hub is two relays: one on the PC at home, one on the server. The vision
 //  server picks one for each call (mediaRoute.js has this side of it).
@@ -33,6 +34,11 @@ const STALL_MS = 5000                 // no video for this long -> reconnect
 // A connection that isn't up after this never comes up. In the house it takes a
 // fraction of a second; outside it may have to go through Cloudflare's relay first.
 const CONNECT_TIMEOUT_MS = { home: 5000, server: 10000 }
+// With sound, the browser keeps each picture at least this long. A sound needs about
+// that long to be played, so the two fit from the start; without it the browser gets
+// there by itself, but takes ten seconds.
+const WITH_SOUND_MS = 60
+const SOUND_BITRATE = 48000
 const MEDIA_KEY_STORAGE = 'nandi_media_key'
 
 const routes = createRouteMemory()
@@ -178,10 +184,12 @@ function hangUp(location, pc) {
 /**
  * Publish this device's camera to the hub as `streamId`.
  * Same shape as startFrameProducer: getStream, getFacingMode, switchCamera,
- * onStreamChange, close, getStats.
+ * onStreamChange, close, getStats. On top of that the microphone: `sound` starts with
+ * it, setSound(on) adds or removes it later, hasSound() tells; onSound(on, error) is
+ * called whenever that changes, or with the error when it could not be added.
  */
-export async function publishCamera({ streamId, facingMode = 'environment', callbacks = {} } = {}) {
-  const { onState, onLog } = callbacks
+export async function publishCamera({ streamId, facingMode = 'environment', sound = false, callbacks = {} } = {}) {
+  const { onState, onLog, onSound } = callbacks
   const log = (text, type = 'info') => onLog?.(text, type)
   const cfg = await getMediaConfig()
   if (!cfg.usable || !cfg.whip) throw new Error('the media hub is not available')
@@ -196,6 +204,7 @@ export async function publishCamera({ streamId, facingMode = 'environment', call
   let attempts = 0
   let reconnectTimer = null
   let route = routes.likely(cfg.route)
+  let mic = null                                // the microphone's track while it goes along
   const streamListeners = []
 
   const VIDEO = cameraWish(route)
@@ -208,6 +217,16 @@ export async function publishCamera({ streamId, facingMode = 'environment', call
 
   async function acquire(mode) {
     return tune(await openCamera(mode, VIDEO))
+  }
+
+  /** Sanjay takes sound only from its owner's devices: a stream with sound is a microphone. */
+  async function openMicrophone() {
+    if ((await getMediaConfig(true)).sound !== true) throw new Error('Sanjay takes no sound from this login')
+    const s = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false })
+    const track = s.getAudioTracks()[0]
+    track.addEventListener('ended', () => { if (mic === track) setSound(false) })     // unplugged, or access withdrawn
+    return track
   }
 
   function scheduleReconnect(why) {
@@ -236,6 +255,9 @@ export async function publishCamera({ streamId, facingMode = 'environment', call
     })
     sender = tr.sender
     preferH264(tr)
+    if (mic) {
+      me.addTransceiver(mic, { direction: 'sendonly', streams: [currentStream], sendEncodings: [{ maxBitrate: SOUND_BITRATE }] })
+    }
     let up = false                              // before that, `connected` below decides
     me.addEventListener('connectionstatechange', () => {
       if (pc !== me) return
@@ -274,13 +296,42 @@ export async function publishCamera({ streamId, facingMode = 'environment', call
 
   currentStream = await acquire(currentFacing)
   log(`Got camera (${currentFacing})`, 'ok')
+  let micError = null
+  if (sound) {
+    try { mic = await openMicrophone() } catch (err) { micError = err }     // then the picture alone
+  }
   try {
     // The first attempt must work, so the caller can fall back to the
     // WebSocket producer if the hub can't be reached from this network.
     await connect(true)
   } catch (err) {
     currentStream.getTracks().forEach(t => t.stop())
+    mic?.stop()
     throw err
+  }
+  if (sound) onSound?.(!!mic, micError)
+
+  /** Adds or removes the microphone. That takes a new connection, about a second: the
+   *  relay learns what a stream carries only at its start, and "off" must really be off. */
+  async function setSound(on) {
+    if (closed || on === !!mic) return !!mic
+    let error = null
+    if (on) {
+      let track = null
+      try { track = await openMicrophone() } catch (err) { error = err }
+      if (closed || mic) { track?.stop(); return !!mic }
+      mic = track
+    } else {
+      mic.stop()
+      mic = null
+    }
+    if (!error) {
+      log(`Microphone ${on ? 'on' : 'off'}`, 'ok')
+      await connect()
+    }
+    onSound?.(!!mic, error)
+    streamListeners.forEach(cb => cb(currentStream))
+    return !!mic
   }
 
   async function use(stream) {
@@ -317,6 +368,8 @@ export async function publishCamera({ streamId, facingMode = 'environment', call
     closed = true
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
     currentStream?.getTracks().forEach(t => t.stop())     // the camera goes off right away
+    mic?.stop()
+    mic = null
     hangUp(location, pc)
     location = null
     pc = null
@@ -344,6 +397,9 @@ export async function publishCamera({ streamId, facingMode = 'environment', call
     getFacingMode: () => currentFacing,
     switchCamera,
     onStreamChange,
+    canSound: () => cfg.sound === true,
+    hasSound: () => !!mic,
+    setSound,
     close,
     getStats,
   }
@@ -353,10 +409,13 @@ export async function publishCamera({ streamId, facingMode = 'environment', call
 
 /**
  * Play `streamId` from the hub into `video`. onState: 'connecting' | 'waiting'
- * (the hub has no such stream yet — retrying) | 'live' | 'offline'.
- * Returns { close, refresh, getStats }.
+ * (the hub has no such stream yet — retrying) | 'live' | 'offline' | 'refused' (it
+ * carries sound and this login isn't its owner's). The sound comes into the same
+ * element, so the two stay together; whether it is heard is up to `video.muted`.
+ * onSound(true | false) says after every connection whether there is any; `sound:
+ * false` doesn't ask for it. Returns { close, refresh, getStats }.
  */
-export function playStream(streamId, video, { whep, onState } = {}) {
+export function playStream(streamId, video, { whep, onState, onSound, sound = true } = {}) {
   let closed = false
   let pc = null
   let location = null
@@ -390,10 +449,14 @@ export function playStream(streamId, video, { whep, onState } = {}) {
     const me = new RTCPeerConnection({ iceServers: cfg.ice_servers || [], bundlePolicy: 'max-bundle' })
     pc = me
     me.addTransceiver('video', { direction: 'recvonly' })
-    me.addTransceiver('audio', { direction: 'recvonly' })
+    if (sound) me.addTransceiver('audio', { direction: 'recvonly' })
+    const media = new MediaStream()
+    let audible = false
     me.addEventListener('track', (e) => {
-      if (pc !== me || e.track.kind !== 'video') return
-      video.srcObject = new MediaStream([e.track])
+      if (pc !== me) return
+      media.addTrack(e.track)
+      if (e.track.kind !== 'video') { audible = true; return }
+      video.srcObject = media
       video.play?.().catch(() => {})
       // No media for a while (the publisher went away): reconnect.
       e.track.addEventListener('mute', () => {
@@ -422,12 +485,18 @@ export function playStream(streamId, video, { whep, onState } = {}) {
       if (pc !== me) { hangUp(res.location, me); return }
       location = res.location
       route = res.route
+      if (audible) {
+        const r = me.getReceivers().find(x => x.track?.kind === 'video')
+        if (r && 'jitterBufferTarget' in r) r.jitterBufferTarget = WITH_SOUND_MS
+      }
+      onSound?.(audible)
       await connected(me, route)
     } catch (err) {
       if (pc !== me) return
       // 404: nobody publishes this stream (yet) — an annotated view takes a
       // second or two to start; a camera may still be connecting.
       if (err.status === 404) retry('waiting', ++attempts <= 10 ? 1000 : 3000)
+      else if (err.status === 403) retry('refused', 30000)                      // until its microphone is off
       else if (!err.status && location && routes.failed(route)) retry('connecting', 0)    // now over the server
       else retry('offline', backoff(++attempts))
     }

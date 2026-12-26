@@ -2,10 +2,13 @@ import React, { memo, useEffect, useRef, useState } from 'react'
 import { startFrameConsumer } from '../lib/visionFrames.js'
 import { playStream, resolveStream } from '../lib/mediaHub.js'
 import { quality } from '../lib/mediaRoute.js'
+import { isOwnMicrophone, soundButton } from '../lib/tileSound.js'
+import { getMyClientId } from '../lib/clientControl.js'
 import { downloadFile } from '../lib/filesApi.js'
 import AudioBox from './AudioBox.jsx'
 import FileViewer from './FileViewer.jsx'
 import { setCameraFacing } from '../lib/uiPrefs.js'
+import { IconMic, IconMicOff, IconSpeaker, IconSpeakerOff } from './Icons.jsx'
 
 /**
  * VisionBox — the picture inside a vision panel on the stage. The panel around
@@ -31,7 +34,9 @@ import { setCameraFacing } from '../lib/uiPrefs.js'
  *   ⤓  Save    — download the frame from Nandi's files (frames the brain stored)
  *   (Closing is the panel's job.)
  * The corner of a live view says how good the picture is (size, pictures per
- * second); a click adds the way it came, its bitrate, delay and loss.
+ * second); a click adds the way it came, its bitrate, delay and loss. The other
+ * corner is about sound: a live view that has some gets a speaker button, this
+ * device's own camera a microphone button (off until he presses it or asks for it).
  *
  * onAspect(boxId, width / height) reports the media's real shape once it is
  * known (and again if a stream changes resolution), so the window can take
@@ -61,6 +66,13 @@ function MediaBox({ box, onCapture, onAspect }) {
   const [resolveTick, setResolveTick] = useState(0)
   const [picture, setPicture] = useState(null)        // stream over WebRTC: mediaRoute.quality()
   const [details, setDetails] = useState(false)
+  // ── The sound that comes with a live view ──
+  const own = React.useMemo(() => box.type === 'stream' && isOwnMicrophone(box.streamId,
+    { clientId: getMyClientId(), ua: navigator.userAgent, touch: navigator.maxTouchPoints > 0 }), [box.type, box.streamId])
+  const [hasSound, setHasSound] = useState(false)     // does the stream carry any?
+  const [hear, setHear] = useState(!own)              // does he want to hear it here?
+  const [blocked, setBlocked] = useState(false)       // the browser wants a tap first
+  const [micBusy, setMicBusy] = useState(false)       // own camera: the microphone is being switched
 
   // ── Stream mode: ask the server how to play this stream id ──
   useEffect(() => {
@@ -90,8 +102,8 @@ function MediaBox({ box, onCapture, onAspect }) {
         // a typo in the box above, a camera that was never started — look
         // exactly like one that is about to come up, forever.
         setState('waiting')
-      } else if (s === 'connecting') {
-        setState('connecting')
+      } else if (s === 'connecting' || s === 'refused') {
+        setState(s)
       }
       // Still nothing after a while: ask again how to play it (the camera may
       // have come up on the other path).
@@ -104,7 +116,7 @@ function MediaBox({ box, onCapture, onAspect }) {
 
     if (transport === 'webrtc') {
       consumerRef.current = playStream(box.streamId, videoRef.current,
-        { whep: whepRef.current, onState })
+        { whep: whepRef.current, onState, sound: box.sound !== false, onSound: setHasSound })
       return () => {
         if (waitingTimer) clearTimeout(waitingTimer)
         consumerRef.current?.close()
@@ -135,7 +147,30 @@ function MediaBox({ box, onCapture, onAspect }) {
       if (waitingTimer) clearTimeout(waitingTimer)
       consumerRef.current?.close()
     }
-  }, [box.type, box.streamId, transport, resolveTick])
+  }, [box.type, box.streamId, box.sound, transport, resolveTick])
+
+  // ── Stream mode: heard or not ──
+  const playAloud = (on) => {
+    const video = videoRef.current
+    if (!video) return
+    video.muted = !on
+    if (!on) return
+    setBlocked(false)
+    video.play?.()?.catch?.((err) => {
+      if (err?.name !== 'NotAllowedError') return
+      video.muted = true                              // no sound without a tap, but always the picture
+      video.play?.().catch(() => {})
+      setBlocked(true)
+    })
+  }
+  useEffect(() => {
+    if (box.type === 'stream' && transport === 'webrtc') playAloud(hasSound && hear)
+  }, [box.type, transport, hasSound, hear]) // eslint-disable-line react-hooks/exhaustive-deps
+  const toggleSound = () => {
+    const on = blocked || !hear
+    setHear(on)
+    playAloud(on)                                     // right here in the tap: that is what the browser waits for
+  }
 
   // ── Stream mode: how good is the picture? ──
   useEffect(() => {
@@ -163,8 +198,9 @@ function MediaBox({ box, onCapture, onAspect }) {
 
       // Listen for camera-switch stream changes
       const unsubscribe = box.producer.onStreamChange((newStream) => {
-        if (videoRef.current) videoRef.current.srcObject = newStream
-        forceRender(n => n + 1) // refresh facingMode label
+        const video = videoRef.current
+        if (video && video.srcObject !== newStream) video.srcObject = newStream
+        forceRender(n => n + 1) // refresh the front / back label and the microphone button
       })
 
       return unsubscribe
@@ -239,6 +275,12 @@ function MediaBox({ box, onCapture, onAspect }) {
     }
   }
 
+  // ── The microphone that goes along with this device's camera ──
+  const toggleMicrophone = async () => {
+    setMicBusy(true)
+    try { await box.producer.setSound(!box.producer.hasSound()) } finally { setMicBusy(false) }
+  }
+
   const [saveError, setSaveError] = useState('')
   const handleSave = async () => {
     setSaveError('')
@@ -270,8 +312,12 @@ function MediaBox({ box, onCapture, onAspect }) {
     : cameraPath === 'jpeg' ? `Sent as JPEG frames (slower): ${box.producer?.fallback || 'the vision server has no media hub'}`
     : undefined
 
+  const speaker = box.type === 'stream' && transport === 'webrtc' && hasSound && state === 'live'
+    ? soundButton({ hear, blocked, own }) : null
+  const microphone = cameraPath === 'hub' && box.producer.canSound?.() ? { on: box.producer.hasSound() } : null
+
   return (
-    <div className="vbox">
+    <div className={`vbox${speaker || microphone ? ' vbox--sound' : ''}`}>
       {box.type === 'frame' ? (
         <img
           className="vbox__media"
@@ -325,11 +371,27 @@ function MediaBox({ box, onCapture, onAspect }) {
         <button className="vbox__tool" title="Attach this frame to your next message" onClick={handleCapture}>Attach</button>
       </div>
 
+      {speaker && (
+        <button type="button" className={`vbox__sound${speaker.on ? ' vbox__sound--on' : ''}`} title={speaker.title}
+          aria-pressed={speaker.on} onClick={toggleSound}>
+          {speaker.on ? <IconSpeaker size={14} /> : <IconSpeakerOff size={14} />}{speaker.text}
+        </button>
+      )}
+      {microphone && (
+        <button type="button" className={`vbox__sound${microphone.on ? ' vbox__sound--on' : ''}`} disabled={micBusy}
+          title={microphone.on ? 'Everybody who may open this camera also hears this device. Click to stop.'
+            : 'Send this device\'s sound along with the picture'}
+          aria-pressed={microphone.on} onClick={toggleMicrophone}>
+          {microphone.on ? <IconMic size={14} /> : <IconMicOff size={14} />}{microphone.on ? 'Microphone on' : 'Microphone off'}
+        </button>
+      )}
+
       {state !== 'live' && box.type === 'stream' && (
         <div className="vbox__placeholder">
           {state === 'connecting' && 'Connecting…'}
           {state === 'waiting' && 'No producer on this stream yet · waiting…'}
           {state === 'offline' && 'No frames · auto-retrying…'}
+          {state === 'refused' && 'This camera has its microphone on · only its owner can open it'}
           {state === 'failed' && 'Connection failed · retrying…'}
         </div>
       )}

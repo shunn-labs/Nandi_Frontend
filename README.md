@@ -256,6 +256,20 @@ grants both at once, so later features don't stop to ask. If the browser forgets
 explains how to make it stick. The app also skips its extra "is the mic allowed?" request once permission is
 already granted.
 
+## Live views and their sound
+
+A camera can send its microphone along: picture and sound are one stream, and both play in the same tile.
+- **Watching:** a view with sound has a speaker button in its corner. It starts on, except on the device that is
+  itself the microphone (it would whistle) and in a browser that plays no sound before a tap. "Show me the camera
+  without sound" doesn't fetch the sound at all.
+- **Sharing this device's camera:** the microphone button on the camera's own tile, "Share camera with sound" in
+  the command list, or by voice. It is off until then, and "off" really stops the microphone.
+- A stream with sound counts as a microphone: Sanjay opens it only for its owner's login. Another login sees a
+  note instead of the picture, until the microphone is off again.
+
+Where the code is: `src/lib/mediaHub.js` (sending and playing), `src/lib/tileSound.js` (when a tile starts muted
+and what its button says; tested by `npm test`), `src/components/VisionBox.jsx` (the tile).
+
 ## Hooking up your own AI
 
 Open `src/lib/aiAdapter.js` and set `USE_MOCK = false`. Replace the example with a `fetch` call to your backend (or OpenAI proxy). You’ll receive the full `history` and `attachments` metadata.
