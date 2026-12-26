@@ -11,7 +11,7 @@ import { cases, pack, packText } from './test/testRig.js'
 const rules = new LiveRules(pack.words, pack.thresholds)
 
 test('pack_reads_the_agents_numbers', () => {
-  assert.equal(pack.version, 17)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18); 11: dictation ends when he says so (2026-12-18); 12: quicker turns (2026-12-19); 13: Dak offers (2026-12-20); 14: cards asked aloud (2026-12-23); 15: three roads, day 1 — the phone and WhatsApp are not risky words by themselves, a task's own speed marks (2026-12-26); 16: early judge on stable partial words, short acks, clips.job_started, verbatim 12 (2026-12-26); 17: Chetana picks the quick action — `action` in both brain verdicts, the brain's QUICK ACTIONS list in the judge's context (2026-12-26)
+  assert.equal(pack.version, 18)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18); 11: dictation ends when he says so (2026-12-18); 12: quicker turns (2026-12-19); 13: Dak offers (2026-12-20); 14: cards asked aloud (2026-12-23); 15: three roads, day 1 — the phone and WhatsApp are not risky words by themselves, a task's own speed marks (2026-12-26); 16: early judge on stable partial words, short acks, clips.job_started, verbatim 12 (2026-12-26); 17: Chetana picks the quick action — `action` in both brain verdicts, the brain's QUICK ACTIONS list in the judge's context (2026-12-26); 18: four tasks at once — `effort` in both brain verdicts, brain.timing.max_running (2026-12-26)
   assert.equal(pack.hash.length, 12)
   assert.equal(pack.models.stt, 'scribe_v3_live')
   assert.equal(pack.models.judge, 'claude-haiku-5-5')
@@ -180,6 +180,23 @@ test('verdict_action_is_read_as_the_pack_schema_sends_it', () => {
   assert.deepEqual(Verdict.parse(`{${base},"action":{"tool":"ubuntu_control.now_playing","device":"pc"}}`).action,
     { tool: 'ubuntu_control.now_playing', device: 'pc', args: {} }, 'no args at all: an empty object')
   assert.equal(new Verdict('nandi', 'quick_command', 0.9, '', 'lights off', 'en').action, null, 'a verdict made in code has none')
+})
+
+test('verdict_effort_is_one_of_the_pack_levels_or_nothing', () => {
+  // spec L-021: the judge says how hard the brain should work, from his words; the core keeps only the pack's three levels
+  const base = '"to":"nandi","kind":"quick_command","confidence":0.9,"say":"","command":"Turn off the fan","lang":"en","risk":"low","action":null'
+  const v = Verdict.parse(`{${base},"effort":"quick"}`)
+  assert.equal(v.effort, 'quick')
+  assert.deepEqual([v.to, v.kind, v.command, v.risk, v.action, v.confidence], ['nandi', 'quick_command', 'Turn off the fan', 'low', null, 0.9], 'nothing else changes')
+  assert.equal(Verdict.parse(`{${base},"effort":"auto"}`).effort, 'auto')
+  assert.equal(Verdict.parse(`{${base},"effort":"deep"}`).effort, 'deep')
+  assert.equal(Verdict.parse(`{${base},"effort":"QUICK"}`).effort, 'quick', 'any case')
+  assert.equal(Verdict.parse(`{${base},"effort":" Deep "}`).effort, 'deep')
+  assert.equal(Verdict.parse(`{${base},"effort":"medium"}`).effort, '', 'not a level: nothing (auto)')
+  assert.equal(Verdict.parse(`{${base}}`).effort, '', 'an older pack: no field')
+  assert.equal(Verdict.parse(`{${base},"effort":null}`).effort, '')
+  assert.equal(Verdict.parse(`{${base},"effort":3}`).effort, '', 'not text')
+  assert.equal(new Verdict('nandi', 'quick_command', 0.9, '', 'lights off', 'en').effort, '', 'a verdict made in code has none')
 })
 
 test('the_judge_context_carries_the_brains_quick_actions_before_recent', () => {

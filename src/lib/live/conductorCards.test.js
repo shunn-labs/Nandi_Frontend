@@ -57,7 +57,7 @@ test('it_waits_until_nobody_talks_then_comes_before_the_results', () => runTest(
   const r = rig(s)
   const t = r.b.tl.add('Turn off the lights', 'lights off', 'en', { holdS: 0 })
   t.status = 'running'
-  r.b.tl.current = t
+  r.b.tl.running.add(t)
   r.b.tl.finish(t, 'done', { answer: 'The lights are off.' })
   r.c.onUserTalking(true)
   r.c.needsYou('Send to Rahul on WhatsApp', true, { id: 'p1', say: ASK, listen_s: 20 })

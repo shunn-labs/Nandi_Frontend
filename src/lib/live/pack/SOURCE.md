@@ -107,6 +107,17 @@ Version history:
   `quick {tool, device, args, confidence}` in the query frame (`task.quick`, `ChatProtocol.query`); a risky verdict, a
   pack risky word, a question or a correction never does. The brain re-checks everything and runs it by rule ("Done." /
   "हो गया।"), or goes its normal way. An older brain ignores `quick`; a brain without the route (404) leaves the list empty.
+- **18** (2026-12-26): four tasks at once, and how hard the brain should work (spec L-021). `brain.timing.max_running` (4):
+  the task list hands the brain up to this many tasks at the same time over the one kept connection, each task's frames
+  sorted to it by `request_id` (the brain runs up to four turns of one connection at once; an older brain still answers
+  them one after another). A task in its hold waits while others run; bare "ruko" / cancel stops every running task. An
+  older pack has no `max_running`: one at a time, as before. The brain-mode verdict gains `effort` (`brain.verdict_schema`
+  and `sleep.brain_verdict_schema`, both required): `quick` when he asks for speed (jaldi, quickly, abhi), `deep` when he
+  asks for care or calls it a big job (think deeply, achhe se socho, dhyan se, बड़ा काम), else `auto`; from his words only.
+  Both brain prompts get the rule ("8. effort", after the action rule) and two examples (a quick fan, a deep report); the
+  brain-connected examples carry `"effort":"auto"`. The task carries it to the brain in the query frame as `effort` (the
+  brain's roads: quick = low effort, few steps, no climb; deep = the long road); '' (an older pack) = auto. Not in the
+  pack: the page passes a card's `request_id` to Live, so the right one of several running tasks is marked "needs you".
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.

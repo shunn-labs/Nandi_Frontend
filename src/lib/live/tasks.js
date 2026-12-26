@@ -4,11 +4,13 @@
 //  Port of the agent's act/brain.py (via Kotlin TaskList.kt):
 //
 //    a command the judge pulled out of your words
-//       → task list ("waiting") → Nandi's brain over its chat socket, ONE task at a time
+//       → task list ("waiting") → Nandi's brain over its chat socket, up to max_running at once
 //       → done / partial / error / cancelled / unknown → the reporter tells you
 //
 //  Rules, so nothing overlaps:
-//    one at a time   the next task goes to the brain only after the brain answered the last one
+//    a few at a time the brain gets at most brain.timing.max_running tasks at the same time (spec L-021:
+//                    4; an older pack: 1, one after another as before), in the order given; a free slot
+//                    takes the next task whose hold is over, so a held one does not block the others
 //    a short hold    a risky task (it sends, calls, deletes, pays, shuts down) waits hold_s, counted
 //                    after its spoken ack: "ruko" or "cancel" right after a misheard command drops it
 //                    before anything runs. A low-risk one (lights, volume, a question) goes at once.
@@ -16,11 +18,13 @@
 //    never retried   if the link breaks after a task was sent, the task is "unknown": it may have
 //                    run. Only a task that never left (brain unreachable) is tried again, link_tries times.
 //
-//  Live off: tasks not sent yet are dropped; the one the brain is running finishes "quietly": its
-//  result goes to the screen (an answer card) and is never spoken, now or after Live is on again.
+//  Live off: tasks not sent yet are dropped; the ones the brain is running finish "quietly": their
+//  results go to the screen (an answer card) and are never spoken, now or after Live is on again.
 //
-//  The tasks share one signed-in connection while Live is awake (brainLink.js). Every status change
-//  goes on the bus ("task", for the screen) and into the store's task records.
+//  The tasks share one signed-in connection while Live is awake (brainLink.js), which sorts the
+//  brain's frames to the task they belong to by request id. Every status change goes on the bus
+//  ("task", for the screen) and into the store's task records. A card the screen shows names the
+//  task it waits on by the same id (needsYou(title, taskId)), so the right one is marked "needs you".
 //
 //  The voice door (spec L-013): his words about the work in hand ("stop the WhatsApp one", "yes,
 //  allow") go to the brain at once over the same connection (control()), with Live's own open tasks:
@@ -34,7 +38,7 @@
 // ═══════════════════════════════════════════════════════════
 
 import { cpTake, fmt0, isBlank, pyStrip } from './pyfmt.js'
-import { errMessage, isCancel } from './scheduler.js'
+import { errMessage, isCancel, launch } from './scheduler.js'
 import { Queue } from './queue.js'
 import { liveData } from './types.js'
 
@@ -124,6 +128,11 @@ export class LiveTask {
      * query frame as `quick`; the brain runs it by rule when its own checks pass, else the command goes its normal way.
      */
     this.quick = null
+    /**
+     * spec L-021: how hard the brain should work on it, from the judge's verdict: "quick" | "auto" | "deep" | '' (not
+     * said = auto). It rides in the query frame as `effort`.
+     */
+    this.effort = ''
   }
 
   get finished() {
@@ -143,12 +152,13 @@ export class LiveTask {
 }
 
 /**
- * The queue. add() puts a task in; run() is the one worker that hands them to the brain.
+ * The queue. add() puts a task in; run() is the worker that hands them to the brain, up to timing.maxRunning at once.
  * The link (brainLink.js) is { run(task, onProgress, signal) → BrainAnswer, cancel(task), check() → [ok, why] }.
+ * onError: a failure inside a task's job (a bug, never a brain error: those end the task) — the page's error log.
  */
 export class TaskList {
   constructor({ bus, store, timing, defaultHoldS, onFinished = () => {}, onNotice = () => {}, clock, scheduler,
-    timeoutS = timing.taskTimeoutS, wallMs = () => Date.now(), onEnded = () => {} }) {
+    timeoutS = timing.taskTimeoutS, wallMs = () => Date.now(), onEnded = () => {}, onError = undefined }) {
     this.bus = bus
     this.store = store
     this.timing = timing
@@ -166,7 +176,11 @@ export class TaskList {
     /** none | ok | down | refused */
     this.linkState = 'none'
     this.tasks = []
-    this.current = null
+    /** The tasks the brain is working on now (spec L-021), at most maxRunning; each runs in its own job. */
+    this.running = new Set()
+    this.maxRunning = Math.max(1, Math.trunc(timing.maxRunning || 1))
+    this.jobs = new Set()
+    this.onError = onError
     this.wake = new Queue({ conflated: true })
     this.ids = 0
     /** Cancels you asked for: nothing to report back. */
@@ -218,8 +232,11 @@ export class TaskList {
   }
 
   // ── what the conductor uses ─────────────────────────────────────────
-  /** A new command. Null when it repeats one that is still waiting or running. quick: the judge's quick-action pick (spec L-020). */
-  add(text, words, lang, { lineId = '', holdS = this.defaultHoldS, heardAt = 0, quick = null } = {}) {
+  /**
+   * A new command. Null when it repeats one that is still waiting or running. quick: the judge's quick-action pick
+   * (spec L-020); effort: the judge's effort level, quick | auto | deep | '' (spec L-021).
+   */
+  add(text, words, lang, { lineId = '', holdS = this.defaultHoldS, heardAt = 0, quick = null, effort = '' } = {}) {
     const now = this.clock()
     const key = norm(text)
     for (const t of this.tasks) {
@@ -233,6 +250,7 @@ export class TaskList {
     t.readyAt = now + holdS
     t.heardAt = heardAt
     t.quick = quick
+    t.effort = effort
     this.tasks.push(t)
     this.trim()
     this.changed(t)
@@ -286,7 +304,7 @@ export class TaskList {
     return n
   }
 
-  /** Stops the running task and drops every waiting one. Returns how many. */
+  /** Stops every running task and drops every waiting one. Returns how many. */
   async cancelAll() {
     let n = 0
     for (const t of this.tasks) {
@@ -295,12 +313,14 @@ export class TaskList {
         n++
       }
     }
-    const cur = this.current
     const l = this.link
-    if (cur != null && RUNNING.has(cur.status) && l != null) {
-      this.stoppedByYou.add(cur.id)
-      await l.cancel(cur)
-      n++
+    if (l != null) {
+      for (const t of [...this.running]) {
+        if (!RUNNING.has(t.status)) continue
+        this.stoppedByYou.add(t.id)
+        await l.cancel(t)
+        n++
+      }
     }
     return n
   }
@@ -335,8 +355,8 @@ export class TaskList {
   }
 
   /**
-   * Live off: every task not sent yet is dropped (nothing of it ran), and the one the brain is
-   * running finishes quietly (shown, never spoken). Returns how many were dropped.
+   * Live off: every task not sent yet is dropped (nothing of it ran), and the ones the brain is
+   * running finish quietly (shown, never spoken). Returns how many were dropped.
    */
   dropUnsent() {
     let n = 0
@@ -346,58 +366,98 @@ export class TaskList {
         n++
       }
     }
-    const cur = this.current
-    if (cur != null && RUNNING.has(cur.status)) cur.quiet = true
+    for (const t of this.running) if (RUNNING.has(t.status)) t.quiet = true
     return n
   }
 
-  /** The screen shows an Allow/Deny card: the running task waits for you. */
-  needsYou(title) {
-    const cur = this.current
-    if (cur != null && cur.status === 'running') {
-      cur.status = 'needs_you'
-      cur.step = cpTake(title || cur.step, 200)
-      this.changed(cur)
-      return cur
-    }
-    return null
+  /**
+   * The screen shows an Allow/Deny card: the running task it belongs to waits for you. taskId (spec L-021): the card's
+   * request id, which is the Live task's id (the page passes it on); given but not a running task of this list → null,
+   * the card is another turn's (typed on the screen, or already over); '' (an older brain's card) → the newest running task.
+   * A second card of a task already waiting for you keeps it waiting (the step takes the new title) and is that task's too.
+   */
+  needsYou(title, taskId = '') {
+    const t = this.pick(taskId, 'running') || (taskId ? this.pick(taskId, 'needs_you') : null)
+    if (t == null) return null
+    t.status = 'needs_you'
+    t.step = cpTake(title || t.step, 200)
+    this.changed(t)
+    return t
   }
 
-  /** The card was answered (or closed): the task runs on. */
-  answered() {
-    const cur = this.current
-    if (cur != null && cur.status === 'needs_you') {
-      cur.status = 'running'
-      this.changed(cur)
+  /** The card was answered (or closed): its task runs on (taskId as in needsYou; '' = the newest one waiting for you). */
+  answered(taskId = '') {
+    const t = this.pick(taskId, 'needs_you')
+    if (t == null) return
+    t.status = 'running'
+    this.changed(t)
+  }
+
+  /** The task with this id when it is in `status`; without an id the newest task in `status`; null when there is none. */
+  pick(taskId, status) {
+    if (taskId) {
+      const t = this.tasks.find(x => x.id === taskId)
+      return t != null && t.status === status ? t : null
     }
+    let found = null
+    for (const t of this.tasks) if (t.status === status) found = t
+    return found
   }
 
   // ── the worker ──────────────────────────────────────────────────────
-  /** The one worker: runs until `signal` aborts (then rejects with CancelledError). */
+  /**
+   * The worker: runs until `signal` aborts (then rejects with CancelledError, and the tasks' jobs stop with it).
+   * Whenever fewer than maxRunning tasks run, the next waiting tasks whose hold is over start, in the order given,
+   * each in its own job (spec L-021); then it waits for a change (a task added, released or finished; the link set)
+   * or, with a slot free, for the next hold to end.
+   */
   async run(signal) {
     for (;;) {
-      const task = this.tasks.find(t => t.status === 'waiting')
-      if (task == null || this.link == null || this.linkState === 'refused') {
-        await this.wake.receive(signal)
-        continue
-      }
-      const wait = task.readyAt - this.clock()
-      if (wait > 0) {                          // still in its hold: wait it out, or a change (release, cancel, add)
-        if (Number.isFinite(wait)) {
-          await this.scheduler.timeout(sig => this.wake.receive(sig), Math.max(1, Math.trunc(wait * 1000)) / 1000, signal)
-        } else {
-          await this.wake.receive(signal)
+      let slots = this.maxRunning - this.running.size
+      let nextReady = Infinity                 // the earliest hold still to end (Infinity: none, or "Okay sir" still spoken)
+      if (this.link != null && this.linkState !== 'refused') {
+        const now = this.clock()
+        for (const t of this.tasks) {
+          if (slots <= 0) break
+          if (t.status !== 'waiting') continue
+          if (t.readyAt <= now) {
+            this.start(t, signal)
+            slots--
+          } else if (t.readyAt < nextReady) {
+            nextReady = t.readyAt
+          }
         }
-        continue
       }
-      await this.doTask(task, signal)
+      if (slots > 0 && Number.isFinite(nextReady)) {   // a slot is free and a hold ends: wait it out, or a change (release, cancel, add)
+        const wait = Math.max(1, Math.trunc((nextReady - this.clock()) * 1000)) / 1000
+        await this.scheduler.timeout(sig => this.wake.receive(sig), wait, signal)
+      } else {
+        await this.wake.receive(signal)
+      }
     }
   }
 
+  /** A waiting task goes to the brain in its own job; its slot counts from now, before the job's first step. */
+  start(task, signal) {
+    this.running.add(task)
+    const job = launch(sig => this.doTask(task, sig), { signal, onError: this.onError })
+    this.jobs.add(job)
+    job.join().then(() => { this.jobs.delete(job) })
+  }
+
   async doTask(task, signal) {
-    const l = this.link
+    this.running.add(task)
+    try {
+      await this.doTaskOn(this.link, task, signal)
+    } finally {
+      this.stoppedByYou.delete(task.id)
+      this.running.delete(task)
+      this.wake.send(true)                     // its slot is free: the next waiting task starts
+    }
+  }
+
+  async doTaskOn(l, task, signal) {
     if (!l) return
-    this.current = task
     task.tries++
     task.status = 'running'
     task.step = ''
@@ -463,9 +523,6 @@ export class TaskList {
       } else {                                 // a bug here must not stop the list
         this.finish(task, 'error', { error: `${errorName(e)}: ${errMessage(e)}` })
       }
-    } finally {
-      this.stoppedByYou.delete(task.id)
-      this.current = null
     }
   }
 

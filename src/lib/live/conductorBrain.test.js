@@ -1,6 +1,6 @@
 // The agent's tests/test_conductor_brain.py, via Kotlin ConductorBrainTest.kt: the conductor in brain
-// mode. Commands become tasks for Nandi's brain (one at a time), results are told by the reporter, and
-// the stop words follow the brain-mode rules.
+// mode. Commands become tasks for Nandi's brain (up to four at once since spec L-021), results are told by
+// the reporter, and the stop words follow the brain-mode rules.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { LiveMode, PendingSave, dictationHandoff } from './conductor.js'
@@ -15,7 +15,7 @@ const make = (s, clock = new Clock(), verdicts = () => null) => makeConductor(s,
 function running(tl, text = 'send the budget PDF to Rahul on WhatsApp') {
   const t = tl.add(text, text, 'en', { holdS: 0 })
   t.status = 'running'
-  tl.current = t
+  tl.running.add(t)
   return t
 }
 
@@ -48,7 +48,7 @@ test('no_okay_sir_while_you_are_still_talking', () => runTest(async (s) => {
   assert.equal(b.tl.tasks[0].readyAt, clock.t + hold)
 }))
 
-test('a_second_command_waits_its_turn_instead_of_cancelling_the_first', () => runTest(async (s) => {
+test('a_second_command_runs_alongside_the_first', () => runTest(async (s) => {
   const clock = new Clock()
   const m = make(s, clock, verdictMap([
     ['Nandi lights off karo', v('nandi', 'quick_command', 0.95, 'Okay sir.', 'Turn off the lights')],
@@ -59,8 +59,12 @@ test('a_second_command_waits_its_turn_instead_of_cancelling_the_first', () => ru
   await m.c.handle(heard('aur Rahul ko message karo ki main late hoon'))
   await s.advanceUntilIdle()
   assert.deepEqual(b.tl.tasks.map(x => x.text), ['Turn off the lights', "Send Rahul a WhatsApp: I'm running late"])
-  assert.ok(b.tl.tasks.every(x => x.status === 'waiting'))
+  assert.ok(b.tl.tasks.every(x => x.status === 'waiting'), 'both wait for the brain (no worker runs in this rig); neither replaced the other')
   assert.equal(m.ex.cancelled, 0)
+  assert.equal(b.link.cancelled.length, 0)
+  assert.equal(b.tl.maxRunning, 4, 'spec L-021: the pack lets four run at once')
+  for (const t of b.tl.tasks) { t.status = 'running'; b.tl.running.add(t) }    // as the worker would start them (none runs in this rig)
+  assert.equal(b.tl.summary(), 'running: "Turn off the lights"; running: "Send Rahul a WhatsApp: I\'m running late"', 'the judge hears of both')
 }))
 
 test('questions_that_need_nandis_tools_go_to_the_brain', () => runTest(async (s) => {
@@ -519,4 +523,75 @@ test('the_judge_sees_the_brains_quick_actions_in_its_context', () => runTest(asy
   await m.c.handle(heard('Nandi fan chalao'))
   assert.ok(!m.judge.calls[2].render().includes('quick_actions'), 'a failing getter never loses the line')
   assert.equal(m.judge.calls.length, 3)
+}))
+
+// ── spec L-021: the judge's effort level, several tasks at once ─────────
+const ve = (command, effort, { risk = 'low', say = '' } = {}) => new Verdict('nandi', 'quick_command', 0.95, say, command, 'en', 0, {}, false, risk, null, effort)
+
+test('the_judges_effort_rides_on_the_task_and_in_the_line_record', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([
+    ['Nandi jaldi se fan off karo', ve('Turn off the fan', 'quick')],
+    ['Nandi achhe se socho aur solar panels pe report banao', ve('Make a report on solar panels', 'deep', { say: 'ठीक है।' })],
+    ['Nandi lights off', vr('', 'Turn off the lights', 'low')],                 // no effort said (an older pack)
+  ]))
+  const b = brainMode(s, m, clock)
+  for (const l of ['Nandi jaldi se fan off karo', 'Nandi achhe se socho aur solar panels pe report banao', 'Nandi lights off']) {
+    await m.c.handle(heard(l))
+    clock.advance(5)
+  }
+  await s.advanceUntilIdle()
+  assert.deepEqual(b.tl.tasks.map(t => t.effort), ['quick', 'deep', ''], 'the task carries the level; none said = nothing (the brain takes auto)')
+  assert.deepEqual(lines(m.c).map(l => l.effort), ['quick', 'deep', 'auto'], 'the Live log shows the level, auto when none was said')
+  assert.deepEqual(b.tl.tasks.map(t => t.readyAt - t.created), [0, 0, 0], 'effort changes no hold: that is risk\'s business')
+}))
+
+test('a_bare_cancel_stops_every_running_task', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap([['Nandi rehne do cancel karo sab', v('nandi', 'cancel', 0.95, '', '', 'hi')]]))
+  const b = brainMode(s, m, clock)
+  const ran = [running(b.tl, 'turn off the lights'), running(b.tl, 'make a report on solar panels'), running(b.tl, 'find the bills')]
+  const w = b.tl.add('turn off the fan', 'fan off', 'en', { holdS: 0 })
+  await m.c.handle(heard('Nandi rehne do cancel karo sab'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(b.link.cancelled, ran.map(t => t.id), 'the brain is asked to stop each running one')
+  assert.equal(w.status, 'cancelled')
+  assert.equal(last(m.voice.clips), 'cancelled')
+  // "Nandi ruko" while silent: the same, by rule
+  b.link.cancelled.length = 0
+  for (const t of ran) t.status = 'running'
+  await m.c.handle(heard('Nandi ruko'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(b.link.cancelled, ran.map(t => t.id))
+}))
+
+test('a_card_naming_its_task_marks_that_one_of_several', () => runTest(async (s) => {
+  const clock = new Clock()
+  const m = make(s, clock)
+  const b = brainMode(s, m, clock)
+  const a = running(b.tl, 'open YouTube on the PC')
+  const c = running(b.tl, 'send Rahul the bill')
+  // a card frame from the brain carries the request id of its turn, which is the Live task's id (spec L-021)
+  m.c.needsYou('Allow Nandi to control the PC?', true, { id: 'p1', requestId: a.id })
+  assert.deepEqual([a.status, c.status], ['needs_you', 'running'])
+  m.c.needsYou('', false, { id: 'p1', outcome: 'accept' })
+  assert.deepEqual([a.status, c.status], ['running', 'running'])
+  // a card of another turn (typed on the screen) marks no Live task
+  m.c.needsYou('Allow?', true, { id: 'p2', requestId: 'typed-turn-7' })
+  assert.deepEqual([a.status, c.status], ['running', 'running'])
+  m.c.needsYou('', false, { id: 'p2', outcome: 'decline' })
+  // an older brain's card without an id, but with the request id the page knows: the same
+  m.c.needsYou('Send to Rahul on WhatsApp?', true, { requestId: c.id })
+  assert.deepEqual([a.status, c.status], ['running', 'needs_you'])
+  assert.deepEqual(b.rep.notes, ['I need your OK on the screen: Send to Rahul on WhatsApp?'])
+  m.c.needsYou('', false, { requestId: c.id })
+  assert.deepEqual([a.status, c.status], ['running', 'running'])
+  // two cards of one task: it runs on only when the last of them closes
+  m.c.needsYou('Allow the PC?', true, { id: 'p3', requestId: a.id })
+  m.c.needsYou('Allow the files?', true, { id: 'p4', requestId: a.id })
+  assert.equal(a.status, 'needs_you')
+  m.c.needsYou('', false, { id: 'p3', outcome: 'accept' })
+  assert.equal(a.status, 'needs_you', 'p4 is still open for it')
+  m.c.needsYou('', false, { id: 'p4', outcome: 'accept' })
+  assert.equal(a.status, 'running')
 }))

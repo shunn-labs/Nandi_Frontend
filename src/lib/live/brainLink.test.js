@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { setImmediate as nextTurn } from 'node:timers/promises'
-import { BrainLink, ChatProtocol } from './brainLink.js'
+import { BrainLink, ChatProtocol, UNREAD_FRAMES } from './brainLink.js'
 import { createScheduler } from './scheduler.js'
 import { LinkDown, LinkLost, LinkRefused, LiveTask } from './tasks.js'
 import { jsonObj } from './types.js'
@@ -252,6 +252,13 @@ test('chat_protocol_frames', () => {
   assert.deepEqual(withPick.quick, pick)
   assert.deepEqual(Object.keys(withPick), ['query', 'client_id', 'device_name', 'request_id', 'attachments', 'stream', 'speech', 'mode', 'lang', 'source', 'quick'])
   assert.ok(!('quick' in JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { voice: true, lang: 'en', stream: false, source: 'live', quick: null }))))
+  // spec L-021: the judge's effort level rides as `effort`, last; '' = no key (an older brain sees nothing new, the brain takes auto)
+  const withEffort = JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { voice: true, lang: 'en', stream: false, source: 'live', quick: pick, effort: 'quick' }))
+  assert.equal(withEffort.effort, 'quick')
+  assert.deepEqual(Object.keys(withEffort), ['query', 'client_id', 'device_name', 'request_id', 'attachments', 'stream', 'speech', 'mode', 'lang', 'source', 'quick', 'effort'])
+  assert.equal(JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { effort: 'deep' })).effort, 'deep')
+  assert.ok(!('effort' in JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { voice: true, lang: 'en', stream: false, source: 'live', effort: '' }))))
+  assert.ok(!('effort' in JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { voice: true, lang: 'en', stream: false }))))
   assert.deepEqual(JSON.parse(ChatProtocol.cancel('r')), { type: 'cancel', request_id: 'r' })
   assert.equal(ChatProtocol.parse('{"error":"Invalid or expired token"}').type, 'auth_failed')
   assert.equal(ChatProtocol.parse('{"type":"pong"}').type, 'pong')
@@ -661,4 +668,208 @@ test('door: the answer frame is read defensively', () => {
   assert.deepEqual(r.cancelLive, ['x'])
   assert.deepEqual(r.options, ['A', '2'])
   assert.equal(ChatProtocol.parse('{"type":"control_result"}').status, 'none')
+})
+
+// ── spec L-021: several tasks at once on the one connection ─────────────
+/** The held query with this request id, answered now (status ok unless said otherwise). */
+function answerOne(b, requestId, { status = 'ok', speech = 'Done.' } = {}) {
+  const i = b.held.findIndex(([o]) => o.request_id === requestId)
+  assert.ok(i >= 0, `${requestId} is held`)
+  const [[o, ws]] = b.held.splice(i, 1)
+  ws.send(JSON.stringify({ type: 'response', request_id: o.request_id, status, response: `did: ${o.query}`, speech }))
+}
+
+/** A frame from the brain on the connection of a held query (any held one: there is one connection). */
+function fromBrain(b, frame) {
+  const ws = b.held.length ? b.held[0][1] : b.socks.findLast(x => x)
+  ws.send(typeof frame === 'string' ? frame : JSON.stringify(frame))
+}
+
+test('L-021: two tasks run at once on one connection, and each gets only its own frames', async () => {
+  up()
+  const b = loggingBrain()
+  b.hold = true
+  server.enqueue(b.make())
+  const { l } = keptRig()
+  l.warm()
+  await until(() => l.sock != null)
+  const t1 = new LiveTask('live-1-1', 'lights off', 'lights off', 'en')
+  const t2 = new LiveTask('live-1-2', 'make a report', 'make a report', 'en')
+  t2.effort = 'deep'
+  const steps = { [t1.id]: [], [t2.id]: [] }
+  const r1 = l.run(t1, m => steps[t1.id].push(m))
+  const r2 = l.run(t2, m => steps[t2.id].push(m))
+  await until(() => b.held.length === 2)
+  assert.equal(server.requestCount, 1, 'both went over the one kept connection')
+  assert.deepEqual(b.of('query').map(x => [x.o.request_id, x.o.effort ?? null]), [['live-1-1', null], ['live-1-2', 'deep']], 'the effort rides with the task that has one')
+  assert.equal(l.inFlight(l.sock), 2)
+  assert.ok(t1.sentAt > 0 && t2.sentAt > 0)
+  // the brain works on both and speaks of them in a mix
+  fromBrain(b, { type: 'progress', request_id: t2.id, message: 'Reading the files' })
+  fromBrain(b, { type: 'progress', request_id: t1.id, message: 'Switching' })
+  fromBrain(b, { type: 'progress', request_id: t2.id, message: 'Writing' })
+  await settle()
+  assert.deepEqual(steps, { [t1.id]: ['Switching'], [t2.id]: ['Reading the files', 'Writing'] })
+  answerOne(b, t1.id, { speech: 'Lights are off.' })
+  const a1 = await r1
+  assert.deepEqual([a1.status, a1.speech, a1.response], ['ok', 'Lights are off.', 'did: lights off'])
+  await settle()
+  assert.equal(l.inFlight(l.sock), 1, 'the second still runs')
+  assert.ok(l.sock && l.sock.alive, 'the connection stays open for it')
+  answerOne(b, t2.id, { status: 'partial', speech: 'Half done.' })
+  const a2 = await r2
+  assert.deepEqual([a2.status, a2.speech, a2.response], ['partial', 'Half done.', 'did: make a report'])
+  assert.equal(l.inFlight(l.sock), 0)
+  assert.equal(l.waits.size, 0)
+  assert.equal(l.users, 0)
+})
+
+test('L-021: a frame for nobody reaches no task and never piles up', async () => {
+  up()
+  const b = loggingBrain()
+  b.hold = true
+  server.enqueue(b.make())
+  const { l } = keptRig()
+  l.warm()
+  await until(() => l.sock != null)
+  const t1 = new LiveTask('live-1-1', 'lights off', 'lights off', 'en')
+  const steps = []
+  const r1 = l.run(t1, m => steps.push(m))
+  await until(() => b.held.length === 1)
+  fromBrain(b, { type: 'progress', message: 'no id at all' })                       // an older brain's frame without an id
+  fromBrain(b, { type: 'progress', request_id: 'live-9-9', message: 'someone else' })   // a task this link never sent
+  fromBrain(b, { type: 'noted', request_id: 'live-note-1-1' })                         // a note's receipt
+  await settle()
+  assert.deepEqual(steps, [], 'the task saw none of them')
+  assert.equal(l.sock.events.size, 3, 'kept on the connection (nobody reads them after the sign-in)')
+  for (let i = 0; i < UNREAD_FRAMES * 2; i++) fromBrain(b, { type: 'noted', request_id: `live-note-${i}` })
+  await settle(UNREAD_FRAMES * 2 + 10)
+  assert.ok(l.sock.events.size <= UNREAD_FRAMES, `never more than ${UNREAD_FRAMES} unread: ${l.sock.events.size}`)
+  answerOne(b, t1.id)
+  assert.equal((await r1).status, 'ok', 'the task itself is untouched')
+})
+
+test('L-021: the connection drops with two tasks in flight: both are lost, neither is sent again', async () => {
+  up()
+  const b = loggingBrain()
+  b.hold = true
+  server.enqueue(b.make())
+  server.enqueue(b.make())
+  const { l } = keptRig()
+  l.warm()
+  await until(() => l.sock != null)
+  const t1 = new LiveTask('live-1-1', 'send the report to Rahul', 'send the report', 'en')
+  const t2 = new LiveTask('live-1-2', 'fan on', 'fan on', 'en')
+  const r1 = l.run(t1, () => {})
+  const r2 = l.run(t2, () => {})
+  r1.catch(() => {})
+  r2.catch(() => {})
+  await until(() => b.held.length === 2)
+  const dead = l.sock
+  b.held[0][1].close(1001, 'going away')
+  await assert.rejects(r1, (e) => { assert.ok(e instanceof LinkLost, e); assert.ok(e.message.includes('1001'), e.message); return true })
+  await assert.rejects(r2, (e) => { assert.ok(e instanceof LinkLost); return true })
+  assert.equal(l.waits.size, 0)
+  assert.notEqual(l.sock, dead, 'the dead connection is forgotten')
+  assert.deepEqual(b.of('query').map(x => x.o.request_id), ['live-1-1', 'live-1-2'], 'each was sent once')
+  b.hold = false
+  assert.equal((await l.run(task('lights off'), () => {})).status, 'ok', 'the next task opens a new connection')
+  assert.equal(server.requestCount, 2)
+})
+
+test('L-021: a cancel names the right one of several running tasks, and only that one ends', async () => {
+  up()
+  const b = loggingBrain()
+  b.hold = true
+  server.enqueue(b.make())
+  const { l } = keptRig()
+  l.warm()
+  await until(() => l.sock != null)
+  const t1 = new LiveTask('live-1-1', 'make a long report', 'report', 'en')
+  const t2 = new LiveTask('live-1-2', 'lights off', 'lights off', 'en')
+  const t3 = new LiveTask('live-1-3', 'what time is it', 'time', 'en')
+  const runs = [t1, t2, t3].map(t => l.run(t, () => {}))
+  await until(() => b.held.length === 3)
+  await l.cancel(t2)
+  await until(() => b.of('cancel').length === 1)
+  assert.equal(b.of('cancel')[0].o.request_id, t2.id)
+  b.held.splice(b.held.findIndex(([o]) => o.request_id === t2.id), 1)                // loggingBrain answered the cancel itself
+  assert.equal((await runs[1]).status, 'cancelled')
+  await settle()
+  assert.equal(l.inFlight(l.sock), 2, 'the other two still run')
+  answerOne(b, t1.id)
+  answerOne(b, t3.id)
+  assert.deepEqual((await Promise.all([runs[0], runs[2]])).map(a => a.status), ['ok', 'ok'])
+})
+
+test('L-021: a new sign-in or letting go never closes a connection with tasks in flight; it closes after the last one', async () => {
+  up()
+  const b = loggingBrain()
+  b.hold = true
+  server.enqueue(b.make())
+  server.enqueue(b.make())
+  let token = TOKEN
+  const { l, move } = keptRig({ token: () => token })
+  l.warm()
+  await until(() => l.sock != null)
+  const old = l.sock
+  const t1 = new LiveTask('live-1-1', 'make a long report', 'report', 'en')
+  const t2 = new LiveTask('live-1-2', 'find the bills', 'bills', 'en')
+  const r1 = l.run(t1, () => {})
+  const r2 = l.run(t2, () => {})
+  await until(() => b.held.length === 2)
+  token = 'renewed-token'
+  l.reset()                                                       // the page signed in again
+  assert.equal(l.sock, null)
+  assert.equal(old.ws.readyState, 1, 'the old connection stays: two tasks run on it')
+  l.tick()
+  move(0.1)
+  assert.equal(old.ws.readyState, 1, 'the ticker leaves it alone too')
+  answerOne(b, t1.id)
+  assert.equal((await r1).status, 'ok')
+  await settle()
+  assert.equal(old.ws.readyState, 1, 'one task still runs on it')
+  answerOne(b, t2.id)
+  assert.equal((await r2).status, 'ok')
+  await settle()
+  assert.equal(old.ws.readyState, 3, 'closed after its last task')
+  b.hold = false
+  assert.equal((await l.run(task('lights off'), () => {})).status, 'ok')
+  assert.deepEqual(b.of('auth').map(x => [x.n, x.o.token]), [[1, TOKEN], [2, 'renewed-token']], 'the next task signed in anew')
+  // let go (sleep / Live off) with a task in flight: closed once it ends, as before, now counted per task
+  b.hold = true
+  const t3 = new LiveTask('live-1-3', 'one more', 'one more', 'en')
+  const r3 = l.run(t3, () => {})
+  await until(() => b.held.length === 1)
+  const s2 = l.sock
+  l.keep(false)
+  await settle()
+  assert.equal(s2.ws.readyState, 1)
+  answerOne(b, t3.id)
+  assert.equal((await r3).status, 'ok')
+  await settle()
+  assert.equal(s2.ws.readyState, 3)
+})
+
+test('L-021: a connection given up for an unanswered ping ends every task on it', async () => {
+  up()
+  const b = loggingBrain()
+  b.hold = true
+  server.enqueue(b.make())
+  const { l, move } = keptRig()
+  l.warm()
+  await until(() => l.sock != null)
+  const r1 = l.run(new LiveTask('live-1-1', 'a', 'a', 'en'), () => {})
+  const r2 = l.run(new LiveTask('live-1-2', 'b', 'b', 'en'), () => {})
+  r1.catch(() => {})
+  r2.catch(() => {})
+  await until(() => b.held.length === 2)
+  b.pongs = false
+  move(20)                                                        // quiet for link_ping_s: a ping
+  await until(() => b.of('ping').length === 1)
+  move(10)                                                        // no pong in link_pong_s: given up
+  await assert.rejects(r1, LinkLost)
+  await assert.rejects(r2, LinkLost)
+  assert.equal(l.sock, null)
+  assert.equal(l.waits.size, 0)
 })

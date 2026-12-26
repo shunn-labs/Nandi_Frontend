@@ -663,3 +663,33 @@ test('a risky verdict\'s pick never reaches the brain, and a verdict without one
   assert.ok(!('quick' in all[1]))
   assert.deepEqual(r.errors, [])
 })
+
+test('two commands in a row run on the brain at once, over the one kept connection (spec L-021)', async () => {
+  const r = engineRig()
+  r.net.brainAnswer = 'hold'
+  const SECOND = 'Nandi, think deeply and make a report on solar panels.'
+  r.verdicts.set(LINE, { ...r.verdicts.get(LINE), risk: 'low' })
+  r.verdicts.set(SECOND, { to: 'nandi', kind: 'quick_command', confidence: 0.95, say: '', command: 'Make a report on solar panels', lang: 'en',
+    risk: 'low', action: null, effort: 'deep' })
+  await r.engine.start()
+  await r.say(LINE)
+  await r.feed(2.5)                                                // past merge_s: the next line is its own command
+  await r.say(SECOND)
+  await r.feed(1)
+  assert.deepEqual(r.errors, [])
+  assert.equal(r.net.held.length, 2, 'both queries are at the brain, neither waited for the other')
+  assert.equal(r.net.brainSockets.length, 1, 'over the one kept connection')
+  const [first, second] = r.net.held.map(h => h.query)
+  assert.deepEqual([first.query.split('\n')[0], second.query.split('\n')[0]], ['Turn off the lights', 'Make a report on solar panels'])
+  assert.ok(!('effort' in first), 'no level said: no key')
+  assert.equal(second.effort, 'deep', "the judge's level rides in the query frame")
+  const status = id => r.state.tasks.find(t => t.id === id).status
+  assert.deepEqual([status(first.request_id), status(second.request_id)], ['running', 'running'])
+  assert.deepEqual(r.msgs.filter(m => m.kind === 'line' && m.to === 'nandi').map(l => l.effort), ['auto', 'deep'], 'the Live log gets the level')
+  r.net.held[1].answer()                                           // the brain finishes the second first: only it ends
+  await r.feed(0.5)
+  assert.deepEqual([status(first.request_id), status(second.request_id)], ['running', 'done'])
+  r.net.held[0].answer()
+  await r.feed(0.5)
+  assert.deepEqual([status(first.request_id), status(second.request_id)], ['done', 'done'])
+})

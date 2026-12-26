@@ -156,6 +156,11 @@ export class PendingSave {
   }
 }
 
+/** The task a card waits on (spec L-021): its request id as the page passes it, or '' (an older brain, no card). */
+function cardTask(card) {
+  return card != null && typeof card === 'object' ? String(card.requestId ?? '').slice(0, 80) : ''
+}
+
 export class Conductor {
   constructor({
     voice, judge, executor, store, bus, meter, pack, scheduler,
@@ -1102,8 +1107,11 @@ export class Conductor {
     const quick = !risky && v.kind === 'quick_command' && v.action != null && v.action.tool
       ? { tool: v.action.tool, device: v.action.device || '', args: v.action.args || {}, confidence: v.confidence } : null
     rec.quick = quick ? quick.tool : ''
+    // spec L-021: how hard the brain should work, from the judge's reading of his words; '' (an older pack, a Dak action) = auto
+    const effort = v.effort || ''
+    rec.effort = effort || 'auto'
     const task = tl.add(v.command, text, v.lang, { lineId: rec.id, holdS: risky ? this.t.holdS : this.t.holdLowS,
-      heardAt: line ? line.ended : 0, quick })
+      heardAt: line ? line.ended : 0, quick, effort })
     // the ack (spec L-006): never while you talk; a risky one always (it names what will happen; with no words
     // from the judge it is simply held); a low-risk one only for the first command of a burst, and never the
     // same words as a line just said. spec L-019: a low-risk one with no words gets a clips.ok line (LiveClips
@@ -1142,6 +1150,7 @@ export class Conductor {
   /**
    * From the screen: a card that waits for him came up, or closed. With card.id (spec L-017: { id, say?, listen_s? })
    * each card counts by itself, and Nandi says only what the brain hands her (`say`); without one, as before.
+   * card.requestId (spec L-021): the task the card waits on, so with several running the right one is marked.
    */
   needsYou(title, open = true, card = null) {
     const id = card != null && typeof card === 'object' ? String(card.id ?? '').slice(0, 80) : ''
@@ -1154,10 +1163,10 @@ export class Conductor {
     const tl = this.tasks
     if (tl == null) return
     if (!open) {
-      tl.answered()
+      tl.answered(cardTask(card))
       return
     }
-    const task = tl.needsYou(title)
+    const task = tl.needsYou(title, cardTask(card))
     if (task == null) return
     if (this.reporter) this.reporter.needsYou(title, task.lang)
   }
@@ -1166,7 +1175,10 @@ export class Conductor {
   cardOpened(id, title, card) {
     if (this.cardsGone.has(id)) return                           // its question crossed its closing on the way
     const now = this.clock()
-    if (!this.cards.has(id)) this.cards.set(id, { at: now, task: this.tasks != null && this.tasks.needsYou(title) != null })
+    if (!this.cards.has(id)) {
+      const requestId = cardTask(card)
+      this.cards.set(id, { at: now, task: this.tasks != null && this.tasks.needsYou(title, requestId) != null, requestId })
+    }
     const say = String(card.say ?? '').trim().slice(0, 400)
     if (say === '') return
     const asked = Number(card.listen_s)
@@ -1189,7 +1201,10 @@ export class Conductor {
       if (over) this.voice.stop()                                // he tapped while it was being asked
     }
     if (this.cardWake != null) this.cardWake.at = this.clock()
-    if (c != null && c.task && this.tasks != null && ![...this.cards.values()].some(x => x.task)) this.tasks.answered()
+    // its task runs on, unless another open card is still that task's (spec L-021: by request id; '' = an older brain's cards)
+    if (c != null && c.task && this.tasks != null && ![...this.cards.values()].some(x => x.task && x.requestId === c.requestId)) {
+      this.tasks.answered(c.requestId)
+    }
   }
 
   /** A card's question waits to be said, or his answer to it is waited for. */
