@@ -16,7 +16,7 @@ Android app's Kotlin core (`core/live/`, itself a port of the agent's Python,
 | `ears.js` | Scribe sessions per stretch of speech (LiveEars / scribe.py) |
 | `voice.js` | LiveVoice, LiveClips, PretendExecutor (LiveVoice / voice.py, clips.py, pretend.py) |
 | `conductor.js` | modes, judge cascade, talk-over, dictation; quicker turns: the early judge and a sentence split by a pause joined (spec L-015); the brain's Dak offers (spec L-016); the judge started on a partial transcript that stays unchanged, an `ok` clip for an ack without words (spec L-019) (Conductor / modes.py) |
-| `tasks.js` | brain-mode task list (TaskList / brain.py); a task carries the judge's quick-action pick to the brain as `quick` (spec L-020) and its effort level as `effort`; up to `brain.timing.max_running` tasks run at once, each in its own job, a held one never blocking the others; a card names its task by request id (spec L-021) |
+| `tasks.js` | brain-mode task list (TaskList / brain.py); a task carries the judge's quick-action pick to the brain as `quick` (spec L-020; only a pick that covers his whole line, spec L-022) and its effort level as `effort`; up to `brain.timing.max_running` tasks run at once, each in its own job, a held one never blocking the others; a card names its task by request id (spec L-021) |
 | `quickActions.js` | the brain's quick actions (the one-step commands it runs by rule), fetched from `GET /api/live/quick-actions` with the login at start, every 5 min and at a new sign-in, for the judge's context (spec L-020) |
 | `reporter.js` | one spoken report at your pause (Reporter / report.py) |
 | `sleeper.js` | asleep / awake: the order of things at a wake and at a sleep, the wake log (Sleeper / sleep.py) |
@@ -99,7 +99,7 @@ sends, so each one can go straight into `liveReduce` in `../live.js`:
 | `sleep` | `{ asleep, reason, score?, wakes? }`: Live fell asleep (reason start / rule / asked / then / tap …) or woke (word / tap / shortcut …) |
 | `partial` | `{ text }` |
 | `said` | `{ text, how }`, how = voice / clip / error |
-| `line` | `{ id, text, lang, mode, stt_ms, to, what, source, conf?, llm_ms?, tokens?, say?, command?, risk?, quick?, effort? }`; `to: "echo"` clears the partial; `quick` names the quick action the judge picked ('' = none, spec L-020); `effort` is the judge's level for a command, quick / auto / deep (spec L-021) |
+| `line` | `{ id, text, lang, mode, stt_ms, to, what, source, conf?, llm_ms?, tokens?, say?, command?, risk?, quick?, effort? }`; `to: "echo"` clears the partial; `quick` names the quick action that went to the brain ('' = none, spec L-020 and L-022); `effort` is the judge's level for a command, quick / auto / deep (spec L-021) |
 | `task` | `{ id, text, words, status, step, answer, shown, error, told }` |
 | `link` | `{ state, why }`, state = none / ok / down / refused |
 | `door` | `{ on }`: he can answer cards by voice here — the brain has the voice door and this Live has voice ID (spec L-013; sent by `web/engine.js`, also in `hello_ok.door`) |

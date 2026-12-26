@@ -114,7 +114,7 @@ export class HeardLine {
 
 /** The judge's answer for one line: who it was for, what kind, the reply. */
 export class Verdict {
-  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false, risk = '', action = null, effort = '') {
+  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false, risk = '', action = null, effort = '', covers = '') {
     this.to = to
     this.kind = kind
     this.confidence = confidence
@@ -139,6 +139,12 @@ export class Verdict {
      * in the query frame as `effort` (the brain's roads: quick = low effort and few steps, deep = the long road).
      */
     this.effort = effort
+    /**
+     * v19, brain mode (spec L-022): the judge's second look at its own `action`, written after it: "all" (this one action
+     * does everything the line says, nothing guessed), "part" or "none"; '' = not said (an older pack). A pick rides to
+     * the brain only on "all" or ''.
+     */
+    this.covers = covers
   }
 
   /** The judge's JSON (agent: judge.py), or null when it isn't a JSON object. */
@@ -149,7 +155,7 @@ export class Verdict {
     const c = d.confidence
     const primitive = c !== undefined && (c === null || typeof c !== 'object')
     return new Verdict(s('to', 'unclear'), s('kind', 'none'), primitive ? num(d, 'confidence') : 0,
-      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep), s('risk', ''), action(d.action), effort(d.effort))
+      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep), s('risk', ''), action(d.action), effort(d.effort), covers(d.covers))
   }
 }
 
@@ -160,6 +166,13 @@ export const EFFORTS = new Set(['quick', 'auto', 'deep'])
 function effort(v) {
   const e = typeof v === 'string' ? v.trim().toLowerCase() : ''
   return EFFORTS.has(e) ? e : ''
+}
+
+/** The judge's `covers` (spec L-022): 'all', 'none', '' when the pack is older; any other word counts as 'part' (no pick). */
+function covers(v) {
+  if (v == null) return ''
+  const c = typeof v === 'string' ? v.trim().toLowerCase() : ''
+  return c === 'all' || c === 'none' ? c : 'part'
 }
 
 /**

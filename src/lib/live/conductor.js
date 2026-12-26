@@ -1104,7 +1104,10 @@ export class Conductor {
     // spec L-020: the judge's pick of a listed quick action rides to the brain only on a low-risk quick_command. A risky
     // verdict or a pack risky word drops it even when the judge filled one; a question or a correction never carries
     // one. The brain checks the pick again (the row, the arguments, the device, his hard rules) before it runs it by rule.
-    const quick = !risky && v.kind === 'quick_command' && v.action != null && v.action.tool
+    // spec L-022: only the judge knows whether the action does his WHOLE line, so it says so itself (`covers`); a pick that
+    // does a part of it is dropped, and the full brain does the command. '' = an older pack without the field, as before.
+    const whole = !v.covers || v.covers === 'all'
+    const quick = !risky && whole && v.kind === 'quick_command' && v.action != null && v.action.tool
       ? { tool: v.action.tool, device: v.action.device || '', args: v.action.args || {}, confidence: v.confidence } : null
     rec.quick = quick ? quick.tool : ''
     // spec L-021: how hard the brain should work, from the judge's reading of his words; '' (an older pack, a Dak action) = auto
