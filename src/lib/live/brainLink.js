@@ -16,8 +16,15 @@
 //    keep(false) at sleep / Live off → closed once no task runs on it
 //
 //  Not kept (the default, and a test build): one short connection per task, as before.
-//  The brain runs the queries of one socket one at a time, in order (api/chat.py),
-//  and the task list sends one at a time anyway.
+//
+//  Several tasks at once (spec L-021): the task list hands the brain up to
+//  brain.timing.max_running tasks at the same time, all over the one connection. The
+//  brain runs up to four turns of one connection at once (api/chat.py,
+//  NANDI_PARALLEL_TURNS; an older brain answers them one after another). Every frame
+//  the brain sends carries the request_id of its turn, so the link sorts each frame to
+//  the task waiting for it (`waits`, the same pattern as the voice door's
+//  controlWaits); a frame for nobody (a note's receipt, a late answer) is dropped.
+//  The connection counts as busy while any task is in flight on it.
 //
 //  The brain keeps one conversation per person, so a later task still knows
 //  what an earlier one did; `stream` is off, so the whole answer comes in the
@@ -43,11 +50,12 @@ import { arr, asText, bool, jsonObj, str } from './types.js'
 
 // ── the protocol (Nandi_Brain_Server api/chat.py) ───────────────────────
 //   → {"type":"auth","token"}                ← {"status":"authenticated","features":["speech"]}
-//   → {"query", client_id, device_name, request_id, attachments, stream, speech, mode, lang, source?, quick?}
-//   ← progress / delta / speech_delta … then response
+//   → {"query", client_id, device_name, request_id, attachments, stream, speech, mode, lang, source?, quick?, effort?}
+//   ← progress / delta / speech_delta … then response, each with the query's request_id
 //     (quick, spec L-020: {tool, device, args, confidence}, Chetana's pick of one of the brain's listed quick
 //     actions; the brain tries its quick road first and goes its normal way when a check fails; an older brain
-//     ignores the key)
+//     ignores the key. effort, spec L-021: "quick" | "auto" | "deep", how hard the brain should work, from his
+//     words; the brain's roads: quick = low effort and few steps, deep = the long road; absent = auto)
 //   → {"type":"cancel","request_id"} · {"type":"ping"} ← {"type":"pong"}
 //   → {"type":"note","request_id","source":"live",client_id,device_name,"lines":[{who,text,lang}]}
 //                                             ← {"type":"noted"} | {"type":"note_error","error"}
@@ -78,11 +86,14 @@ export const ChatProtocol = {
    * L-015): the brain writes the spoken part as Live's short report (one sentence, at most 12 words); an
    * older brain ignores it. quick (spec L-020): { tool, device, args, confidence }, Chetana's pick of a listed
    * quick action; the brain tries its quick road first. Null = no key (an older brain never sees one either).
+   * effort (spec L-021): "quick" | "auto" | "deep" from the judge's verdict; '' = no key (the brain takes auto).
    */
-  query(text, clientId, deviceName, requestId, { attachments = [], voice = false, lang = '', stream = true, source = '', quick = null } = {}) {
+  query(text, clientId, deviceName, requestId, { attachments = [], voice = false, lang = '', stream = true, source = '', quick = null,
+    effort = '' } = {}) {
     return JSON.stringify({
       query: text, client_id: clientId, device_name: deviceName, request_id: requestId,
       attachments, stream, speech: true, mode: voice ? 'voice' : '', lang, ...(source ? { source } : {}), ...(quick ? { quick } : {}),
+      ...(effort ? { effort } : {}),
     })
   },
 
@@ -181,6 +192,11 @@ export const REFUSED = 'the brain refused the sign-in (sign in again in the app)
 export const REFUSED_CODES = new Set([1008, 4401, 4403])
 
 const OPEN = 1
+/**
+ * Frames for nobody kept on a socket's own queue (after the sign-in a task reads only its own frames, by
+ * request id, so this queue has no reader any more): never more than this many, so it cannot grow without bound.
+ */
+export const UNREAD_FRAMES = 64
 
 /** A socket and everything it delivered, in order: open | text | closed | failed. */
 class Socket {
@@ -279,8 +295,11 @@ export class BrainLink {
     this.pongS = pongS
     this.freshS = freshS
     this.checkS = checkS
-    /** The socket of the task running now (for cancel). */
-    this.current = null
+    /**
+     * The tasks in flight (spec L-021): request id → { queue, sock }. Each task reads its own frames from its
+     * queue; a socket with an entry here is busy (inFlight), and a cancel goes to the socket the task was sent on.
+     */
+    this.waits = new Map()
     /** Keep the connection between tasks (Live awake). */
     this.keeping = false
     /** The kept, signed-in connection, and the sign-in under way (shared by whoever needs it). */
@@ -328,19 +347,49 @@ export class BrainLink {
           return
         }
       }
-      events.send({ type: 'text', text: ev.data })
+      const w = this.waitFor(ev.data)                                // a task's frame: to that task alone (spec L-021)
+      if (w) {
+        w.queue.send({ type: 'text', text: ev.data })
+        return
+      }
+      if (events.size >= UNREAD_FRAMES) events.clear()               // for nobody (a note's receipt, a late answer): kept
+      events.send({ type: 'text', text: ev.data })                   // a little for a reader, never without bound
     }
     ws.onclose = (ev) => {
       sock.wakeHeard()
-      events.send({ type: 'closed', code: ev && ev.code, reason: (ev && ev.reason) || '' })   // the brain's code says why
+      const closed = { type: 'closed', code: ev && ev.code, reason: (ev && ev.reason) || '' }   // the brain's code says why
+      events.send(closed)
       events.close()
+      this.lostAll(sock, closed)
     }
     ws.onerror = (ev) => {
       const why = (ev && (ev.message || (ev.error && ev.error.message))) || 'connection failed'
-      events.send({ type: 'failed', why })
+      const failed = { type: 'failed', why }
+      events.send(failed)
       events.close()
+      this.lostAll(sock, failed)
     }
     return sock
+  }
+
+  /** The task waiting for this frame (by its request_id), or null: no id, or nobody waits for it. */
+  waitFor(text) {
+    if (!this.waits.size || !text.includes('"request_id"')) return null
+    const o = jsonObj(text)
+    const id = o ? str(o, 'request_id') : ''
+    return (id && this.waits.get(id)) || null
+  }
+
+  /** The socket is gone: every task in flight on it hears so (and ends LinkLost, as it did when it read the socket itself). */
+  lostAll(sock, ev) {
+    for (const w of this.waits.values()) if (w.sock === sock) w.queue.send(ev)
+  }
+
+  /** How many tasks are in flight on this socket (spec L-021); 0 = idle, free to close or give up. */
+  inFlight(sock) {
+    let n = 0
+    for (const w of this.waits.values()) if (w.sock === sock) n++
+    return n
   }
 
   /** Connects and signs in. Rejects with LinkDown / LinkRefused; nothing has been asked yet. */
@@ -400,8 +449,8 @@ export class BrainLink {
     this.gen++
     const s = this.sock
     this.sock = null
-    if (s && this.current !== s) s.close()
-    else if (s) s.dead = true                                      // closed when its task ends
+    if (s && this.inFlight(s) === 0) s.close()
+    else if (s) s.dead = true                                      // closed when its last task ends
   }
 
   /** The connection to use now: the kept one, or a new one. Rejects with LinkDown / LinkRefused. */
@@ -465,6 +514,7 @@ export class BrainLink {
   forget(s) {
     if (this.sock === s) this.sock = null
     s.cancel()
+    this.lostAll(s, { type: 'closed', code: 0, reason: 'the link was given up' })   // a task on it ends "unknown"
   }
 
   /**
@@ -475,7 +525,7 @@ export class BrainLink {
     const s = this.sock
     if (!s) return
     if (!s.alive) {
-      if (this.current !== s) this.forget(s)
+      if (this.inFlight(s) === 0) this.forget(s)
       return
     }
     const now = this.clock()
@@ -486,33 +536,35 @@ export class BrainLink {
     if (now - Math.max(s.lastRecv, s.lastSent) >= this.pingS && s.send(ChatProtocol.PING, now)) s.pingAt = now
   }
 
-  /** One task: resolves with its BrainAnswer; onProgress(message) for the brain's progress lines. */
+  /**
+   * One task: resolves with its BrainAnswer; onProgress(message) for the brain's progress lines. Several tasks may
+   * run at once on the one connection (spec L-021): each reads only the frames of its own request id, from its
+   * own queue, registered before the query goes out so no frame can slip past.
+   */
   async run(task, onProgress, signal) {
     const query = ChatProtocol.query(task.query(), this.clientId, this.deviceName, task.id,
-      { voice: true, lang: task.lang === 'en' ? 'en' : 'hi', stream: false, source: 'live', quick: task.quick })
+      { voice: true, lang: task.lang === 'en' ? 'en' : 'hi', stream: false, source: 'live', quick: task.quick, effort: task.effort || '' })
     let s = null
+    let w = null
     for (let attempt = 0; ; attempt++) {
       s = await this.acquire(signal)                             // LinkDown / LinkRefused: nothing was sent
+      w = { queue: new Queue(), sock: s }
+      this.waits.set(task.id, w)
       if (s.send(query, this.clock())) break
+      this.waits.delete(task.id)
       this.forget(s)                                             // closed meanwhile: nothing was sent
       this.done()
       if (attempt >= 1) throw new LinkDown('the brain closed the link before the task was sent')
     }
     task.sentAt = this.clock()
-    this.current = s
     try {
       for (;;) {
-        const ev = await s.next(null, signal)
-        if (ev == null) throw new LinkLost('the link closed while the brain worked')
+        const ev = await w.queue.receive(signal)
         if (ev.type === 'closed') throw new LinkLost(`the link closed while the brain worked (${ev.code} ${ev.reason})`)
         if (ev.type === 'failed') throw new LinkLost(`the link broke while the brain worked (${ev.why})`)
-        if (ev.type !== 'text') continue
-        const f = ChatProtocol.parse(ev.text)
-        if (f.type === 'progress') {
-          if (!f.requestId || f.requestId === task.id) onProgress(f.message)
-        } else if (f.type === 'response') {
-          if (!f.requestId || f.requestId === task.id) return new BrainAnswer(f.status, f.speech, f.response, f.errors)
-        }                                                        // another request's frames
+        const f = ChatProtocol.parse(ev.text)                    // its own request's frames only (connect() sorts them)
+        if (f.type === 'progress') onProgress(f.message)
+        else if (f.type === 'response') return new BrainAnswer(f.status, f.speech, f.response, f.errors)
       }
     } catch (e) {
       if (e instanceof LinkLost) this.forget(s)
@@ -521,8 +573,8 @@ export class BrainLink {
       else if (isCancel(e) && s.alive) s.send(ChatProtocol.cancel(task.id), this.clock())
       throw e
     } finally {
-      this.current = null
-      if (s.dead && this.sock !== s) s.close()
+      this.waits.delete(task.id)
+      if (s.dead && this.sock !== s && this.inFlight(s) === 0) s.close()   // let go (reset / not kept): closed after its last task
       this.done()
     }
   }
@@ -588,9 +640,11 @@ export class BrainLink {
     if (w) w.complete(f)
   }
 
-  /** Asks the brain to stop the running task (it answers that task with status "cancelled"). */
+  /** Asks the brain to stop a running task (it answers that task with status "cancelled"), on the connection it went out on. */
   async cancel(task) {
-    if (this.current) this.current.send(ChatProtocol.cancel(task.id), this.clock())
+    const w = this.waits.get(task.id)
+    const s = (w && w.sock) || this.sock
+    if (s) s.send(ChatProtocol.cancel(task.id), this.clock())
   }
 
   /** Signs in (or finds the kept connection signed in): [true, "ok"], or [false, why]. Not kept: hangs up. */
