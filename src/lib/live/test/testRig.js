@@ -186,7 +186,7 @@ export class FakeVoice {
     return true
   }
   async playPcm(text) { this.played.push(text); return true }
-  async sound() { this.played.push('chime'); return true }
+  async sound() { this.played.push('chime'); return true }        // (which one: the conductor's own `sound`, see pcMode())
 }
 
 export class FakeJudge {
@@ -322,6 +322,32 @@ export function doorMode(s, m, clock, answers) {
   b.door = new DoorLink(answers)
   b.tl.setLink(b.door)
   b.link = b.door
+  return b
+}
+
+// ── the PC agent mode (spec L-024) ──────────────────────────────────────
+
+/**
+ * Brain mode with a brain that has the PC agent mode: `link.prepared` has the half sentences it got, `sounds` the
+ * short sounds played. The worker does not run: end(task, outcome, speech) is the brain's answer to a sentence.
+ */
+export function pcMode(s, m, clock, { canPc = true, answers } = {}) {
+  const b = brainMode(s, m, clock)
+  b.link = new DoorLink(answers)
+  b.link.canControl = answers != null
+  b.link.canPc = canPc
+  b.link.prepared = []
+  b.link.prepare = async (words) => { b.link.prepared.push(words); return true }
+  b.tl.setLink(b.link)
+  b.tl.onPc = (t, outcome) => m.c.pcOutcome(t, outcome)
+  b.sounds = []
+  m.c.sound = async (kind) => { b.sounds.push(kind) }
+  b.modes = () => m.c.bus.history.filter(e => e.kind === 'pc_mode').map(e => [e.on, e.why])
+  b.end = (task, outcome, speech = '') => {
+    task.outcome = outcome
+    if (outcome === 'ignored') b.tl.forget(task)
+    else b.tl.finish(task, 'done', { answer: speech, shown: speech, notify: outcome === 'nandi' })
+  }
   return b
 }
 

@@ -95,6 +95,15 @@
 //      card_sleep_s after that is over, unless he has gone on talking to Nandi. Awake only for that, it takes
 //      no Dak offer.
 //
+//  The PC agent mode (spec L-024, pack v21, a brain with "pc_mode"): "activate my PC agent" (his voice) puts Live in
+//  a mode beside the ones above. Every sentence goes to the brain as heard, marked pc: no judge, no name, no hold, no
+//  joining, no repeat rule; the brain starts on the half sentence and acts on the final one. It answers with what
+//  became of it: "done" a sound, "no" (he refused its card) another sound, "answer" the brain's one line at once,
+//  "ignored" nothing at all, "nandi" (needs memory, the phone, sending, many steps) a soft sound when Nandi's normal
+//  road takes over, then the usual report. The rules in front stay: echo, voice, sleep, stop, cards, Dak, busy. A
+//  short line counts as his voice for the whole mode, but still approves no card by itself after follow_s. It ends by
+//  words ("close the PC agent", from anyone), the screen's button, idle_s without a sentence for it, sleep or Live off.
+//
 //  Injected (README.md): voice { speaking, overlaps, textsBetween, lastText,
 //  stop, say(text, signal), clip(key, signal) }, judge { lastError,
 //  judge(ctx, signal), tidy(lines, signal), report(facts, signal) }, executor
@@ -103,6 +112,7 @@
 // ═══════════════════════════════════════════════════════════
 
 import { cpTake, fmt0, isBlank, pyRound, roundHalfEven } from './pyfmt.js'
+import { PcMode } from './pcMode.js'
 import { Queue } from './queue.js'
 import { LiveRules } from './rules.js'
 import { CancelledError, childController, errMessage, guard, isCancel, launch, monotonicNow, throwIfCancelled } from './scheduler.js'
@@ -308,6 +318,10 @@ export class Conductor {
     // Dak (spec L-016): null in an older pack (no offers are taken)
     this.dakPack = pack.brain.dak ?? null
     this.dakQuietS = pack.brain.timing.reportQuietS
+    /** The PC agent mode (spec L-024); null in an older pack. */
+    this.pc = pack.brain.pcMode ? new PcMode(pack.brain.pcMode, this.rules) : null
+    /** async (kind, signal): plays one of Nandi's short sounds (chimes.js: ok, no, work); set by the engine. */
+    this.sound = async () => {}
     /** spec L-023: the shortest pause a result may start in. */
     this.reportGapS = pack.brain.timing.reportShortGapS
     /**
@@ -401,6 +415,7 @@ export class Conductor {
    * dictated is kept as heard; tasks already given are NOT cancelled (sleep is not "ruko").
    */
   async fallAsleep({ stopVoice = true } = {}) {
+    this.endPc('sleep', true)                                    // spec L-024: awake again is the ordinary Live
     this.releaseParked(false)                                    // a command he gave still goes (sleep is not "ruko")
     this.closeOffer()                                            // spec L-016: an offer not said yet goes back to the brain
     this.cardAsk = null                                          // spec L-017: the cards stay on the screen
@@ -530,6 +545,7 @@ export class Conductor {
       const quiet = !this.userTalking && now - Math.max(this.lastUserEnd, p.at) >= this.t.mergeWaitS
       if (quiet || now - p.at >= this.t.mergeS + this.t.mergeWaitS) this.releaseParked()
     }
+    if (this.pcOn) this.pcTick(now)                              // spec L-024: nothing said to the PC agent for long
     this.cardTick(now)                                           // spec L-017: a card's question before any result
     if (this.reporter) {                                         // brain mode: results, at your pause
       this.reporter.tick(this.userTalking, this.lastUserEnd, this.reportHold)
@@ -604,6 +620,12 @@ export class Conductor {
           return this.done(rec, 'skip', 'the wake word (the chime answered it)', 'rule')
         }
       }
+    }
+
+    if (this.pcOn && this.pc.wants(text) === 'off') {            // spec L-024: before the stop words ("stop the PC agent")
+      if (this.voice.speaking) this.hush()
+      this.endPc('asked')
+      return this.done(rec, 'nandi', 'pc agent off', 'rule')
     }
 
     const named = this.rules.hasName(text)
@@ -693,6 +715,12 @@ export class Conductor {
         return this.done(rec, 'skip', 'busy: name needed', 'rule')
       }
     }
+    const pcWants = this.pcReady ? this.pc.wants(text) : ''       // spec L-024: past the voice check: his voice only
+    if (pcWants !== '') {
+      if (pcWants === 'on') this.startPc()
+      else this.clip('pc_off')                                   // it was off already
+      return this.done(rec, 'nandi', `pc agent ${pcWants}`, 'rule')
+    }
     if (this.rules.isNotForYou(text)) {
       if (this.lastActed) this.label(this.lastActed.id, 'not_nandi', 'voice')
       this.clip('my_mistake')
@@ -713,7 +741,7 @@ export class Conductor {
     // a bare "haan" too: the brain's voice door decides (only his voice approves there)
     if (!forced && this.doorAnswerable(text, now, line) && (named || !this.cardKnown(line) || !this.nodsElsewhere(line))) {
       // spec L-017: the brain may need a second to read it; should it say "not about a card", Haiku's answer is there
-      if (this.earlyJudge == null && !stop && this.cardLine(line) && this.rules.wordCount(text) > DOOR_ALONE_WORDS) {
+      if (this.earlyJudge == null && !stop && !this.pcOn && this.cardLine(line) && this.rules.wordCount(text) > DOOR_ALONE_WORDS) {
         this.startEarly(line, named, now)
       }
       const r = await this.askDoor(text, line.lang, this.heardVoice, signal, line)
@@ -721,6 +749,8 @@ export class Conductor {
       if (r != null) forced = replaced = true
       else if (stopCard && await this.stopLine(line, rec, named, speaking, now, signal, false) === 'done') return undefined
     }
+
+    if (this.pcOn && !forced && !this.rules.isFiller(text)) return this.pcLine(line, rec)   // spec L-024: no judge
 
     // brain mode: a bare "cancel"/"ruko" while tasks are open is not skipped; the judge decides
     // (it sees the task list) whether it was meant for Nandi or for someone in the room
@@ -822,6 +852,7 @@ export class Conductor {
   mayJudgeEarly(line, named, stop, now) {
     const text = line.text
     if (stop || this.mode === LiveMode.DICTATION || this.pendingSave != null || this.pendingSleep > 0) return false
+    if (this.pcOn || (this.pcReady && this.pc.wants(text) !== '')) return false      // spec L-024
     if (this.sleeper != null && this.rules.isSleep(text)) return false
     if (this.rules.isPresence(text) || this.rules.isBusyOn(text) || this.rules.isNotForYou(text)) return false
     if (this.mode === LiveMode.BUSY && (!named || this.rules.isBusyOff(text))) return false
@@ -899,6 +930,7 @@ export class Conductor {
     if (p == null || this.earlyJudge != null || this.asleep || this.voice.speaking || this.handling > 0) return
     if (Math.round((now - p.at) * 1000) < this.t.earlyJudgeMs) return
     this.partialEarly = null
+    if (this.pcOn) return this.pcEarly(p.text)                   // spec L-024: the brain starts on it, no judge
     // the line as the final will most likely come: his words, begun when the gate heard him start
     const line = new HeardLine(p.text, '', this.userStartedAt > 0 ? this.userStartedAt : now, now, 0, null)
     const named = this.rules.hasName(p.text)
@@ -998,6 +1030,11 @@ export class Conductor {
     // for the voice door (spec L-013): a short line inherits a recent owner match; "unknown" stays
     // unknown there, so the brain approves nothing on it (Live itself acts on it, as before)
     const follows = verdict === 'short' && now - this.ownerHeardAt <= this.vid.followS
+    // spec L-024: "next tab" is too short to know the voice; in the PC agent mode it still counts as his (not for a card)
+    if (verdict === 'short' && !follows && this.pcOn) {
+      this.heardVoice = { verdict, score, via: 'voice' }
+      return 'owner'
+    }
     this.heardVoice = { verdict: follows ? 'owner' : verdict, score, via: follows ? 'follow' : 'voice' }
     if (verdict === 'owner') {
       this.ownerHeardAt = now
@@ -1320,6 +1357,112 @@ export class Conductor {
     this.spawn(() => this.sleeper('card'))
   }
 
+  // ── the PC agent mode (spec L-024) ──────────────────────────────────
+  get pcOn() {
+    return this.pc != null && this.pc.on
+  }
+
+  /** Brain mode, with a brain that has the mode, and a pack that has its words. */
+  get pcReady() {
+    return this.pc != null && this.tasks != null && this.tasks.canPc
+  }
+
+  startPc() {
+    const pc = this.pc
+    this.releaseParked(false)
+    this.dropEarly()
+    pc.usedAt = this.clock()
+    pc.prepared = ''
+    if (!pc.on) {
+      pc.on = true
+      this.tasks.prepare('')                                     // the brain looks at the windows and warms its small AI up
+      this.bus.emit('pc_mode', { on: true, why: 'asked' })
+    }
+    if (this.voice.speaking) this.voice.stop()
+    this.clip('pc_on')
+    if (this.mode === LiveMode.BUSY) this.switchMode(LiveMode.TALKING)
+    this.setHang(this.pauseMs)
+    this.openTalk()
+  }
+
+  /** The mode ends (why: asked | button | idle | sleep | off); quiet: without Nandi's line. → false when it was not on. */
+  endPc(why, quiet = false) {
+    if (!this.pcOn) return false
+    this.pc.on = false
+    if (this.mode !== LiveMode.DICTATION) this.setHang(this.pauseMs)
+    this.bus.emit('pc_mode', { on: false, why })
+    if (!quiet && !this.asleep) this.clip('pc_off')
+    return true
+  }
+
+  /** The silence that ends his sentence: a little shorter in the PC agent mode. */
+  get pauseMs() {
+    return this.pcOn ? this.pc.cfg.hangMs : this.t.hangMs
+  }
+
+  /** One sentence for the PC agent. Its record is decided when the brain says what became of it (pcOutcome). */
+  pcLine(line, rec) {
+    const pc = this.pc
+    pc.prepared = ''
+    this.meter.add('pc_agent')
+    const task = this.tasks.add(rec.text, rec.text, line.lang || 'mixed', { lineId: rec.id, holdS: 0, heardAt: line.ended, pc: true })
+    pc.lines.set(task.id, rec)
+    this.bus.emit('partial', { text: '' })                       // the screen's half sentence goes; the line comes with its outcome
+  }
+
+  /** A half sentence stayed unchanged: the brain may start on it (it acts on nothing before the whole one). */
+  pcEarly(text) {
+    const pc = this.pc
+    const key = LiveRules.norm(text)
+    if (key === pc.prepared || this.mode === LiveMode.BUSY || this.mode === LiveMode.DICTATION) return
+    if (this.rules.isFiller(text) || pc.wants(text) !== '' || this.asking || (this.sleeper != null && this.rules.isSleep(text))) return
+    pc.prepared = key
+    this.tasks.prepare(text)
+  }
+
+  /** What became of a sentence of the mode (the task list's onPc): a sound, the brain's line, or nothing. */
+  pcOutcome(task, outcome) {
+    const pc = this.pc
+    if (pc == null) return
+    if (outcome !== 'ignored') pc.usedAt = this.clock()
+    if (outcome === 'handed') return this.pcSound('work')
+    const rec = pc.take(task.id)
+    if (rec != null) {
+      const forPc = outcome !== 'ignored'
+      this.done(rec, forPc ? 'nandi' : 'person', forPc ? `pc agent: ${outcome}` : 'not for the PC', 'pc agent')
+      if (forPc) this.lastActed = rec
+      else this.lastIgnored = rec
+    }
+    if (outcome === 'done') this.pcSound('ok')
+    else if (outcome === 'no') this.pcSound('no')
+    else if (outcome === 'answer') this.pcSay(task)
+  }
+
+  pcSound(kind) {
+    if (!this.asleep) this.spawn(sig => this.sound(kind, sig))
+  }
+
+  /** The answer to a question to the PC agent: at once in the brain's words; while he talks, at his next pause. */
+  pcSay(task) {
+    const text = (task.answer || task.shown).trim()
+    if (text === '') return this.pcSound('ok')
+    if (this.asleep) return
+    this.spawn(async (sig) => {
+      const said = await this.voice.say(text, sig, { hold: () => this.userTalking })
+      if (said !== null || this.reporter == null) return
+      task.kind = 'question'                                     // an answer he asked for: never cut to "done"
+      task.told = false
+      this.reporter.add(task)
+    })
+  }
+
+  pcTick(now) {
+    const pc = this.pc
+    if (now - pc.usedAt < pc.cfg.idleS || this.userTalking || this.voice.speaking || this.handling > 0 || this.asking) return
+    if (this.tasks != null && this.tasks.openTasks().some(t => t.pc)) return
+    this.endPc('idle')
+  }
+
   // ── Dak (spec L-016) ────────────────────────────────────────────────
   /**
    * The brain's Dak offer (a dak_offer frame, from the page): said at his next quiet moment, then his answer.
@@ -1603,7 +1746,7 @@ export class Conductor {
   endDictation() {
     const d = this.draft
     this.draft = []
-    this.setHang(this.t.hangMs)
+    this.setHang(this.pauseMs)
     this.switchMode(LiveMode.TALKING)
     this.openTalk()
     return d
@@ -1801,7 +1944,7 @@ export class Conductor {
   switchMode(m) {
     if (m !== this.mode) {
       this.mode = m
-      if (m !== LiveMode.DICTATION) this.setHang(this.t.hangMs)
+      if (m !== LiveMode.DICTATION) this.setHang(this.pauseMs)
       this.state()
     }
   }

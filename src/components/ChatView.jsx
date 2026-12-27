@@ -349,7 +349,7 @@ export default function ChatView({ onLogout }) {
       },
     })
   }
-  const [liveUi, setLiveUi] = useState({ on: false, listening: false, asleep: false, tap: false, speaking: false, hearing: false, door: false, error: '' })
+  const [liveUi, setLiveUi] = useState({ on: false, listening: false, asleep: false, tap: false, speaking: false, hearing: false, door: false, pcMode: false, error: '' })
   // Everything Live heard and said, for the console's Transcript (the screen shows two lines).
   const [liveLog, setLiveLog] = useState(initialLiveLog)
   // Live's tasks (his words and her answer, by the brain's request id): the transcript's turns (lib/turns.js).
@@ -404,10 +404,10 @@ export default function ChatView({ onLogout }) {
       // hearing: he is speaking to an awake Live right now (its partial words): it keeps the Nandi box up.
       const next = { on: st.on, listening, asleep: listening && !!st.asleep, tap: st.on && !!st.tap,
         speaking: st.on && !!st.speaking, hearing: listening && !st.asleep && !!asText(st.partial).trim(),
-        door: listening && !!st.door, error: st.on ? '' : asText(st.error) }
+        door: listening && !!st.door, pcMode: listening && !!st.pcMode, error: st.on ? '' : asText(st.error) }
       setLiveUi(prev => (prev.on === next.on && prev.listening === next.listening && prev.asleep === next.asleep
         && prev.tap === next.tap && prev.speaking === next.speaking && prev.hearing === next.hearing
-        && prev.door === next.door && prev.error === next.error ? prev : next))
+        && prev.door === next.door && prev.pcMode === next.pcMode && prev.error === next.error ? prev : next))
       if (st.on) setLiveLog(log => liveLogStep(log, st))
       if (Array.isArray(st.tasks)) setLiveTasks(prev => (prev === st.tasks ? prev : st.tasks))
     })
@@ -1043,6 +1043,7 @@ export default function ChatView({ onLogout }) {
     client.start()
   }, [])
   const toggleLive = useCallback(() => setLive(!liveRef.current.getState().on), [setLive])
+  const endPcAgent = useCallback(() => { liveRef.current.pcModeOff() }, [])      // the PC agent badge (spec L-024)
   const liveMicBlocked = useCallback(() => (liveOnRef.current ? 'Live is on: Nandi already hears you through Live.' : ''), [])
 
   // ── Live audio streams ─────────────────────────────────
@@ -1837,6 +1838,7 @@ export default function ChatView({ onLogout }) {
       onPointerDownCapture={ambient ? () => setAmbient(false) : undefined}>
       <TopBar coreState={coreState} menuItems={menuItems} scheme={scheme} onScheme={setScheme} notice={micNotice}
         live={{ on: liveUi.on, listening: liveUi.listening, asleep: liveUi.asleep, onToggle: toggleLive }}
+        pcAgent={liveUi.pcMode ? { onOff: endPcAgent } : null}
         dak={{ unseen: dak.unseen, open: !!dakOpenAt, onToggle: toggleDak }} />
 
       <main className="screen__main" ref={mainRef}>
@@ -1863,7 +1865,8 @@ export default function ChatView({ onLogout }) {
               {/* With Live on the globe is Live's switch (its colour: green awake, deep blue asleep). */}
               {liveUi.on && liveUi.listening
                 ? (liveUi.asleep ? <>Say “Hey Nandi”, or tap the globe, to wake Live</>
-                  : <>Live is listening · tap the globe to put it to sleep</>)
+                  : liveUi.pcMode ? <>PC agent is on · every sentence is a command for your PC</>
+                    : <>Live is listening · tap the globe to put it to sleep</>)
                 : <>Click the core or {spaceHint.split(' ')[0]} <kbd>Space</kbd> to talk · tap either to stop Nandi</>}
             </p>
           )}

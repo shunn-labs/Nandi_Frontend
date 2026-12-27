@@ -382,6 +382,41 @@ test('kept: one connection and one sign-in serve every task while awake', async 
   assert.ok(t1.sentAt > 0)
 })
 
+test('the PC agent mode on the wire (spec L-024): half sentences ahead, the sentence marked pc, what became of it', async () => {
+  up()
+  const b = loggingBrain({ features: ['speech', 'pc_mode'] })
+  b.hold = true
+  server.enqueue(b.make())
+  const { l } = keptRig()
+  assert.equal(l.canPc, false, 'not known before the sign-in')
+  assert.equal(await l.prepare('open'), false)
+  l.warm()
+  await until(() => b.of('auth').length === 1)
+  await settle()
+  assert.equal(l.canPc, true)
+  assert.equal(await l.prepare(''), true)
+  assert.equal(await l.prepare('open the'), true)
+  await until(() => b.of('pc_prepare').length === 2)
+  assert.deepEqual(b.of('pc_prepare').map(x => x.o), [{ type: 'pc_prepare', words: '' }, { type: 'pc_prepare', words: 'open the' }])
+
+  const t = new LiveTask('live-1-1', 'send it to Rahul', 'send it to Rahul', 'en')
+  t.pc = true
+  const steps = []
+  const run = l.run(t, (...a) => { steps.push(a) })
+  await until(() => b.held.length === 1)
+  const [q, ws] = b.held.pop()
+  assert.deepEqual([q.query, q.pc, q.mode, q.source], ['send it to Rahul', true, 'voice', 'live'])
+  ws.send(JSON.stringify({ type: 'pc', request_id: 'live-1-1', status: 'nandi' }))
+  ws.send(JSON.stringify({ type: 'response', request_id: 'live-1-1', status: 'ok', response: 'Sent.', speech: 'Sent.', pc: 'nandi' }))
+  assert.equal((await run).pc, 'nandi')
+  assert.deepEqual(steps, [['', 'nandi']])
+
+  b.hold = false                                                  // an ordinary task: no key, and no outcome
+  const plain = await l.run(new LiveTask('live-1-2', 'fan on', 'fan on', 'en'), () => {})
+  assert.equal('pc' in b.of('query').at(-1).o, false)
+  assert.equal(plain.pc, '')
+})
+
 test('not kept (a test build, or before the first wake): one connection per task, as before', async () => {
   up()
   const b = loggingBrain()

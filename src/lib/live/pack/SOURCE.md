@@ -135,6 +135,10 @@ Version history:
   words, never by the number of words; a question about Nandi itself goes to the brain; the brain's own screen is a
   `device` of a quick action (`screen`, in both verdict schemas); the example acks keep to 4 words. The report prompt gets
   `told_again`. An older pack loads with all of it off.
+- **21** (2026-12-27): the PC agent mode (spec L-024). `brain.pc_mode`: the word lists that switch it (`device`,
+  `agent`, `start`, `stop`, and `small`, the words that may stand around them: anything else makes the line an
+  ordinary one), `idle_s` (180: it ends after this long without a sentence for the PC) and `hang_ms` (500: the pause
+  that ends a sentence in the mode). `clips.pc_on` and `clips.pc_off`. An older pack has no such mode.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.
