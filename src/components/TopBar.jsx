@@ -35,11 +35,13 @@ const SCHEME_ICON = {
  *            while something needs to be (this device's mic is being shared)
  * dak        optional { unseen, open, onToggle } — the bell left of the clock: the owner's Dak
  *            (lib/dak.js), a red dot while something new waits; a click opens or closes the box
+ * pcAgent    optional { onOff }: the PC agent mode is on (spec L-024: every sentence is a command for the
+ *            PC); a click ends it
  * live       optional { on, listening, asleep, onToggle } — the Live switch (lib/live.js): Nandi
  *            listens through this page's mic, always on, and hands commands to her brain;
  *            asleep (only “Hey Nandi” is listened for) it shows a hollow dot
  */
-export default function TopBar({ coreState, menuItems, scheme, onScheme, notice, live, dak }) {
+export default function TopBar({ coreState, menuItems, scheme, onScheme, notice, live, dak, pcAgent }) {
   const time = useClock()
   const [open, setOpen] = useState(false)
   const menuRef = useRef(null)
@@ -92,6 +94,13 @@ export default function TopBar({ coreState, menuItems, scheme, onScheme, notice,
             </button>
           ))}
         </div>
+        {pcAgent && (
+          <button className="topbar__pc" onClick={pcAgent.onOff} aria-label="The PC agent is on: end it"
+            title="The PC agent is on: every sentence you say is a command for your PC. Click, or say “close the PC agent”, to end it">
+            <i aria-hidden="true" />PC agent
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        )}
         {live && (
           <button
             className={`icon-btn live-toggle${live.listening ? (live.asleep ? ' live-toggle--asleep' : ' live-toggle--on') : ''}`}

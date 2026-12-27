@@ -68,11 +68,13 @@ export class LinkLost extends Error {
 
 /** The brain's final answer frame for one task (api/chat.py's "response"). */
 export class BrainAnswer {
-  constructor(status, speech, response, errors) {
+  constructor(status, speech, response, errors, pc = '') {
     this.status = status
     this.speech = speech
     this.response = response
     this.errors = errors
+    /** spec L-024: what became of a PC agent sentence: done | no | answer | ignored | nandi; '' = not one. */
+    this.pc = pc
   }
 }
 
@@ -135,6 +137,14 @@ export class LiveTask {
     this.effort = ''
     /** spec L-023: the judge's kind of his line (quick_command, question, …); '' = not from a judged line. */
     this.kind = ''
+    /**
+     * spec L-024: said in the PC agent mode, so his words as heard, with no judge before. The screen gets it only
+     * once it is `seen`: the brain said it was for the PC or for Nandi, or a card waits for him. outcome: what the
+     * brain said became of it.
+     */
+    this.pc = false
+    this.seen = false
+    this.outcome = ''
   }
 
   get finished() {
@@ -160,7 +170,7 @@ export class LiveTask {
  */
 export class TaskList {
   constructor({ bus, store, timing, defaultHoldS, onFinished = () => {}, onNotice = () => {}, clock, scheduler,
-    timeoutS = timing.taskTimeoutS, wallMs = () => Date.now(), onEnded = () => {}, onError = undefined }) {
+    timeoutS = timing.taskTimeoutS, wallMs = () => Date.now(), onEnded = () => {}, onError = undefined, onPc = () => {} }) {
     this.bus = bus
     this.store = store
     this.timing = timing
@@ -170,6 +180,11 @@ export class TaskList {
     /** Every task that ended, told or not (the speed marks). */
     this.onEnded = onEnded
     this.onNotice = onNotice
+    /**
+     * (task, outcome) for a PC agent sentence (spec L-024): "handed" while it still runs (Nandi's normal road took it
+     * over), then once its end: done | no | answer | ignored | nandi, or "failed" (stopped, no answer, no brain).
+     */
+    this.onPc = onPc
     this.clock = clock
     this.scheduler = scheduler
     this.timeoutS = timeoutS
@@ -221,6 +236,19 @@ export class TaskList {
     return l.control({ words, lang, speaker, tasks: this.doorTasks(), card }, signal)
   }
 
+  /** The brain has the PC agent mode (spec L-024), and we are not signed out. */
+  get canPc() {
+    const l = this.link
+    return l != null && this.linkState !== 'refused' && l.canPc === true
+  }
+
+  /** The brain may start on these words of the PC agent mode; '' = the mode was just switched on. Never an error here. */
+  prepare(words) {
+    const l = this.link
+    if (l == null || typeof l.prepare !== 'function') return
+    Promise.resolve(l.prepare(words)).catch(() => {})
+  }
+
   /** Live's own open tasks, as the voice door gets them (the waiting ones are not at the brain yet). */
   doorTasks() {
     return this.openTasks().map(t => ({ id: t.id, text: t.text, status: t.status }))
@@ -237,12 +265,13 @@ export class TaskList {
   /**
    * A new command. Null when it repeats one that is still waiting or running. quick: the judge's quick-action pick
    * (spec L-020); effort: the judge's effort level, quick | auto | deep | '' (spec L-021); kind: what his line was
-   * (spec L-023: an answer he asked for is told differently from a plain "done").
+   * (spec L-023: an answer he asked for is told differently from a plain "done"). pc (spec L-024): a sentence of the
+   * PC agent mode; the same words again are a second command there ("next tab", "next tab").
    */
-  add(text, words, lang, { lineId = '', holdS = this.defaultHoldS, heardAt = 0, quick = null, effort = '', kind = '' } = {}) {
+  add(text, words, lang, { lineId = '', holdS = this.defaultHoldS, heardAt = 0, quick = null, effort = '', kind = '', pc = false } = {}) {
     const now = this.clock()
     const key = norm(text)
-    for (const t of this.tasks) {
+    for (const t of pc ? [] : this.tasks) {
       if (OPEN.has(t.status) && norm(t.text) === key && now - t.created < this.timing.duplicateS) {
         this.onNotice(`Already on it: ${t.text}`)
         return null
@@ -255,6 +284,7 @@ export class TaskList {
     t.quick = quick
     t.effort = effort
     t.kind = kind
+    t.pc = pc
     this.tasks.push(t)
     this.trim()
     this.changed(t)
@@ -384,6 +414,7 @@ export class TaskList {
     const t = this.pick(taskId, 'running') || (taskId ? this.pick(taskId, 'needs_you') : null)
     if (t == null) return null
     t.status = 'needs_you'
+    t.seen = true
     t.step = cpTake(title || t.step, 200)
     this.changed(t)
     return t
@@ -466,7 +497,13 @@ export class TaskList {
     task.status = 'running'
     task.step = ''
     this.changed(task)
-    const progress = (message) => {
+    const progress = (message, pc = '') => {
+      if (pc === 'nandi' && task.pc && !task.outcome && RUNNING.has(task.status)) {   // spec L-024: a normal task from here
+        task.seen = true
+        task.outcome = 'handed'
+        this.changed(task)
+        this.onPc(task, 'handed')
+      }
       if (message && RUNNING.has(task.status)) {
         task.step = cpTake(message, 200)
         this.changed(task, false)
@@ -480,6 +517,13 @@ export class TaskList {
       }
       this.setLinkState('ok')
       const status = frame.status || 'ok'
+      if (task.pc && frame.pc) task.outcome = frame.pc
+      if (task.outcome === 'ignored') {        // spec L-024: not said to the PC: it leaves no trace
+        this.forget(task)
+        return
+      }
+      // the PC agent did it (or he refused its card): a sound or its own line answers, never a report
+      const byAgent = task.outcome === 'done' || task.outcome === 'no' || task.outcome === 'answer'
       let err = (frame.errors || []).find(e => !isBlank(e)) ?? ''
       const mapped = status === 'ok' ? 'done'
         : status === 'partial' || status === 'error' || status === 'cancelled' ? status
@@ -491,7 +535,7 @@ export class TaskList {
       else if (quiet) err = err || 'stopped by you'
       const offQuiet = task.quiet && !quiet                     // Live went off while it ran: shown, never spoken
       this.finish(task, mapped, { answer: frame.speech, shown: cpTake(frame.response, SHOWN_CHARS), error: err,
-        notify: !quiet && !offQuiet })
+        notify: !quiet && !offQuiet && !byAgent })
       // What the brain wrote to be shown (a list, a table, a story) goes to the page whole, once, for
       // its Answer card. Only when there is more than the spoken line: the brain sends the same text
       // in both when it has nothing else. Not kept: the task's stored copy is the cut one. A task
@@ -499,7 +543,7 @@ export class TaskList {
       const shownText = String(frame.response ?? '').trim()
       const spoken = String(frame.speech ?? '').trim()
       if (!quiet && (mapped === 'done' || mapped === 'partial') && (shownText || offQuiet)
-          && (offQuiet || shownText !== spoken)) {
+          && (offQuiet || shownText !== spoken) && !(byAgent && task.outcome !== 'answer')) {
         this.bus.emit('answer', { id: task.id, text: shownText || spoken, asked: task.text })
       }
     } catch (e) {
@@ -536,10 +580,22 @@ export class TaskList {
     task.answer = answer
     task.shown = shown
     task.error = error
+    task.seen = true
     if (!notify) task.told = true              // cancelled by you: nothing to tell
     this.changed(task)
     this.onEnded(task)
+    if (task.pc) this.onPc(task, ['done', 'no', 'answer', 'nandi'].includes(task.outcome) ? task.outcome : 'failed')
     if (notify) this.onFinished(task)
+  }
+
+  /** A sentence of the PC agent mode that was not for the PC (spec L-024): out of the list, shown and kept nowhere. */
+  forget(task) {
+    task.status = 'cancelled'
+    task.ended = this.clock()
+    task.told = true
+    const i = this.tasks.indexOf(task)
+    if (i >= 0) this.tasks.splice(i, 1)
+    this.onPc(task, 'ignored')
   }
 
   markTold(told, how = 'report') {
@@ -556,6 +612,7 @@ export class TaskList {
   }
 
   changed(task, record = true) {
+    if (task.pc && !task.seen) return          // spec L-024: maybe not said to the PC at all
     this.bus.emit('task', task.public())
     if (record) this.store.task({ ...liveData({ type: 'task', line: task.lineId, lang: task.lang }), ...task.public() })
   }

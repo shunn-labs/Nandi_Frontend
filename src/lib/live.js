@@ -72,6 +72,7 @@ export function initialLive() {
     lastHeard: '',        // the last line meant for Nandi
     link: 'none',         // Live ↔ Nandi's brain: none | ok | down | refused
     linkWhy: '',
+    pcMode: false,        // the PC agent mode: his sentences go to the brain's PC buttons (spec L-024)
     door: false,          // he can answer cards by voice: the brain's voice door, with voice ID (spec L-013)
     mode: 'idle',         // Live's own mode: idle | talking | dictation | busy
     speaking: false,      // Nandi is talking through Live
@@ -110,19 +111,19 @@ export function liveReduce(s, msg) {
     case 'hello_ok':
       return {
         ...s, control: !!msg.control, listening: !!msg.listening, asleep: !!msg.listening && !!msg.asleep,
-        link: asText(msg.link) || 'none', door: !!msg.door, error: '',
+        link: asText(msg.link) || 'none', door: !!msg.door, pcMode: !!msg.pc_mode, error: '',
         tasks: (Array.isArray(msg.tasks) ? msg.tasks : []).filter(t => t && t.id).map(taskOf).reverse().slice(0, KEEP_TASKS),
       }
     case 'control':
       return msg.listening ? { ...s, control: !!msg.control, listening: true }
-        : { ...s, control: !!msg.control, listening: false, partial: '', asleep: false }
+        : { ...s, control: !!msg.control, listening: false, partial: '', asleep: false, pcMode: false }
     case 'error':
       return { ...s, error: asText(msg.error) }
     default:
   }
   switch (msg.kind) {
     case 'listening':
-      return msg.on ? { ...s, listening: true } : { ...s, listening: false, partial: '', asleep: false }
+      return msg.on ? { ...s, listening: true } : { ...s, listening: false, partial: '', asleep: false, pcMode: false }
     case 'sleep': {
       const asleep = !!msg.asleep
       const wakes = msg.wakes && typeof msg.wakes === 'object' ? { ...msg.wakes } : s.wakes
@@ -132,6 +133,8 @@ export function liveReduce(s, msg) {
       return { ...s, link: asText(msg.state) || 'none', linkWhy: asText(msg.why) }
     case 'door':
       return { ...s, door: !!msg.on }
+    case 'pc_mode':
+      return { ...s, pcMode: !!msg.on }
     case 'state':
       return { ...s, mode: asText(msg.mode) || s.mode, speaking: !!msg.speaking }
     case 'partial':
@@ -210,7 +213,7 @@ export async function testLiveKeys() {
  *   channel        () → a BroadcastChannel-like { postMessage, onmessage, close }, or null
  *   locks          navigator.locks (a page that follows waits on the lock to see the driver go)
  *
- * Returns { getState, subscribe, onLevel, onAnswer, onDak, start, stop, resume, wake, sleep, cancelAll, needsYou, offer,
+ * Returns { getState, subscribe, onLevel, onAnswer, onDak, start, stop, resume, wake, sleep, cancelAll, pcModeOff, needsYou, offer,
  * echoCheck, dispose }.
  */
 export function createLiveClient({
@@ -260,7 +263,7 @@ export function createLiveClient({
       try { fn(state) } catch (err) { console.error('[live] listener failed:', err) }
     }
   }
-  const off = (extra = {}) => ({ ...state, on: false, conn: 'off', control: false, listening: false, partial: '', tap: false, ...extra })
+  const off = (extra = {}) => ({ ...state, on: false, conn: 'off', control: false, listening: false, partial: '', tap: false, pcMode: false, ...extra })
 
   // ── the channel between pages ─────────────────────────────────────────
   const post = (m) => {
@@ -282,6 +285,9 @@ export function createLiveClient({
   function tellCard(title, open, card) {
     Promise.resolve(engine.needsYou(title, open, card)).catch(() => {})
   }
+  function endPcMode() {
+    if (engine && typeof engine.pcModeOff === 'function') engine.pcModeOff()
+  }
   function fromPage(m) {
     if (!m || typeof m !== 'object') return
     if (role === 'driver' && engine) {
@@ -291,6 +297,8 @@ export function createLiveClient({
         client.stop()
       } else if (m.t === 'cancel_all') {
         engine.cancelAll()
+      } else if (m.t === 'pc_mode_off') {
+        endPcMode()
       } else if (m.t === 'needs_you') {
         tellCard(asText(m.title).slice(0, 200), !!m.open, cardOf(m.card))
       } else if (m.t === 'echo_check') {
@@ -497,6 +505,11 @@ export function createLiveClient({
     sleep(reason = 'tap') {
       if (role === 'follower') post({ t: 'sleep', reason: reasonOf(reason) })
       else if (role === 'driver' && engine) engine.sleep(reasonOf(reason)).catch(() => {})
+    },
+    /** The PC agent badge's button: the mode ends, on the page that drives Live. */
+    pcModeOff() {
+      if (role === 'follower') post({ t: 'pc_mode_off' })
+      else endPcMode()
     },
     cancelAll() {
       if (role === 'follower') post({ t: 'cancel_all' })

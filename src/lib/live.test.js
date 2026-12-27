@@ -158,10 +158,14 @@ test('another page drives Live: this one follows, sees what it hears, and its St
   ra.engine.needsYou = (title, open, card) => { calls.push(['needs_you', title, open, ...(card ? [card] : [])]); needsYou(title, open, card) }
   const cancelAll = ra.engine.cancelAll.bind(ra.engine)
   ra.engine.cancelAll = () => { calls.push(['cancel_all']); cancelAll() }
+  ra.engine.pcModeOff = () => { calls.push(['pc_mode_off']) }
   b.client.needsYou('Allow the camera?', true)
   b.client.cancelAll()
   await settle()
   assert.deepEqual(calls, [['needs_you', 'Allow the camera?', true], ['cancel_all']])
+  b.client.pcModeOff()                                            // the PC agent badge's button (spec L-024)
+  await settle()
+  assert.deepEqual(calls.at(-1), ['pc_mode_off'])
   assert.equal(b.client.getState().control, false, 'control stays with page A')
   calls.length = 0
   b.client.needsYou('Send to Rahul', true, { id: 'p1', say: 'Shall I tell Rahul?', lang: 'en', listen_s: 20, more: 'dropped' })   // spec L-017
@@ -436,6 +440,14 @@ test('what the panel shows: heard lines, tasks newest first, the brain link', ()
   assert.equal(s.door, true)
   assert.equal(liveReduce(s, { type: 'hello_ok', listening: true }).door, false, 'an older engine says nothing: no voice hints')
   assert.equal(liveReduce(initialLive(), { type: 'hello_ok', listening: true, door: true }).door, true)
+
+  // spec L-024: the PC agent mode's badge
+  assert.equal(s.pcMode, false)
+  s = liveReduce(s, { kind: 'pc_mode', on: true, why: 'asked' })
+  assert.equal(s.pcMode, true)
+  assert.equal(liveReduce(s, { kind: 'pc_mode', on: false, why: 'idle' }).pcMode, false)
+  assert.equal(liveReduce(s, { kind: 'listening', on: false }).pcMode, false, 'Live off: no badge')
+  assert.equal(liveReduce(initialLive(), { type: 'hello_ok', listening: true, pc_mode: true }).pcMode, true, 'a screen that opens later')
 })
 
 test('only the last lines and tasks are kept', () => {

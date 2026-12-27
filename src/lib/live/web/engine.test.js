@@ -17,7 +17,7 @@ test('a spoken command, as the panel sees it: heard, judged, "Okay sir", the bra
   const r = engineRig()
   assert.deepEqual(await r.engine.start(), { ok: true })
   assert.deepEqual(r.kinds(), ['hello_ok', 'listening', 'link', 'notice'])
-  assert.deepEqual(r.msgs[0], { type: 'hello_ok', control: true, listening: true, asleep: false, link: 'none', door: false, tasks: [] })
+  assert.deepEqual(r.msgs[0], { type: 'hello_ok', control: true, listening: true, asleep: false, link: 'none', door: false, pc_mode: false, tasks: [] })
   assert.equal(r.msgs[3].text, LIVE_ON)
   assert.equal(r.locks.held.has(LOCK_NAME), true)
 
@@ -549,6 +549,45 @@ test('the voice door: the panel is told when he can answer cards by voice (a bra
   await old.engine.start()
   await settle()
   assert.equal(old.state.door, false)
+})
+
+// ── spec L-024: the PC agent mode ───────────────────────────────────────
+test('the PC agent mode, whole: switched on by words, a sentence to the brain with no judge, a sound for "done", the badge, the button', async () => {
+  const r = engineRig()
+  r.net.brainFeatures = ['speech', 'notes', 'control', 'pc_mode']
+  await r.engine.start()
+  await settle()
+  assert.equal(r.engine.pcModeOff(), false, 'not on: nothing to end')
+  await r.say('Nandi, activate my PC agent')
+  await r.feed(5)
+  assert.equal(r.state.pcMode, true)
+  assert.equal(r.engine.hello(false).pc_mode, true, 'a screen that opens later gets the badge')
+  assert.deepEqual(r.net.prepared[0], '')
+  const judged = r.claude.calls.length
+  const saidBefore = r.of('said').length
+  const playedBefore = r.speakers[0].played.length
+
+  await r.say('open the calculator')
+  await r.feed(2)
+  assert.deepEqual(r.state.tasks.map(t => [t.text, t.status]), [['open the calculator', 'done']])
+  assert.equal(r.claude.calls.length, judged, 'no judge')
+  assert.equal(r.of('said').length, saidBefore, 'no words')
+  assert.equal(r.speakers[0].played.length, playedBefore + 1, 'one short sound')
+  const { last } = r.of('speed').at(-1)
+  assert.equal(last.status, 'done')
+
+  assert.equal(r.engine.pcModeOff(), true, 'the badge\'s button')
+  assert.equal(r.state.pcMode, false)
+  await r.feed(2)
+  assert.match(r.of('said').at(-1).text, /PC agent/)
+
+  await r.say('Nandi, activate my PC agent')
+  await r.feed(5)
+  assert.equal(r.state.pcMode, true)
+  r.engine.stop()
+  assert.equal(r.state.pcMode, false, 'Live off: the mode too')
+  assert.deepEqual(r.of('pc_mode').map(e => [e.on, e.why]), [[true, 'asked'], [false, 'button'], [true, 'asked'], [false, 'off']])
+  assert.deepEqual(r.errors, [])
 })
 
 // ── spec L-020: the brain's quick actions, and the judge's pick ─────────

@@ -147,6 +147,7 @@ const LivePopup = forwardRef(function LivePopup({ client, items, workLine = '' }
     if (liveAwake(client.getState())) client.sleep('popup')
     dispatch({ type: 'dismiss' })
   }, [client, dispatch])
+  const endPc = useCallback(() => { client.pcModeOff() }, [client])        // the PC agent mode ends; Live stays awake
   const openApp = useCallback(() => {                 // Open Nandi: the app, Live stays awake
     desktop?.showMain()
     dispatch({ type: 'away' })
@@ -166,6 +167,7 @@ const LivePopup = forwardRef(function LivePopup({ client, items, workLine = '' }
       hover={hover}
       work={workLine}
       onSleep={sleep}
+      onEndPc={endPc}
       onOpenApp={openApp}
     />,
     view.root,
@@ -174,7 +176,7 @@ const LivePopup = forwardRef(function LivePopup({ client, items, workLine = '' }
 
 export default LivePopup
 
-function Card({ s, level, gateOpen, leaving, popup, heightRef, hover, work, onSleep, onOpenApp }) {
+function Card({ s, level, gateOpen, leaving, popup, heightRef, hover, work, onSleep, onEndPc, onOpenApp }) {
   const wrapRef = useRef(null)
   const [entered, setEntered] = useState(false)
 
@@ -220,7 +222,7 @@ function Card({ s, level, gateOpen, leaving, popup, heightRef, hover, work, onSl
           <button type="button" className="lp__icon" onClick={onSleep} title="Sleep (Esc)" aria-label="Sleep">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
-          <span className={`lp__badge lp__badge--${badge}`}>
+          <span className={`lp__badge lp__badge--${badge === 'PC agent' ? 'pc' : badge}`}>
             <i className={`lp__light lp__light--${lightOf(s)}`} aria-hidden="true" />{badge}
           </span>
           <span className="lp__status" role="status" aria-live="polite">{popupStatus(s)}</span>
@@ -239,6 +241,7 @@ function Card({ s, level, gateOpen, leaving, popup, heightRef, hover, work, onSl
           {lines.error && <p className="lp__error">{lines.error}</p>}
         </div>
         <div className="lp__foot">
+          {s.pcMode && <button type="button" className="lp__btn" onClick={onEndPc}>End PC agent</button>}
           <button type="button" className="lp__btn" onClick={onSleep}>{s.asleep ? 'Close' : 'Sleep'}</button>
           <button type="button" className="lp__btn" onClick={onOpenApp}>Open Nandi</button>
         </div>

@@ -104,11 +104,12 @@ export function popupStep(p, ev) {
   }
 }
 
-/** The badge: off, starting, asleep, or Live's mode (talking, dictation, busy; idle shows as "awake"). */
+/** The badge: off, starting, asleep, "PC agent" (that mode is on: spec L-024), or Live's mode (talking, dictation, busy; idle shows as "awake"). */
 export function badgeOf(s) {
   if (!s || !s.on) return 'off'
   if (s.conn !== 'open' || !s.listening) return 'starting'
   if (s.asleep) return 'asleep'
+  if (s.pcMode) return 'PC agent'
   return s.mode && s.mode !== 'idle' ? String(s.mode) : 'awake'
 }
 
@@ -134,7 +135,7 @@ export function popupStatus(s) {
   if (tasks.some(t => t && t.status === 'needs_you')) return 'Waiting for your OK on the screen'
   const running = tasks.find(t => t && t.status === 'running')
   if (running) return `Working: ${running.text}`
-  return 'Listening · say “Nandi …”'
+  return s.pcMode ? 'Listening · every sentence is a command for this PC' : 'Listening · say “Nandi …”'
 }
 
 /**
@@ -149,7 +150,7 @@ export function popupLines(s) {
   return {
     heard: partial ? { kind: 'partial', text: `“${partial}”` }
       : heard ? { kind: 'you', text: `You: ${heard}` }
-        : { kind: 'hint', text: s && s.asleep ? 'Asleep' : 'Say “Nandi …”' },
+        : { kind: 'hint', text: s && s.asleep ? 'Asleep' : s && s.pcMode ? 'Say what to do on the PC' : 'Say “Nandi …”' },
     said: text(s && s.said) ? `Nandi: ${text(s.said)}` : '',
     error: text(s && s.error),
   }

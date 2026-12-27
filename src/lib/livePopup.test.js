@@ -129,6 +129,9 @@ test('the badge and the status line (the phone card’s words)', () => {
   assert.equal(badgeOf({ ...s, asleep: true }), 'asleep')
   assert.equal(badgeOf(s), 'awake')
   assert.equal(badgeOf({ ...s, mode: 'dictation' }), 'dictation')
+  assert.equal(badgeOf({ ...s, mode: 'talking', pcMode: true }), 'PC agent')                // spec L-024
+  assert.equal(badgeOf({ ...s, asleep: true, pcMode: true }), 'asleep')
+  assert.equal(popupStatus({ ...s, pcMode: true }), 'Listening · every sentence is a command for this PC')
 
   assert.equal(popupStatus({ ...s, on: false }), 'Not listening')
   assert.equal(popupStatus({ ...s, listening: false }), 'Starting…')

@@ -13,7 +13,7 @@
 //               them exactly as the in-page engine's)
 //
 //  The same face as engine.js for lib/live.js: start, stop, wake, sleep,
-//  cancelAll, needsYou, offer, echoCheck, snapshot, dispose. One page drives Live
+//  cancelAll, pcModeOff, needsYou, offer, echoCheck, snapshot, dispose. One page drives Live
 //  (the same Web Lock). The protocol is the voice server's live/session.mjs.
 //
 //  deps: { locks, openMic, loadWake, createSpeaker, WebSocket, setTimer,
@@ -396,6 +396,7 @@ export class RemoteEngine {
     }
     if (m.kind === 'sleep') this.isAsleep = !!m.asleep
     if (m.kind === 'door' && this.hello) this.hello = { ...this.hello, door: !!m.on }   // for a page that follows
+    if (m.kind === 'pc_mode' && this.hello) this.hello = { ...this.hello, pc_mode: !!m.on }
     if (m.kind === 'line' || m.kind === 'said' || m.kind === 'notice') {
       this.recentMsgs.push(m)
       if (this.recentMsgs.length > KEEP_RECENT) this.recentMsgs.shift()
@@ -514,6 +515,11 @@ export class RemoteEngine {
   /** Puts Live to sleep without the words (the Sleep button). */
   async sleep(reason = 'tap') {
     return !!(await this.call('sleep', [reason]))
+  }
+
+  /** The PC agent mode ends (spec L-024); an older voice server has no such mode, so no badge asks for it. */
+  pcModeOff() {
+    this.call('pcModeOff').catch(e => this.onError(e))
   }
 
   cancelAll() {
