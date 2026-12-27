@@ -1,0 +1,42 @@
+/* ── What Markdown.jsx adds to plain Markdown (App.css .md): copy boxes, copyable tables, files, pictures ──
+   Only theme tokens, so every appearance and accent works. */
+
+.md__tool {
+  border: 1px solid var(--border-light); border-radius: 4px; padding: 1px 9px;
+  background: var(--bg-surface); color: var(--text-secondary); font: 500 0.75rem var(--font-body); cursor: pointer;
+}
+.md__tool:hover { color: var(--text-primary); border-color: var(--text-muted); }
+
+/* A copy box: its name and Copy on top, the text under it. */
+.md__box { margin: 0 0 0.8em; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-base); overflow: hidden; }
+.md__box-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--border);
+  color: var(--text-muted); font: 500 0.75rem var(--font-body);
+}
+.md .md__box pre { margin: 0; border: none; border-radius: 0; background: none; padding: 10px 12px; }
+.md .md__box--words pre code { white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-body); font-size: 0.97em; }
+
+/* A table scrolls inside its own frame; Copy stands above its right corner. */
+.md__table { position: relative; margin: 0 0 0.8em; }
+.md__table > table { margin: 0; }
+.md__table > .md__tool { position: absolute; right: 4px; top: 4px; opacity: 0; transition: opacity 0.15s; }
+.md__table:hover > .md__tool, .md__table > .md__tool:focus-visible { opacity: 1; }
+@media (hover: none) { .md__table { padding-top: 28px; } .md__table > .md__tool { opacity: 1; top: 0; right: 0; } }
+
+/* A file from the file store. */
+.md__file {
+  display: inline-flex; align-items: center; gap: 10px; max-width: 100%; margin: 2px 0; padding: 7px 12px;
+  border: 1px solid var(--border-light); border-radius: var(--radius-sm); background: var(--bg-surface);
+  color: var(--text-primary); font: 500 0.92em var(--font-body); text-align: left; cursor: pointer;
+}
+.md__file:hover { border-color: var(--cyan-dim); }
+.md__file-kind { flex: none; padding: 1px 6px; border: 1px solid var(--cyan-edge); border-radius: 4px; background: var(--cyan-soft); color: var(--cyan); font: 500 0.72rem var(--font-mono); }
+.md__file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md__file-open { flex: none; color: var(--text-muted); font-size: 0.86em; }
+.md__file:hover .md__file-open { color: var(--cyan); }
+
+/* A picture from the file store, never higher than the window it is read in. */
+.md__picture { display: block; max-width: 100%; margin: 0; padding: 0; border: none; background: none; text-align: left; cursor: zoom-in; }
+.md__picture img { display: block; max-width: 100%; max-height: 60vh; border-radius: var(--radius-sm); border: 1px solid var(--border); }
+.md__caption, .md__missing { display: block; margin-top: 4px; color: var(--text-muted); font: 400 0.84rem var(--font-body); }

@@ -1,7 +1,7 @@
 // The conversation's card helpers (lib/messages.js): a card frame, and how a card is answered by voice.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { memoryPlanOf, memorySkip, MEMORY_STORES, promptMessage, voiceHint } from './messages.js'
+import { answerKind, jobPlanOf, memoryPlanOf, skipped, MEMORY_STORES, promptMessage, voiceHint } from './messages.js'
 
 test('a card frame keeps the task it was asked for (its task card waits on it)', () => {
   const m = promptMessage({ id: 'p1', kind: 'confirm', title: 'Place a call?', request_id: 'live-1700000000-1' })
@@ -70,7 +70,45 @@ test('a memory plan without a ref names itself from its number; bad shapes are n
 
 test('the card answers with the step numbers he unticked', () => {
   const steps = [{ n: 1 }, { n: 2 }, { n: 3 }, { n: 4 }]
-  assert.equal(memorySkip(steps, new Set([1, 2, 3, 4])), '', 'all ticked: leave nothing out')
-  assert.equal(memorySkip(steps, new Set([1, 4])), '2,3')
-  assert.equal(memorySkip(steps, new Set()), '1,2,3,4')
+  assert.equal(skipped(steps, new Set([1, 2, 3, 4])), '', 'all ticked: leave nothing out')
+  assert.equal(skipped(steps, new Set([1, 4])), '2,3')
+  assert.equal(skipped(steps, new Set()), '1,2,3,4')
+})
+
+test('a prompt frame with a long job\'s plan gets its own card data', () => {
+  const m = promptMessage({
+    id: 'p20', kind: 'form', source: 'job', title: 'Start this job: Compare laptops?', expires_at: Date.now() + 1000,
+    fields: [{ name: 'skip', type: 'string', required: false, default: '' }], can_change: true, answers: 'steps',
+    job_plan: {
+      job_id: 'job-1a', revision: 2, title: 'Compare laptops', size: 'big', effort: 'mixed', cost_usd: 0.31, limit_usd: 0.5,
+      steps: [
+        { n: 1, line: 'Prices of the three', uses: 'web', effort: 'high' },
+        { n: 2, line: 'What you own today', uses: 'my data', effort: 'low' },
+        { n: 3, line: ' ' },
+      ],
+      found: ['Your budget note of May', ''], assumptions: ['Prices in rupees'],
+      left_out: [{ text: 'Buy one', why: 'only you pay' }, { why: 'no text' }, 'nonsense'],
+    },
+  })
+  assert.equal(m.plan, null)
+  assert.equal(m.memoryPlan, null)
+  assert.equal(answerKind({ ...m, answers: '' }), 'steps', 'also from a brain that does not say how it is answered')
+  const { jobPlan: j } = m
+  assert.deepEqual([j.job_id, j.revision, j.title, j.size, j.cost, j.limit], ['job-1a', 2, 'Compare laptops', 'big', 0.31, 0.5])
+  assert.deepEqual(j.steps, [
+    { n: 1, line: 'Prices of the three', uses: 'web', effort: 'high' },
+    { n: 2, line: 'What you own today', uses: 'my data', effort: 'medium' },
+  ], 'a step without a line is dropped; effort is medium or high, nothing else')
+  assert.deepEqual([j.found, j.assumptions], [['Your budget note of May'], ['Prices in rupees']])
+  assert.deepEqual(j.left_out, [{ text: 'Buy one', why: 'only you pay' }])
+  assert.equal(skipped(j.steps, new Set([1])), '2')
+})
+
+test('a long job\'s plan in a bad shape breaks nothing', () => {
+  assert.equal(jobPlanOf(null), null)
+  assert.equal(jobPlanOf([]), null)
+  assert.equal(jobPlanOf('plan'), null)
+  assert.deepEqual(jobPlanOf({ steps: 'x', found: 3, left_out: {}, cost_usd: 'a lot', revision: -1 }),
+    { job_id: '', revision: 1, title: '', steps: [], found: [], assumptions: [], left_out: [], size: 'small', cost: 0, limit: 0 })
+  assert.equal(promptMessage({ id: 'p21' }).jobPlan, null, 'an ordinary card has none')
 })

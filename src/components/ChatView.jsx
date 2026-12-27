@@ -16,6 +16,7 @@ import ProblemList from './ProblemList.jsx'
 import PromptCard from './PromptCard.jsx'
 import PlanCard from './PlanCard.jsx'
 import MemoryPlanCard from './MemoryPlanCard.jsx'
+import JobPlanCard from './JobPlanCard.jsx'
 import NotificationCard from './NotificationCard.jsx'
 import DakBox from './DakBox.jsx'
 import ActivityCard, { applyActivity } from './ActivityCard.jsx'
@@ -56,7 +57,8 @@ import { initialLiveLog, liveLogStep, noticeToShow } from '../lib/liveLog.js'
 import { boxTurns, buildTurns } from '../lib/turns.js'
 import { talkActivity, talkFoldsAt, talkIsUp } from '../lib/talkBox.js'
 import { liveKeysMissing } from '../lib/live/web/keys.js'
-import { dakDone, dakSeen, deliverFile, fetchDak, markNotificationsRead } from '../lib/filesApi.js'
+import { dakDone, dakSeen, fetchDak, markNotificationsRead } from '../lib/filesApi.js'
+import { showFileHere } from '../lib/showFile.js'
 import { boxSource, dakChime, dakDoneHere, dakFromList, dakFromState, dakInitial } from '../lib/dak.js'
 import { scheduleText, waitingText } from '../lib/taskText.js'
 import { THEMES, SCHEMES, applyTheme, applyScheme, loadTheme, loadScheme } from '../lib/themes.js'
@@ -67,7 +69,7 @@ import {
 import { stripEmotionTag } from '../lib/emotionTag.js'
 import { micStreamId, publishMic } from '../lib/audioStreams.js'
 import { getClientId, getDeviceName } from '../lib/clientId.js'
-import { CHAT_WS } from '../lib/endpoints.js'
+import { API_BASE, CHAT_WS } from '../lib/endpoints.js'
 import {
   isDesktop, desktop, desktopContract, appInFront, onDesktopCommand, reportDesktopState, canOpenDesktopSettings, openDesktopSettings,
   canPopup,
@@ -342,6 +344,7 @@ export default function ChatView({ onLogout }) {
       brain: {
         getToken: () => localStorage.getItem('user_token') || '',     // read for every task
         url: CHAT_WS, clientId: getClientId(), deviceName: getDeviceName(),
+        httpUrl: API_BASE,                                             // GET /api/live/quick-actions: the brain's quick road list for the judge (L-020)
         recentChat: n => loadRecentLines(n),                           // at each wake: what was just said in chat
       },
     })
@@ -783,15 +786,19 @@ export default function ChatView({ onLogout }) {
       case 'prompt':
         setMessages(prev => (prev.some(m => m.role === 'prompt' && m.id === f.id) ? prev : insertCard(prev, promptMessage(f))))
         // Live's task waits for this card: Live says once that it needs his OK. (With Munshi it does not: what
-        // to say comes with `prompt_ask`, and Live hears of the open cards further down, by their ids.)
-        if (liveOnRef.current && !serverHas('munshi')) liveRef.current.needsYou(asText(f.title) || asText(f.message), true)
+        // to say comes with `prompt_ask`, and Live hears of the open cards further down, by their ids.) The
+        // card's request_id names the task, so Live marks the right one of several running (L-021).
+        if (liveOnRef.current && !serverHas('munshi')) {
+          liveRef.current.needsYou(asText(f.title) || asText(f.message), true, { requestId: asText(f.request_id) })
+        }
         break
       case 'prompt_ask':
         // The brain wants this device, and no other, to ask about a card and hear the answer.
         if (liveOnRef.current) {
           const id = asText(f.id)
-          liveRef.current.needsYou(liveCardsRef.current.get(id) || '', true,
-            { id, say: asText(f.say), lang: asText(f.lang), listen_s: Number(f.listen_s) || 0 })
+          const known = liveCardsRef.current.get(id)
+          liveRef.current.needsYou(known?.title || '', true,
+            { id, requestId: known?.requestId || '', say: asText(f.say), lang: asText(f.lang), listen_s: Number(f.listen_s) || 0 })
         } else munshiRef.current.ask(f)
         break
       case 'show_secret': {
@@ -1161,7 +1168,6 @@ export default function ChatView({ onLogout }) {
       loadDak(false)
     })
   }, [loadDak])
-  const showDakFile = useCallback(id => deliverFile(id, { type: 'client', client_id: getClientId() }), [])
   const handleSendRef = useRef(null)
   handleSendRef.current = handleSend
   // An item that proposes something: his yes sends its command as if he had typed it.
@@ -1211,15 +1217,16 @@ export default function ChatView({ onLogout }) {
       case 'vision': return <VisionBox box={m} onCapture={handleVisionCapture} onAspect={setAspect} />
       case 'plan': return <PlanCard msg={m} onAnswer={handlePromptAnswer} onChange={handlePlanChange} />
       case 'memoryPlan': return <MemoryPlanCard msg={m} onAnswer={handlePromptAnswer} onChange={handleMemoryPlanChange} />
+      case 'jobPlan': return <JobPlanCard msg={m} onAnswer={handlePromptAnswer} />
       case 'prompt': return <PromptCard msg={m} onAnswer={handlePromptAnswer} />
       case 'job': return <ActivityCard item={m} onStop={handleStopTask} />
       case 'notification': return <NotificationCard msg={m} onTalkAck={handleTalkAck} />
       case 'answer': return <AnswerCard msg={m} />
-      case 'dak': return <DakBox dak={m} onShowFile={showDakFile} onAnswer={answerDak} onClear={clearDak} onRetry={retryDak} />
+      case 'dak': return <DakBox dak={m} onShowFile={showFileHere} onAnswer={answerDak} onClear={clearDak} onRetry={retryDak} />
       default: return null
     }
   }, [handleVisionCapture, handlePromptAnswer, handlePlanChange, handleMemoryPlanChange, handleStopTask, setAspect,
-    handleTalkAck, liveAwake, liveUi.door, showDakFile, answerDak, clearDak, retryDak])
+    handleTalkAck, liveAwake, liveUi.door, answerDak, clearDak, retryDak])
 
   // On the stage.
   const renderContent = renderBody
@@ -1782,7 +1789,7 @@ export default function ChatView({ onLogout }) {
   const openPrompts = useMemo(() => messages.filter(isOpenPrompt), [messages])
   // With Munshi, Live is told of every open card by its id (those from before it was on, or from a
   // reconnect, too) and when one is gone; what to say about one comes with `prompt_ask`.
-  const liveCardsRef = useRef(new Map())            // id → its title, as Live was told
+  const liveCardsRef = useRef(new Map())            // id → { title, requestId }, as Live was told
   const liveHears = munshiOn && liveUi.on && liveUi.listening
   useEffect(() => {
     const told = liveCardsRef.current
@@ -1795,8 +1802,8 @@ export default function ChatView({ onLogout }) {
     }
     for (const p of openPrompts) {
       if (told.has(p.id)) continue
-      told.set(p.id, p.title || p.message)
-      liveRef.current.needsYou(told.get(p.id), true, { id: p.id })
+      told.set(p.id, { title: p.title || p.message, requestId: p.requestId || '' })
+      liveRef.current.needsYou(told.get(p.id).title, true, { id: p.id, requestId: p.requestId || '' })   // requestId: its task (L-021)
     }
   }, [openPrompts, messages, liveHears])
   // The card being asked here is gone (closed while this screen was disconnected, or its time ran out).

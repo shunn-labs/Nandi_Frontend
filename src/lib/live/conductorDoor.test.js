@@ -105,7 +105,9 @@ test('nandi_stop_heard_while_she_is_silent_waits_for_the_whole_line', () => runT
   clock.advance(1)
   await m.c.handle(heard('Nandi ruko'))
   await s.advanceUntilIdle()
-  assert.deepEqual(b.link.cancelled, [t2.id], 'then everything stops, as "Nandi, ruko" always did')
+  // spec L-021: every running task is stopped. In this rig no "cancelled" answer ever ended the first one (the brain's
+  // door stopped it, its frame is still to come), so it still counts as running and is asked to stop again: harmless
+  assert.deepEqual(b.link.cancelled, [t.id, t2.id], 'then everything stops, as "Nandi, ruko" always did')
   assert.equal(b.door.calls.length, 1)
 }))
 

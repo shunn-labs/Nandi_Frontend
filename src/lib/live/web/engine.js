@@ -37,6 +37,10 @@
 //  - Speed marks per command (spec L-004): your last word → sent to the
 //    brain, sent → its result, result → spoken; the medians of the last 20
 //    go to the panel as { kind: speed }.
+//  - The brain's quick actions (spec L-020): with brain.httpUrl the engine
+//    fetches the brain's list of one-step commands it runs by rule (at each
+//    Live start, every 5 min, and at a new sign-in) and hands it to the judge;
+//    a low-risk command the judge matched to one carries the pick to the brain.
 //
 //  Everything browser-specific comes in through `deps` (browserDeps.js in a
 //  page, fakes in engine.test.js). What the panel reads goes to onMessage:
@@ -54,6 +58,7 @@ import { IllegalStateError, LiveEchoCheck } from '../echoCheck.js'
 import { LiveEars } from '../ears.js'
 import { LiveGate } from '../gate.js'
 import { LiveMeter } from '../meter.js'
+import { QuickActionsFeed } from '../quickActions.js'
 import { Reporter } from '../reporter.js'
 import { CancelledError, cancelReason, childController, createScheduler, errMessage, isCancel, launch, monotonicNow } from '../scheduler.js'
 import { Sleeper } from '../sleeper.js'
@@ -119,9 +124,10 @@ export class LiveEngine {
    *             only where a voiceprint exists: Live on the voice server)
    *             warmTts: true = open the voice's connection ahead of speech (spec L-015; the voice server)
    * storage     localStorage (keys, meter, day logs, task records), or a fake
-   * brain       { getToken, url, clientId, deviceName, recentChat? } – commands go to Nandi's brain; null =
+   * brain       { getToken, url, httpUrl?, clientId, deviceName, recentChat? } – commands go to Nandi's brain; null =
    *             the test build's pretend commands (the lab). recentChat(n) → [{ who: owner|nandi, text }]:
-   *             the chat's last lines, read at each wake for the judge
+   *             the chat's last lines, read at each wake for the judge. httpUrl: the brain's http(s) base for
+   *             GET /api/live/quick-actions (spec L-020); without it the judge knows no quick actions
    *             (deps.random: the quick lines' chooser, Math.random by default)
    * voice       false = Live never speaks (the lab's pipeline mode: no voice credits)
    * sleeps      true (default) = Live starts asleep and wakes on "hey Nandi" (deps.loadWake) or wake();
@@ -170,13 +176,15 @@ export class LiveEngine {
     this.taskList = new TaskList({
       bus: this.bus, store: this.store, timing: pack.brain.timing, defaultHoldS: pack.timing.holdS,
       onFinished: t => this.reporter.add(t), onNotice: t => this.notice(t), clock, scheduler: this.sched, wallMs,
-      onEnded: t => this.timed(t),
+      onEnded: t => this.timed(t), onError,
     })
     this.reporter = new Reporter({
       voice: () => (this.session ? this.session.voice : null), judge: () => (this.session ? this.session.judge : null),
       tasks: this.taskList, timing: pack.brain.timing, needsYouText: pack.brain.needsYou, clock,
       signal: this.root.signal, onError, onTold: batch => this.spoken(batch), ownerName: () => this.keys.value.name,
-      verbatimMaxWords: pack.brain.reportVerbatimMaxWords,
+      verbatimMaxWords: pack.brain.reportVerbatimMaxWords, plainMaxWords: pack.brain.reportPlainMaxWords,
+      againMaxWords: pack.brain.reportAgainMaxWords, manyLines: pack.brain.reportMany,
+      quietNow: () => (this.session && this.session.conductor ? this.session.conductor.quietForReport() : true),
     })
     this.link = null
     if (brain) {
@@ -187,8 +195,13 @@ export class LiveEngine {
         freshS: pack.brain.timing.linkFreshS, checkS: pack.brain.timing.linkCheckS,
         controlS: pack.brain.timing.doorS, onFeatures: () => this.doorChanged(),
       })
-      launch(sig => this.taskList.run(sig), { signal: this.root.signal, onError })   // the one worker
+      launch(sig => this.taskList.run(sig), { signal: this.root.signal, onError })   // the worker: up to max_running tasks at once
     }
+    /** The brain's quick actions for the judge (spec L-020); null without brain.httpUrl. */
+    this.quickFeed = brain && brain.httpUrl
+      ? new QuickActionsFeed({ fetch: deps.fetch, httpUrl: brain.httpUrl, getToken: brain.getToken, setRepeat: deps.setRepeat,
+        clearRepeat: deps.clearRepeat, onError })
+      : null
   }
 
   get on() {
@@ -288,7 +301,7 @@ export class LiveEngine {
       { scheduler: sched })
     s.conductor = new Conductor({ voice: s.voice, judge: s.judge, executor: s.executor, store: this.store, bus: this.bus,
       meter: this.meter, pack, scheduler: sched, setHang: ms => s.gate.setHang(ms), clock, signal: sig, onError: this.onError,
-      wallMs: this.wallMs })
+      wallMs: this.wallMs, quickActions: () => (this.quickFeed ? this.quickFeed.text : '') })
     s.ears = new LiveEars({ meter: this.meter, timing: pack.timing, scheduler: sched, clock, signal: sig, onError: this.onError,
       keepAudio: deps.voiceGate != null, micRate: pack.micRate,                     // voice ID keeps each line's audio (L-011)
       sessionFactory: scribeFactory({ pack, tokens: s.tokens, WebSocket: deps.WebSocket, setTimer: deps.setTimer,
@@ -385,6 +398,7 @@ export class LiveEngine {
     this.bus.emit('listening', { on: true })
     if (this.link) {
       this.reporter.enabled = true
+      if (this.quickFeed) this.quickFeed.start()     // the brain's quick actions for the judge: now, then every 5 min (L-020)
       this.refreshLink()
       if (!s.sleeper) {                              // always awake (the lab): kept from now on
         this.link.warm()
@@ -453,6 +467,7 @@ export class LiveEngine {
     this.reporter.enabled = false
     this.reporter.clear()                            // nothing from before is told after Live is on again
     if (this.link) this.link.keep(false)             // let go once the running task (if any) is done
+    if (this.quickFeed) this.quickFeed.stop()        // no judge while off: the list is fetched again at the next start
     if (dropped) this.notice(`Dropped ${dropped} command${dropped > 1 ? 's' : ''} not sent yet`)
     this.teardown(s)
     this.send({ type: 'control', control: false, listening: false })
@@ -497,6 +512,7 @@ export class LiveEngine {
     if (pending) pending.ctl.controller.abort(new CancelledError('disposed'))
     this.root.abort(new CancelledError('disposed'))
     this.stopIdlePump()
+    if (this.quickFeed) this.quickFeed.stop()
     this.offBus()
   }
 
@@ -641,6 +657,7 @@ export class LiveEngine {
     if (this.lastToken !== undefined) this.link.reset()   // a new sign-in: the kept connection used the old one
     this.lastToken = token
     this.taskList.setLink(token ? this.link : null)
+    if (this.quickFeed) this.quickFeed.refresh()          // a new sign-in gets the quick actions at once; signed out empties them (L-020)
   }
 
   /**
@@ -695,8 +712,12 @@ export class LiveEngine {
     if (!t.sentAt) return                            // never sent: nothing to time
     const hangS = this.pack.timing.hangMs / 1000      // the line ends a pause after your last word
     const startMs = t.heardAt ? (t.sentAt - t.heardAt + hangS) * 1000 : null
-    this.meter.taskTimed({ startMs, brainMs: (t.ended - t.sentAt) * 1000 })
-    this.bus.emit('speed', this.meter.speed())
+    const brainMs = (t.ended - t.sentAt) * 1000
+    this.meter.taskTimed({ startMs, brainMs })
+    // `last`: this task's own marks (L-018). Its id is the brain's request id, so the voice server's log line
+    // joins the brain's turn row; readers that only know the medians ignore it.
+    this.bus.emit('speed', { ...this.meter.speed(),
+      last: { id: t.id, start_ms: startMs == null ? null : Math.round(startMs), brain_ms: Math.round(brainMs), status: t.status } })
   }
 
   /** A report about these tasks starts: how long after their results came. */
@@ -726,13 +747,15 @@ export class LiveEngine {
   /**
    * A card that waits for you came up on this screen, or closed. card (spec L-017, a brain with Munshi): { id }, and
    * with the brain's question for this device { id, say, listen_s }: Live asks it, and wakes for that if it is asleep.
+   * card.requestId (spec L-021): the task it waits on, so the right one of several running tasks is marked.
    */
   async needsYou(title, open = true, card = null) {
     if (open && card && card.say && this.asleep) await this.wake('card')
     const c = this.session && this.session.conductor
+    const taskId = card && card.requestId ? String(card.requestId).slice(0, 80) : ''
     if (c) c.needsYou(title, open, card)
-    else if (open) this.taskList.needsYou(title)
-    else this.taskList.answered()
+    else if (open) this.taskList.needsYou(title, taskId)
+    else this.taskList.answered(taskId)
   }
 
   // ── the echo check (Settings › Check echo) ──────────────────────────

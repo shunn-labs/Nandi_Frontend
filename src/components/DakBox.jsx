@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import Markdown from './Markdown.jsx'
 import { dakGroups, fileVerb, sizeText, sourceLabel, whenLabel } from '../lib/dak.js'
+import { isReport } from '../lib/report.js'
 import './DakBox.css'
 
 /**
@@ -64,9 +65,9 @@ export default function DakBox({ dak, onShowFile, onAnswer, onClear, onRetry }) 
                     return (
                       <li key={f.id}>
                         <span className="dak__file" title={f.mime || undefined}>{name}{f.size ? <small> · {sizeText(f.size)}</small> : null}</span>
-                        <button className="devices__btn" onClick={() => show(f.id)} disabled={st === 'opening'}
+                        <button className={`devices__btn${isReport(f) ? ' dak__yes' : ''}`} onClick={() => show(f.id)} disabled={st === 'opening'}
                           title={st && st !== 'opening' && st !== 'shown' ? st : 'Show it on this screen'}>
-                          {st === 'opening' ? 'Opening…' : st === 'shown' ? 'Shown' : st ? 'Failed: try again' : fileVerb(f.mime)}
+                          {st === 'opening' ? 'Opening…' : st === 'shown' ? 'Shown' : st ? 'Failed: try again' : fileVerb(f.mime, f.name)}
                         </button>
                       </li>
                     )

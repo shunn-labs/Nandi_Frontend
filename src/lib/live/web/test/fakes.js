@@ -3,7 +3,8 @@
 //
 //    FakeLocks     navigator.locks: request(name, {ifAvailable, signal}, cb)
 //    FakeNet       fetch + WebSocket: ElevenLabs tokens and voice, Scribe
-//                  sessions, Nandi's brain (/ws/chat). Records every request.
+//                  sessions, Nandi's brain (/ws/chat, and its quick actions
+//                  over GET /api/live/quick-actions). Records every request.
 //    FakeClaude    an Anthropic client: messages.create(params, options)
 //    fakeMic, fakeVad, fakeWake, FakeSpeaker, FakeTimers
 //
@@ -219,6 +220,9 @@ export function madeClips(pack, voiceId, model) {
 
 // ── fetch + WebSocket ───────────────────────────────────────────────────
 const SCRIBE = 'wss://api.elevenlabs.io/v1/speech-to-text/realtime?'
+/** The brain's quick actions as its GET /api/live/quick-actions renders them for the judge (spec L-020). */
+export const QUICK_ACTIONS_TEXT = 'QUICK ACTIONS (one per line: domain.tool on devices — label; args):\n' +
+  '- ubuntu_control.set_volume on pc — set the PC volume; args: percent int 0-100 (required), target one of output|input, mute bool'
 const OPEN = 1
 const CLOSED = 3
 
@@ -253,6 +257,9 @@ export class FakeNet {
     this.held = []                     // brain queries the test answers by hand
     this.brainPongs = true             // the brain answers a ping (its reader does, even mid-task)
     this.brainFeatures = ['speech']    // what the sign-in answer says the brain can do ("notes": spec L-008)
+    this.quickStatus = 200             // GET /api/live/quick-actions: 200, or 404 for a brain without a quick road (spec L-020)
+    this.quickActions = { text: QUICK_ACTIONS_TEXT, count: 1, version: 'abc123def456' }
+    this.quickCalls = []               // each GET: { url, auth }
     const net = this
     this.fetch = async (url, init = {}) => net.onFetch(String(url), init)
     this.WebSocket = class FakeWebSocket {
@@ -311,6 +318,12 @@ export class FakeNet {
       const status = this.ttsStatus.get(body.model_id) ?? 200
       if (status !== 200) return response(status, { text: `{"detail":"${body.model_id} not allowed"}` })
       return response(200, { chunks: [new Uint8Array(4801), new Uint8Array(4799)] })   // 0.2 s at 24 kHz, odd split
+    }
+    if (url.endsWith('/api/live/quick-actions')) {                 // the brain's quick actions for the judge (spec L-020)
+      const h = init.headers || {}
+      this.quickCalls.push({ url, auth: h.authorization || h.Authorization || '' })
+      if (this.quickStatus !== 200) return response(this.quickStatus, { text: '{"detail":"Not Found"}' })
+      return response(200, { json: this.quickActions })
     }
     return response(404)
   }

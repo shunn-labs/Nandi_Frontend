@@ -15,6 +15,11 @@
 //
 //  The key is the owner's own, pasted in Settings and kept in this browser
 //  (hence dangerouslyAllowBrowser). 15 s timeout, 1 retry, cancellable.
+//
+//  A client that declares `takesLine` (Chetana's brain look-alike, which posts
+//  to the brain instead of Anthropic) gets the judged words in the request
+//  OPTIONS of a judge call, never in the Messages body: the brain prepares his
+//  memory for them meanwhile (spec L-019). The SDK path gets none.
 // ═══════════════════════════════════════════════════════════
 
 import { cancelReason, errMessage, guard, isCancel, monotonicNow } from '../scheduler.js'
@@ -84,11 +89,17 @@ export class ClaudeJudge {
     return this.client
   }
 
-  /** One Messages call; a cancelled signal rejects with CancelledError (the request is aborted). */
-  async call(params, signal) {
+  /**
+   * One Messages call; a cancelled signal rejects with CancelledError (the request is aborted). `line`: the
+   * judged words, handed over in the options only to a client that takes them (takesLine === true).
+   */
+  async call(params, signal, line = '') {
     const client = await guard(this.getClient(), signal)
+    const opts = {}
+    if (signal) opts.signal = signal
+    if (line && client.takesLine === true) opts.line = line
     try {
-      return await guard(client.messages.create(params, signal ? { signal } : undefined), signal)
+      return await guard(client.messages.create(params, Object.keys(opts).length ? opts : undefined), signal)
     } catch (e) {
       if (isCancel(e) || (signal && signal.aborted)) throw (signal && signal.aborted ? cancelReason(signal) : e)
       throw e
@@ -100,7 +111,8 @@ export class ClaudeJudge {
     const t0 = this.now()
     let m
     try {
-      m = await this.call(messageParams(judgeRequest(this.pack, ctx)), signal)
+      const req = judgeRequest(this.pack, ctx)
+      m = await this.call(messageParams(req), signal, req.line)
     } catch (e) {
       if (isCancel(e)) throw e
       this.lastError = errorText(e)

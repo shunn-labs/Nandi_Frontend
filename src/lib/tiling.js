@@ -234,7 +234,7 @@ export function layoutTiles(tiles, box, { gap = 10, pad = 0, head = HEAD, maxExa
 // It sits in the middle of its place.
 
 /** Widths (px) of the windows sized to their content, by item type (useStageItems). */
-export const FIT_WIDTH = { answer: 640, prompt: 480, plan: 480, memoryPlan: 480, job: 480, notification: 460, audio: 420 }
+export const FIT_WIDTH = { answer: 640, prompt: 480, plan: 480, memoryPlan: 480, jobPlan: 540, job: 480, notification: 460, audio: 420 }
 
 /** item (useStageItems' descriptor) → { mode: 'media' | 'content' | 'fill', w? } */
 export function fitOf(item) {

@@ -35,7 +35,7 @@ test('every_section_the_core_needs_is_there', () => {
   assert.ok(pack.brain.timing.linkTries >= 1 && pack.brain.timing.taskTimeoutS > 0)
   assert.ok(pack.brain.needsYou.en.includes('{title}') && pack.brain.needsYou.hi.includes('{title}'))
   for (const key of ['presence', 'ok', 'go_on', 'dictation_start', 'cancelled', 'done', 'sorry', 'busy_on', 'busy_off',
-    'removed', 'saved', 'discarded', 'my_mistake', 'end_ask']) assert.ok(pack.clips[key].length >= 1, `clip ${key}`)
+    'removed', 'saved', 'discarded', 'my_mistake', 'end_ask', 'job_started']) assert.ok(pack.clips[key].length >= 1, `clip ${key}`)
   assert.ok(pack.judge.system && pack.judge.tidySystem && pack.brain.reportSystem)
   assert.equal(pack.judge.tidySchema.type, 'object')
   assert.equal(pack.brain.reportSchema.type, 'object')
@@ -82,7 +82,9 @@ test('pack_v4_carries_hold_by_risk_and_the_link_ping', () => {
   const bt = pack.brain.timing
   assert.ok(bt.linkPingS > 0 && bt.linkPongS > 0 && bt.linkFreshS > 0 && bt.linkCheckS > 0)
   assert.ok(bt.linkFreshS < bt.linkPingS, 'a task after a quiet spell is checked before the regular ping would catch it')
-  for (const w of ['call', 'whatsapp', 'send', 'delete', 'pay', 'shut down']) assert.ok(pack.words.risky.includes(w), w)
+  for (const w of ['call', 'send', 'message', 'delete', 'pay', 'shut down']) assert.ok(pack.words.risky.includes(w), w)
+  // L-018: naming the phone or WhatsApp is not risky by itself ("open WhatsApp on my phone" goes at once)
+  for (const w of ['phone', 'whatsapp']) assert.ok(!pack.words.risky.includes(w), `${w} is not a risky word`)
   for (const schema of [pack.brain.verdictSchema, pack.sleep.brainVerdictSchema]) {
     assert.deepEqual(schema.properties.risk.enum, ['low', 'high'])
     assert.ok(schema.required.includes('risk'))
@@ -193,7 +195,7 @@ test('pack_v12_quicker_turns', () => {
 
 test('pack_v9_reports_are_short_batched_and_skip_what_is_still_open', () => {
   assert.ok(pack.version >= 9)
-  assert.equal(pack.brain.reportVerbatimMaxWords, 15)
+  assert.equal(pack.brain.reportVerbatimMaxWords, 12)             // 15 in v9; 12 since v16 (spec L-019: the brain's own line stays short)
   assert.equal(pack.brain.timing.reportHoldOpenS, 20)
   assert.equal(pack.brain.timing.reportQuietS, 2.5)
   const r = pack.brain.reportSystem
@@ -220,4 +222,171 @@ test('pack_v13_dak_offers', () => {
   const noClip = JSON.parse(packText)
   delete noClip.clips.dak_later
   assert.throws(() => parsePack(noClip), /clips\.dak_later/)
+})
+
+test('pack_v16_early_judge_short_acks_and_job_started', () => {
+  assert.ok(pack.version >= 16)
+  assert.equal(pack.timing.earlyJudgeMs, 300)                     // spec L-019: the judge starts on a partial unchanged this long
+  assert.equal(parsePack(packText.replace('"early_judge_ms": 300,', '')).timing.earlyJudgeMs, 0, 'an older pack: only on the final line')
+  const job = pack.clips.job_started                              // the long road's line, reserved for the ports (nothing plays it yet)
+  assert.ok(job.length >= 6 && job.length <= 12)
+  assert.ok(job.some(t => /[\u0900-\u097F]/.test(t)) && job.some(t => /^[\x20-\x7E]+$/.test(t)), 'English and Hindi')
+  for (const t of job) assert.ok(/screen|स्क्रीन/i.test(t), `names the screen: ${t}`)
+  for (const [name, system] of Object.entries({ judge: pack.judge.system, brain: pack.brain.system, sleep: pack.sleep.system,
+    sleepBrain: pack.sleep.brainSystem })) {
+    assert.ok(system.includes('"say" is "" or 1 to 3 words'), `${name}: the short ack rule`)
+    assert.ok(system.includes('never the content of the command and never his words read back'), `${name}: no read-back`)
+    assert.ok(system.includes('name the target in at most 4 words'), `${name}: a risky one names its target`)
+    assert.ok(!system.includes('a tiny acknowledgement of 0 to 4 words'), `${name}: the old rule is gone`)
+    assert.ok(!system.includes('Good night!'), `${name}: the example ack is short`)
+  }
+  assert.equal(pack.brain.reportVerbatimMaxWords, 12)
+})
+
+test('pack_v17_chetana_picks_the_quick_action', () => {
+  assert.ok(pack.version >= 17)
+  // spec L-020: `action` in BOTH brain verdict schemas (the web and Chetana judge with the sleep one), required, null or a closed
+  // object; args as name/value text pairs (structured outputs: every object closed, no free-form object, no `nullable`)
+  for (const [name, schema] of Object.entries({ brain: pack.brain.verdictSchema, sleepBrain: pack.sleep.brainVerdictSchema })) {
+    const a = schema.properties.action
+    assert.ok(a, `${name}: action`)
+    assert.ok(schema.required.includes('action'), `${name}: required`)
+    assert.deepEqual(a.anyOf.map(x => x.type), ['null', 'object'], name)
+    const o = a.anyOf[1]
+    assert.equal(o.additionalProperties, false, name)
+    assert.deepEqual(o.required, ['tool', 'device', 'args'], name)
+    assert.equal(o.properties.tool.type, 'string')
+    assert.deepEqual(o.properties.device.enum, ['pc', 'phone', 'tab', 'home', 'screen'], name)
+    assert.equal(o.properties.args.type, 'array')
+    const pair = o.properties.args.items
+    assert.equal(pair.additionalProperties, false, name)
+    assert.deepEqual(pair.required, ['name', 'value'], name)
+    assert.deepEqual([pair.properties.name.type, pair.properties.value.type], ['string', 'string'], `${name}: text pairs`)
+    assert.ok(!JSON.stringify(schema).includes('nullable'), `${name}: no nullable (a 400)`)
+    assert.ok(schema.required.includes('risk') && schema.additionalProperties === false, `${name}: the rest as in v4`)
+  }
+  for (const schema of [pack.judge.verdictSchema, pack.sleep.verdictSchema]) assert.ok(!('action' in schema.properties), 'no brain: no action')
+  for (const [name, system] of Object.entries({ brain: pack.brain.system, sleepBrain: pack.sleep.brainSystem })) {
+    assert.ok(system.includes('7. action — the user context may hold a QUICK ACTIONS list'), `${name}: the field text`)
+    assert.ok(system.includes('quick_actions'), `${name}: the examples show the context key`)
+    assert.ok(system.includes('"action":{"tool":"ubuntu_control.set_volume","device":"pc","args":[{"name":"percent","value":"30"}]}'), `${name}: the filled example`)
+    assert.ok(system.includes('NEW LINE: "Nandi, shut down the PC and lights off"'), `${name}: the two-part example`)
+    assert.equal((system.match(/"action":null/g) || []).length, 14, `${name}: every brain-connected example carries action (7 in v17, +2 effort examples in v18, +2 in v19, +3 in v20)`)
+    assert.ok(!system.includes('QUICK ACTIONS (one per line'), `${name}: the list itself is not in the cached system text`)
+  }
+  for (const system of [pack.judge.system, pack.sleep.system]) assert.ok(!system.includes('7. action') && !system.includes('"action"'), 'no brain: no action field')
+  // the brain's quick road keeps a copy of this list (claude_engine/quickroad.py RISKY_WORDS, "pack v15"): a change here must follow there
+  assert.equal(pack.words.risky.length, 40)
+  // an older pack without the field still loads (the core reads action leniently; the judge simply never fills it)
+  const old = JSON.parse(packText)
+  for (const schema of [old.brain.verdict_schema, old.sleep.brain_verdict_schema]) {
+    delete schema.properties.action
+    schema.required = schema.required.filter(k => k !== 'action')
+  }
+  const p = parsePack(old)
+  assert.ok(!('action' in p.brain.verdictSchema.properties) && !('action' in p.sleep.brainVerdictSchema.properties))
+})
+
+test('pack_v18_four_tasks_at_once_and_the_verdicts_effort', () => {
+  assert.ok(pack.version >= 18)
+  // spec L-021: how many of his tasks the brain runs at once; an older pack runs one at a time, as before
+  assert.equal(pack.brain.timing.maxRunning, 4)
+  const old = JSON.parse(packText)
+  delete old.brain.timing.max_running
+  assert.equal(parsePack(old).brain.timing.maxRunning, 1, 'an older pack: one at a time')
+  // `effort` in BOTH brain verdict schemas (the web and Chetana judge with the sleep one), required, one of three words
+  for (const [name, schema] of Object.entries({ brain: pack.brain.verdictSchema, sleepBrain: pack.sleep.brainVerdictSchema })) {
+    assert.deepEqual(schema.properties.effort.enum, ['quick', 'auto', 'deep'], name)
+    assert.equal(schema.properties.effort.type, 'string', name)
+    assert.ok(schema.required.includes('effort'), `${name}: required`)
+    assert.ok(schema.required.includes('action') && schema.required.includes('risk') && schema.additionalProperties === false, `${name}: the rest as in v17`)
+    assert.ok(!JSON.stringify(schema).includes('nullable'), `${name}: no nullable (a 400)`)
+  }
+  for (const schema of [pack.judge.verdictSchema, pack.sleep.verdictSchema]) assert.ok(!('effort' in schema.properties), 'no brain: no effort')
+  // the rule in both brain prompts, after the action rule, with the words of the plan; every brain-connected example carries it
+  for (const [name, system] of Object.entries({ brain: pack.brain.system, sleepBrain: pack.sleep.brainSystem })) {
+    assert.ok(system.includes('8. effort — which road the command takes in Nandi\'s brain'), `${name}: the field text`)
+    for (const w of ['jaldi', 'quickly', 'think deeply', 'achhe se socho', 'अच्छे से सोचो', 'dhyan se', 'बड़ा काम', 'When unsure, "auto"']) {
+      assert.ok(system.includes(w), `${name}: ${w}`)
+    }
+    assert.ok(system.indexOf('7. action') < system.indexOf('8. effort') && system.indexOf('8. effort') < system.indexOf('Examples with the brain connected'), `${name}: after action, before the examples`)
+    assert.equal((system.match(/"effort":"auto"/g) || []).length, 14, `${name}: the brain-connected examples of v17, v19 and v20 say auto`)
+    assert.ok(system.includes('NEW LINE: "Nandi jaldi se fan off kar do"') && system.includes('"action":null,"covers":"none","effort":"quick"}'), `${name}: a quick example`)
+    assert.ok(system.includes('achhe se socho aur solar panels') && system.includes('"action":null,"covers":"none","effort":"deep"}'), `${name}: a deep example`)
+    assert.equal((system.match(/"effort":"/g) || []).length, 17, `${name}: every brain-connected example carries effort, no other`)
+  }
+  for (const system of [pack.judge.system, pack.sleep.system]) assert.ok(!system.includes('8. effort') && !system.includes('"effort"'), 'no brain: no effort field')
+  assert.ok(pack.brain.system.startsWith(pack.judge.system.slice(0, -'Reply with the JSON object only.\n'.length)), 'the no-brain prompt is still its prefix')
+  // an older pack without the field still loads (the core reads effort leniently; the judge simply never fills it)
+  const older = JSON.parse(packText)
+  for (const schema of [older.brain.verdict_schema, older.sleep.brain_verdict_schema]) {
+    delete schema.properties.effort
+    schema.required = schema.required.filter(k => k !== 'effort')
+  }
+  const p = parsePack(older)
+  assert.ok(!('effort' in p.brain.verdictSchema.properties) && !('effort' in p.sleep.brainVerdictSchema.properties))
+})
+
+test('pack_v19_a_quick_pick_only_for_his_whole_line', () => {
+  assert.ok(pack.version >= 19)
+  // spec L-022: `covers` in BOTH brain verdict schemas, required, written right after `action` (structured outputs keep the
+  // schema's order), so the judge reads his line once more with its pick in front of it
+  for (const [name, schema] of Object.entries({ brain: pack.brain.verdictSchema, sleepBrain: pack.sleep.brainVerdictSchema })) {
+    assert.deepEqual(schema.properties.covers, { type: 'string', enum: ['all', 'part', 'none'] }, name)
+    for (const keys of [Object.keys(schema.properties), schema.required]) assert.equal(keys.indexOf('covers'), keys.indexOf('action') + 1, `${name}: right after action`)
+  }
+  for (const schema of [pack.judge.verdictSchema, pack.sleep.verdictSchema]) assert.ok(!('covers' in schema.properties), 'no brain: no covers')
+  for (const [name, system] of Object.entries({ brain: pack.brain.system, sleepBrain: pack.sleep.brainSystem })) {
+    for (const w of ['It is a shortcut for the plainest commands only. null is always safe', 'kind is quick_command (a question or a correction never has one)',
+      'his whole line asks for exactly ONE thing and one listed action does all of it', 'every argument is something he said in this line',
+      'he names no device and it is not about a light, a switch or Nandi\'s own screen', 'the line leans on something said before', 'When unsure, null.', 'covers — written after action']) {
+      assert.ok(system.includes(w), `${name}: ${w}`)
+    }
+    assert.ok(!system.includes('Fill action only when kind is quick_command, risk is low, and exactly ONE'), `${name}: the old, looser rule is gone`)
+    // every example says it, and it agrees with the example's own action
+    const examples = system.split('\n').filter(l => l.startsWith('{') && l.includes('"action":')).map(l => JSON.parse(l))
+    assert.equal(examples.length, 17, name)
+    for (const e of examples) assert.equal(e.covers, e.action ? 'all' : 'none', `${name}: ${e.command}`)
+    assert.deepEqual(examples.filter(e => e.action).map(e => e.action.tool).sort(), ['android.set_setting', 'screen.close', 'ubuntu_control.set_volume'], name)
+    for (const l of ['mere phone ka torch on kar do', 'PC pe YouTube kholo aur koi bhajan chala do', 'volume thoda kam karo']) assert.ok(system.includes(`NEW LINE: "${/torch/.test(l) ? 'Nandi, ' : ''}${l}"`), `${name}: ${l}`)
+  }
+  for (const system of [pack.judge.system, pack.sleep.system]) assert.ok(!system.includes('"covers"'), 'no brain: no covers field')
+  // an older pack without the field still loads, and its picks ride as before (conductorBrain.test.js)
+  const older = JSON.parse(packText)
+  for (const schema of [older.brain.verdict_schema, older.sleep.brain_verdict_schema]) {
+    delete schema.properties.covers
+    schema.required = schema.required.filter(k => k !== 'covers')
+  }
+  assert.ok(!('covers' in parsePack(older).brain.verdictSchema.properties))
+})
+
+test('pack_v20_bursts_short_acks_and_the_long_road_by_the_work', () => {
+  assert.ok(pack.version >= 20)
+  // spec L-023: the numbers of the reporter and the ack
+  assert.deepEqual([pack.thresholds.ackMaxWords, pack.thresholds.ackRiskyMaxWords], [4, 7])
+  assert.deepEqual([pack.brain.reportPlainMaxWords, pack.brain.reportAgainMaxWords, pack.brain.reportVerbatimMaxWords], [6, 8, 12])
+  assert.deepEqual([pack.brain.timing.burstS, pack.brain.timing.reportBurstQuietS, pack.brain.timing.reportAgainS], [8, 3.5, 4])
+  assert.deepEqual(pack.brain.reportMany.two, { en: 'Both done.', hi: 'दोनों काम हो गए।' })
+  assert.ok(pack.brain.reportMany.many.en.includes('{n}') && pack.brain.reportMany.many.hi.includes('{n}'))
+  assert.ok(pack.brain.reportSystem.includes('"told_again"'))
+  for (const [name, system] of Object.entries({ brain: pack.brain.system, sleepBrain: pack.sleep.brainSystem })) {
+    // the long road is chosen by the work, not by his words alone and not by their number
+    for (const w of ['or when the work itself is big', 'The number of words never decides it', 'comparing several things in depth',
+      'so never make one up', 'screen for Nandi\'s own screen']) assert.ok(system.includes(w), `${name}: ${w}`)
+    assert.ok(!system.includes('The size of the task never decides it'), `${name}: the old rule is gone`)
+    // no example of a command breaks the ack rule it stands for
+    const examples = system.split('\n').filter(l => l.startsWith('{') && l.includes('"kind":"quick_command"')).map(l => JSON.parse(l))
+    for (const e of examples) {
+      const n = e.say.trim().split(/\s+/).filter(Boolean).length
+      assert.ok(n <= 4, `${name}: "${e.say}" has ${n} words`)
+    }
+  }
+  // an older pack: no plain results, no bursts, acks of any length
+  const old = JSON.parse(packText)
+  for (const k of ['report_plain_max_words', 'report_again_max_words', 'report_many']) delete old.brain[k]
+  for (const k of ['burst_s', 'report_burst_quiet_s', 'report_again_s']) delete old.brain.timing[k]
+  for (const k of ['ack_max_words', 'ack_risky_max_words']) delete old.thresholds[k]
+  const p = parsePack(old)
+  assert.deepEqual([p.brain.reportPlainMaxWords, p.brain.reportMany, p.brain.timing.burstS, p.brain.timing.reportAgainS], [0, {}, 0, 0])
+  assert.equal(p.thresholds.ackMaxWords, Number.MAX_SAFE_INTEGER)
 })

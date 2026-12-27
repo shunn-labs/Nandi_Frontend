@@ -18,7 +18,7 @@ export const NOTHING = { on: false, canListen: false, id: '', phase: '', hearing
 export const munshiView = createStore(NOTHING)
 
 /** A summary or a plan takes longer to answer than a yes. */
-export const listenSeconds = (msg) => (msg.memoryPlan || msg.plan ? 45 : 20)
+export const listenSeconds = (msg) => (msg.memoryPlan || msg.jobPlan || msg.plan ? 45 : 20)
 
 const NOTES = {
   failed: 'That did not work. Tap the mic to try again, or tap an answer',

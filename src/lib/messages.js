@@ -52,6 +52,8 @@ export function promptMessage(f) {
     // "Remember this?" — the memory planner's plan (brain manager/memory/planner.py). Its own key:
     // `plan` above is a coding job's plan.
     memoryPlan: memoryPlanOf(f.memory_plan),
+    // A long job's plan, waiting for his yes (brain claude_engine/longplan.py). Its own key too.
+    jobPlan: jobPlanOf(f.job_plan),
     // How the brain's card door takes a spoken or typed answer (brain manager/interaction.py):
     // allow | yesno | pick | steps | text | tap ('' from an older brain); whether his words can change
     // it (a new card then comes); its short name ("M12", "C7").
@@ -98,8 +100,39 @@ export function memoryPlanOf(p) {
   }
 }
 
-/** The card's answer: the step numbers he unticked, as the brain's "leave out" field reads them. */
-export function memorySkip(steps, kept) {
+/**
+ * A long job's plan from a prompt frame's `job_plan`, or null:
+ *   { job_id, revision, title, steps: [{n, line, uses, effort}], found: [], assumptions: [],
+ *     left_out: [{text, why}], size: 'small'|'big', cost, limit }     (cost, limit: US dollars, 0 = unknown)
+ * A step without a line is dropped; numbers are the brain's (the card's answer names them).
+ */
+export function jobPlanOf(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return null
+  const things = (v) => (Array.isArray(v) ? v : []).filter(s => s && typeof s === 'object' && !Array.isArray(s))
+  const dollars = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0)
+  return {
+    job_id: asText(p.job_id),
+    revision: Number.isInteger(Number(p.revision)) && Number(p.revision) > 0 ? Number(p.revision) : 1,
+    title: asText(p.title).trim(),
+    steps: things(p.steps)
+      .map((s, i) => ({
+        n: Number.isInteger(Number(s.n)) && Number(s.n) > 0 ? Number(s.n) : i + 1,
+        line: asText(s.line).trim(),
+        uses: asText(s.uses).trim(),
+        effort: s.effort === 'high' ? 'high' : 'medium',
+      }))
+      .filter(s => s.line),
+    found: textList(p.found),
+    assumptions: textList(p.assumptions),
+    left_out: things(p.left_out).map(l => ({ text: asText(l.text).trim(), why: asText(l.why).trim() })).filter(l => l.text),
+    size: p.size === 'big' ? 'big' : 'small',
+    cost: dollars(p.cost_usd),
+    limit: dollars(p.limit_usd),
+  }
+}
+
+/** A plan card's answer: the step numbers he unticked, as the brain's "leave out" field reads them. */
+export function skipped(steps, kept) {
   return steps.filter(s => !kept.has(s.n)).map(s => s.n).join(',')
 }
 
@@ -229,7 +262,7 @@ export const answerKind = (msg) => msg.answers || answersOf(msg)
 function answersOf(msg) {
   const fields = Array.isArray(msg.fields) ? msg.fields : []
   if (msg.source === 'vault') return 'tap'
-  if (msg.memoryPlan) return 'steps'
+  if (msg.memoryPlan || msg.jobPlan) return 'steps'
   if (!fields.length) return 'allow'
   const f = fields.length === 1 && fields[0] ? fields[0] : null
   if (f && f.type === 'boolean') return 'yesno'

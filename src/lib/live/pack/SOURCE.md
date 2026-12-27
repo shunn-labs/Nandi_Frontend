@@ -78,6 +78,63 @@ Version history:
   `card_sleep_s` (8: a Live that woke only to ask goes back to sleep this long after it is over) and `door_s` 3 → 4
   (the brain's small model may need 2.3 s to read an unusual answer). `brain.needs_you` is said only for a brain
   without Munshi. An older pack gets the same numbers as defaults, and 3 s for `door_s`.
+- **15** (2026-12-26): three roads, day 1 (spec L-018). `words.risky` loses `phone` and `whatsapp`: naming the device
+  or the app is not risky by itself ("open WhatsApp on my phone" goes at once); the verbs stay (call, send, message,
+  delete, pay, shut down …). Not in the pack: the `speed` event carries each finished task's own marks.
+- **16** (2026-12-26): early judge, short acks (spec L-019). `timing.early_judge_ms` (300): the judge starts on a
+  partial transcript that has stayed unchanged this long, before the line is final; the final line reuses that
+  call when its words are the same (case and punctuation aside), else it is judged again; no final within
+  `final_wait_s` + `hang_ms` drops the call. 0 = only on the final line (an older pack). The quick_command rule in
+  all four judge prompts: `say` is "" or 1 to 3 words, never the command's content or his words read back; a
+  risky one names its target in at most 4 words; an empty `say` plays a `clips.ok` line instead (never the same
+  one twice in a row), still only for the first command of a burst. `clips.job_started` (8 versions, English and
+  Hindi, each naming the screen): the long road's "your job has started" line, reserved for the ports (no code
+  plays it yet). `brain.report_verbatim_max_words` 15 → 12: a brain line of 13 words or more goes through the
+  report call. Not in the pack: a judge client that declares `takesLine` gets the judged words in the request
+  options (Chetana's brain look-alike hands them to the brain, which prepares his memory meanwhile).
+- **17** (2026-12-26): Chetana picks the quick action (spec L-020). The brain keeps a short list of one-step device
+  commands it runs at once, by rule, without a model call (its quick road: open an app, the volume, media, a timer, a
+  light). The brain-mode verdict gains `action` (`brain.verdict_schema` and `sleep.brain_verdict_schema`, both required):
+  null, or `{tool, device, args}` with `tool` exactly as listed (`domain.tool`), `device` one of pc | phone | tab | home and
+  `args` as `[{name, value}]` text pairs (structured outputs allow no free-form object). Both brain prompts get the field
+  text ("7. action": only when kind is quick_command, risk is low and exactly ONE listed action does the WHOLE command
+  with every required argument in his words; otherwise null) and two examples (a PC volume line with the action filled,
+  a two-part "shut down the PC and lights off" with null); the brain-connected examples carry `"action":null`. The list
+  itself is NOT in the pack: it changes, and the system text is cached, so the judge reads it in its user context
+  (`quick_actions:` before `recent:`, `JudgeContext.quickActions`), fetched from the brain's `GET /api/live/quick-actions`
+  with the login token at each Live start, every 5 min and at a new sign-in (`quickActions.js`, `QuickActionsFeed`; the
+  web engine gets the brain's http base as `brain.httpUrl`). A low-risk quick_command carries the pick to the brain as
+  `quick {tool, device, args, confidence}` in the query frame (`task.quick`, `ChatProtocol.query`); a risky verdict, a
+  pack risky word, a question or a correction never does. The brain re-checks everything and runs it by rule ("Done." /
+  "हो गया।"), or goes its normal way. An older brain ignores `quick`; a brain without the route (404) leaves the list empty.
+- **18** (2026-12-26): four tasks at once, and how hard the brain should work (spec L-021). `brain.timing.max_running` (4):
+  the task list hands the brain up to this many tasks at the same time over the one kept connection, each task's frames
+  sorted to it by `request_id` (the brain runs up to four turns of one connection at once; an older brain still answers
+  them one after another). A task in its hold waits while others run; bare "ruko" / cancel stops every running task. An
+  older pack has no `max_running`: one at a time, as before. The brain-mode verdict gains `effort` (`brain.verdict_schema`
+  and `sleep.brain_verdict_schema`, both required): `quick` when he asks for speed (jaldi, quickly, abhi), `deep` when he
+  asks for care or calls it a big job (think deeply, achhe se socho, dhyan se, बड़ा काम), else `auto`; from his words only.
+  Both brain prompts get the rule ("8. effort", after the action rule) and two examples (a quick fan, a deep report); the
+  brain-connected examples carry `"effort":"auto"`. The task carries it to the brain in the query frame as `effort` (the
+  brain's roads: quick = low effort, few steps, no climb; deep = the long road); '' (an older pack) = auto. Not in the
+  pack: the page passes a card's `request_id` to Live, so the right one of several running tasks is marked "needs you".
+- **19** (2026-12-26): a quick action only for his whole line (spec L-022). A replay of past commands showed the judge picking
+  an action for a part of what was said ("open YouTube and play a song" → open YouTube) or guessing a device or a level.
+  Both brain prompts get a stricter rule 7 (exactly one thing, every argument said in this line, the device he named, else
+  null; "When unsure, null"), three examples, and the brain-mode verdict gains `covers` (`brain.verdict_schema` and
+  `sleep.brain_verdict_schema`, required, right after `action`): `all` when that one action does everything the line says,
+  `part`, or `none` with no action. The core sends the pick to the brain only on `all`; '' (an older pack) = as before. A
+  command without a pick takes the brain's normal road, so nothing is lost but a few seconds.
+- **20** (2026-12-26): one command after another, and the long road by the work (spec L-023).
+  `brain.report_plain_max_words` (6): a command that simply worked is a plain result; several are told in one line from
+  `brain.report_many` ("Both done.", "All {n} done.") without a report call, and one he talked over is not told again. An
+  answer or a failure he talked over is told once more, in `brain.report_again_max_words` (8) and not before
+  `brain.timing.report_again_s` (4 s). Two commands within `brain.timing.burst_s` (8 s) are a burst: their results wait for
+  `report_burst_quiet_s` (3.5 s) of quiet. `thresholds.ack_max_words` (4) and `ack_risky_max_words` (7): a longer ack from
+  the judge becomes a saved `ok` line. Both brain prompts: rule 8 (`effort`) says "deep" by the size of the work or his
+  words, never by the number of words; a question about Nandi itself goes to the brain; the brain's own screen is a
+  `device` of a quick action (`screen`, in both verdict schemas); the example acks keep to 4 words. The report prompt gets
+  `told_again`. An older pack loads with all of it off.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.

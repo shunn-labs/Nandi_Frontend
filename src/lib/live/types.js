@@ -114,7 +114,7 @@ export class HeardLine {
 
 /** The judge's answer for one line: who it was for, what kind, the reply. */
 export class Verdict {
-  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false, risk = '') {
+  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false, risk = '', action = null, effort = '', covers = '') {
     this.to = to
     this.kind = kind
     this.confidence = confidence
@@ -127,6 +127,24 @@ export class Verdict {
     this.thenSleep = thenSleep
     /** v4, brain mode: "low" (lights, a question) goes at once; "high" or missing is held. */
     this.risk = risk
+    /**
+     * v17, brain mode (spec L-020): the one listed quick action that does the whole command, { tool, device, args }
+     * (tool as listed, "domain.tool"; args an object name → text value), or null. Only a low-risk quick_command carries
+     * it on to the brain (Conductor.addTask), which checks it again before running it by rule.
+     */
+    this.action = action
+    /**
+     * v18, brain mode (spec L-021): how hard the brain should work on this command, from his words: "quick" (jaldi,
+     * quickly), "deep" (think deeply, achhe se socho, a big job) or "auto"; '' = not said (an older pack) = auto. It rides
+     * in the query frame as `effort` (the brain's roads: quick = low effort and few steps, deep = the long road).
+     */
+    this.effort = effort
+    /**
+     * v19, brain mode (spec L-022): the judge's second look at its own `action`, written after it: "all" (this one action
+     * does everything the line says, nothing guessed), "part" or "none"; '' = not said (an older pack). A pick rides to
+     * the brain only on "all" or ''.
+     */
+    this.covers = covers
   }
 
   /** The judge's JSON (agent: judge.py), or null when it isn't a JSON object. */
@@ -137,8 +155,42 @@ export class Verdict {
     const c = d.confidence
     const primitive = c !== undefined && (c === null || typeof c !== 'object')
     return new Verdict(s('to', 'unclear'), s('kind', 'none'), primitive ? num(d, 'confidence') : 0,
-      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep), s('risk', ''))
+      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep), s('risk', ''), action(d.action), effort(d.effort), covers(d.covers))
   }
+}
+
+/** The pack's effort levels (spec L-021); anything else, or nothing, is '' (auto). */
+export const EFFORTS = new Set(['quick', 'auto', 'deep'])
+
+/** The judge's `effort`, lower-cased: one of EFFORTS, else '' (a missing field in an older pack, or an invented word). */
+function effort(v) {
+  const e = typeof v === 'string' ? v.trim().toLowerCase() : ''
+  return EFFORTS.has(e) ? e : ''
+}
+
+/** The judge's `covers` (spec L-022): 'all', 'none', '' when the pack is older; any other word counts as 'part' (no pick). */
+function covers(v) {
+  if (v == null) return ''
+  const c = typeof v === 'string' ? v.trim().toLowerCase() : ''
+  return c === 'all' || c === 'none' ? c : 'part'
+}
+
+/**
+ * The judge's `action` (spec L-020) as the core carries it: { tool, device, args } with args an object name → text, or
+ * null when there is none, it is not an object, or it names no tool. The pack's schema sends args as [{ name, value }]
+ * pairs (structured outputs allow no free-form object); an object is taken too, its plain values as text.
+ */
+function action(a) {
+  if (a == null || typeof a !== 'object' || Array.isArray(a) || typeof a.tool !== 'string' || !a.tool) return null
+  const args = {}
+  if (Array.isArray(a.args)) {
+    for (const p of a.args) {
+      if (p != null && typeof p === 'object' && !Array.isArray(p) && typeof p.name === 'string' && p.name) args[p.name] = asText(p.value ?? '')
+    }
+  } else if (a.args != null && typeof a.args === 'object') {
+    for (const [k, v] of Object.entries(a.args)) if (v != null && typeof v !== 'object') args[k] = asText(v)
+  }
+  return { tool: a.tool, device: asText(a.device ?? ''), args }
 }
 
 /** Kotlin `(d["then_sleep"] as? JsonPrimitive)?.booleanOrNull ?: false`: true, or the text "true" in any case. */
@@ -165,7 +217,7 @@ export class Tidy {
 /** What the judge is told about one line (agent: judge.Context). render() must match the Python text exactly. */
 export class JudgeContext {
   constructor({ mode, sinceNandiSpoke = null, nandiLastSaid = '', commandRunning = false, recent = [], line, tasks = null, canSleep = false,
-    ownerName = '', earlier = [] }) {
+    ownerName = '', earlier = [], quickActions = '' }) {
     this.mode = mode
     /** Seconds since Nandi last spoke; null = not recently. */
     this.sinceNandiSpoke = sinceNandiSpoke
@@ -181,6 +233,11 @@ export class JudgeContext {
     /** v5: what Nandi calls the owner ('' = not set), and the chat with the brain before this conversation. */
     this.ownerName = ownerName
     this.earlier = earlier
+    /**
+     * v17 (spec L-020): the brain's QUICK ACTIONS list as it renders it for the prompt ('' = none known: no brain, signed
+     * out, or a brain without a quick road). In the user context, not the cached system text: the list changes.
+     */
+    this.quickActions = String(quickActions ?? '')
   }
 
   /** Nandi's brain is connected: the judge gets the brain-mode instructions and may answer "status". */
@@ -197,8 +254,9 @@ export class JudgeContext {
     const nameText = name ? `his_name: ${cpTake(name, 40)}\n` : ''
     const earlierText = this.earlier && this.earlier.length
       ? `earlier_in_chat (before this conversation, oldest first):\n${this.earlier.map(x => cpTake(x, 200)).join('\n')}\n` : ''
+    const quickText = this.quickActions.trim() ? `quick_actions:\n${cpTake(this.quickActions, 6000)}\n` : ''
     return `mode: ${this.mode}\nnandi_last_spoke: ${spoke}\ncommand_running: ${this.commandRunning ? 'yes' : 'no'}\n` +
-      `${nameText}${brainText}${earlierText}recent:\n${recentText}\nNEW LINE: "${this.line}"`
+      `${nameText}${brainText}${earlierText}${quickText}recent:\n${recentText}\nNEW LINE: "${this.line}"`
   }
 }
 
@@ -216,13 +274,16 @@ function request(pack, system, user, schema, maxTokens) {
 /**
  * One line to judge: the brain-mode instructions when the brain is connected; on a device that can
  * sleep, the sleep versions (kind "sleep" and then_sleep) of either (phone: LiveNet ClaudeJudge).
+ * `line` (v16, spec L-019) is the judged text itself (the joined text when two pieces merged): not part of
+ * the Messages call, but a judge that goes through the brain hands it over, so the brain can prepare his
+ * memory for these words while Haiku decides.
  */
 export function judgeRequest(pack, ctx) {
   const sl = pack.sleep
   const [system, schema] = ctx.canSleep && sl != null
     ? (ctx.brain ? [sl.brainSystem, sl.brainVerdictSchema] : [sl.system, sl.verdictSchema])
     : ctx.brain ? [pack.brain.system, pack.brain.verdictSchema] : [pack.judge.system, pack.judge.verdictSchema]
-  return request(pack, system, ctx.render(), schema, pack.judge.maxTokens)
+  return { ...request(pack, system, ctx.render(), schema, pack.judge.maxTokens), line: ctx.line }
 }
 
 /** A dictated plan to tidy. */

@@ -1,7 +1,8 @@
 import React, { useState } from 'react'
 import { byText, outcomeText, usePromptClock } from './PromptCard.jsx'
-import { memorySkip } from '../lib/messages.js'
+import { skipped } from '../lib/messages.js'
 import AnswerRow from './AnswerRow.jsx'
+import { clock } from './PlanCard.jsx'
 import './PlanCard.css'
 import './MemoryPlanCard.css'
 
@@ -47,7 +48,7 @@ export default function MemoryPlanCard({ msg, onAnswer, onChange }) {
   const approve = () => {
     if (!live || kept.size === 0) return
     setChoice('approve')
-    onAnswer(msg.id, 'accept', { skip: memorySkip(plan.steps, kept) })
+    onAnswer(msg.id, 'accept', { skip: skipped(plan.steps, kept) })
   }
   const cancel = () => {
     if (!live) return
@@ -140,13 +141,6 @@ export default function MemoryPlanCard({ msg, onAnswer, onChange }) {
       )}
     </div>
   )
-}
-
-/** 42s, 12:05: the card waits up to 30 minutes. */
-function clock(seconds) {
-  if (seconds < 60) return `${seconds}s`
-  const pad = (n) => String(n).padStart(2, '0')
-  return `${Math.floor(seconds / 60)}:${pad(seconds % 60)}`
 }
 
 function memoryOutcome(status, choice, expired, kept, plan) {

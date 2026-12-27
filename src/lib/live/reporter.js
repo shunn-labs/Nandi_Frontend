@@ -15,16 +15,24 @@
 //    - after a report has waited report_patience_s (a TV that never stops), a
 //      report_short_gap_s pause is enough.
 //
+//  One command after another (spec L-023): two within burst_s are a burst, and their results wait
+//  for the longer pause report_burst_quiet_s. The words take a second or two to be written and
+//  voiced, and he may go on talking meanwhile, so the pause is checked again just before the first
+//  sound (quietNow): if it is over, nothing is said, and the same words wait for the next pause.
+//
 //  What it says:
 //    one result with a short spoken line from the brain (at most report_verbatim_max_words)
 //                                               → that line, exactly as the brain said it
-//    a longer line, several results, or a failure → one Haiku call writes a single short report
+//    several commands that simply worked ("Done.") → one line for all, without a Haiku call
+//    a longer line, a mix, or a failure         → one Haiku call writes a single short report
 //    "status?"                                  → told at once: what finished, runs and waits
 //
-//  Talked over: the same results are told once more at your next pause. "ruko": dropped (they
-//  stay on the screen and in the task records). Live off: everything not told yet is dropped
-//  (clear()), and a report cut off by Off is not told again: nothing from before is spoken after
-//  Live is on again (spec L-001).
+//  Talked over (spec L-023): a plain result is not told again (the screen has it); an answer he
+//  asked for or a failure is told once more, shorter, a few seconds later at the earliest and
+//  together with what he has asked since; never a third time. "ruko": dropped (they stay on the
+//  screen and in the task records). Live off: everything not told yet is dropped (clear()), and a
+//  report cut off by Off is not told again: nothing from before is spoken after Live is on again
+//  (spec L-001).
 //
 //  The voice and the judge belong to the Live session (the keys), so they are looked up each
 //  time (voice(), judge() may return null); the reporter outlives a session, like the task list.
@@ -32,14 +40,32 @@
 
 import { pyStrip } from './pyfmt.js'
 import { launch } from './scheduler.js'
-import { RUNNING } from './tasks.js'
+import { RUNNING, norm } from './tasks.js'
 import { liveData } from './types.js'
+
+/** Nandi's speed when talking, to know how much of a line he heard. */
+const WORDS_PER_S = 2.6
+/** Heard this much of a line: he has it. */
+const MOSTLY = 0.7
+/** Held back this often after report_patience_s: said at the next short gap all the same (a TV that never stops). */
+const MAX_HELD = 3
+/** A burst is over when he has given no command for this long. */
+const BURST_OVER_S = 30
 
 export class Reporter {
   constructor({ voice, judge, tasks, timing, needsYouText, clock, signal, onError, onTold = () => {}, ownerName = () => '',
-    verbatimMaxWords = Number.MAX_SAFE_INTEGER }) {
+    verbatimMaxWords = Number.MAX_SAFE_INTEGER, plainMaxWords = 0, againMaxWords = Number.MAX_SAFE_INTEGER, manyLines = {},
+    quietNow = () => true }) {
     /** One result whose brain line has at most this many words is said as the brain said it. */
     this.verbatimMaxWords = verbatimMaxWords
+    /** A command that worked, with an answer of at most this many words, is a plain result (0 = none is). */
+    this.plainMaxWords = plainMaxWords
+    /** The same limit as verbatimMaxWords for a line told a second time. */
+    this.againMaxWords = againMaxWords
+    /** { two: { en, hi }, many: { en, hi } }: one line for several plain results. */
+    this.manyLines = manyLines
+    /** () → he is still quiet and nothing he said is being decided: asked just before a report's first sound. */
+    this.quietNow = quietNow
     /** () → what Nandi calls the owner ('' = not set): the report may use it now and then. */
     this.ownerName = ownerName
     this.voice = voice
@@ -64,6 +90,12 @@ export class Reporter {
     this.lastAdd = 0
     this.job = null
     this.hushed = false
+    /** When what he talked over may be told again. */
+    this.againAt = 0
+    /** Words written but not said, as he went on talking: { ids, notes, text } (null = none). */
+    this.kept = null
+    /** How often the report was held back just before its first sound. */
+    this.held = 0
   }
 
   get busy() {
@@ -89,6 +121,8 @@ export class Reporter {
     const dropped = [...this.box]
     this.box.length = 0
     this.notes.length = 0
+    this.kept = null
+    this.held = 0
     this.tasks.markTold(dropped, 'live off')
   }
 
@@ -116,10 +150,25 @@ export class Reporter {
     if (v == null) return false
     if (this.busy || v.speaking || userTalking || hold) return false
     if (this.box.length && !this.notes.length && now - this.lastAdd < this.timing.reportBatchS && this.tasks.hasOpen()) return false
-    if (!this.notes.length && this.box.every(Reporter.calm) && this.tasks.hasOpen() && now - this.since < (this.timing.reportHoldOpenS ?? 0)) return false
-    const waited = now - this.since
-    const need = waited >= this.timing.reportPatienceS ? this.timing.reportShortGapS : this.timing.reportQuietS
-    return now - lastUserEnd >= need
+    if (!this.notes.length && this.box.every(t => t.retold) && now < this.againAt) return false
+    if (!this.notes.length && this.box.every(t => t.retold || Reporter.calm(t)) && this.tasks.hasOpen() && now - this.since < (this.timing.reportHoldOpenS ?? 0)) return false
+    const quiet = this.burst(now) ? Math.max(this.timing.reportBurstQuietS ?? 0, this.timing.reportQuietS) : this.timing.reportQuietS
+    return now - lastUserEnd >= (this.waitedLong(now, this.since) ? this.timing.reportShortGapS : quiet)
+  }
+
+  /** report_patience_s of waiting: from the first result, or in a burst from his last command (that is him, not a TV). */
+  waitedLong(now, since) {
+    const all = this.tasks.tasks
+    const from = this.burst(now) ? Math.max(since, all[all.length - 1].created) : since
+    return now - from >= this.timing.reportPatienceS
+  }
+
+  /** He gives one command after another: his last two came within burst_s of each other. */
+  burst(now) {
+    const all = this.tasks.tasks
+    if (!(this.timing.burstS > 0) || all.length < 2) return false
+    const last = all[all.length - 1].created
+    return last - all[all.length - 2].created <= this.timing.burstS && now - last <= BURST_OVER_S
   }
 
   tick(userTalking, lastUserEnd, hold) {
@@ -140,36 +189,86 @@ export class Reporter {
     const lines = [...this.notes]
     this.notes.length = 0
     this.hushed = false
+    const since = this.since
     const lang = batch.length ? batch[batch.length - 1].lang : 'mixed'
     const early = this.voice()
     if (early && typeof early.warm === 'function') early.warm()             // spec L-015: the voice's connection, now
-    let text = lines.join(' ')
-    if (batch.length) text = pyStrip(`${text} ${await this.compose(batch, lang, false, signal)}`)
-    if (!this.enabled) {                                  // Live went off while the report was written
-      this.tasks.markTold(batch, 'live off')
+    const ids = batch.map(t => t.id).join(' ')
+    const notes = lines.join(' ')
+    const kept = this.kept
+    this.kept = null
+    let text = notes
+    if (kept && kept.ids === ids && kept.notes === notes) text = kept.text   // written already, only not said
+    else if (batch.length) text = pyStrip(`${text} ${await this.compose(batch, lang, false, signal)}`)
+    if (!this.enabled || this.hushed) {                   // Live went off, or "ruko", while the report was written
+      this.held = 0
+      this.tasks.markTold(batch, this.enabled ? 'hushed' : 'live off')
       return
     }
     const v = this.voice()
-    this.onTold(batch)
-    const finished = v ? await v.say(text, signal) : false
+    const words = Reporter.words(text)
+    const back = () => {                                  // he went on talking before its first sound: the next pause
+      this.box.unshift(...batch)
+      this.notes.unshift(...lines)
+      this.since = since
+      this.kept = { ids, notes, text }
+      if (++this.held === 1) this.tasks.noteReport('held', batch, { words })
+    }
+    const patient = this.held >= MAX_HELD && this.waitedLong(this.clock(), since)
+    const hold = () => !patient && !this.quietNow()
+    if (hold()) return back()
+    const info = {}
+    const finished = v ? await v.say(text, signal, { hold, info, onStart: () => this.onTold(batch) }) : false
+    const unheard = finished === null || (!finished && info.heardS === 0 && !info.failed)
+    if (unheard && !this.hushed && this.enabled) return back()
+    this.held = 0
     if (finished || this.hushed || !this.enabled) {       // cut off by Off: not told again either
       this.tasks.markTold(batch, finished ? 'report' : this.hushed ? 'hushed' : 'live off')
+      if (finished) this.tasks.noteReport('told', batch, { words, again: batch.some(t => t.retold) })
       return
     }
-    const again = batch.filter(t => !t.retold)            // talked over: once more, later
-    for (const t of again) t.retold = true
-    this.tasks.markTold(batch.filter(t => !again.includes(t)), 'talked over twice')
+    // talked over (spec L-023): what he did not hear and cannot see at a glance is told once more, later
+    const mostly = info.heardS != null && info.heardS >= MOSTLY * words / WORDS_PER_S
+    const plain = batch.filter(t => this.isPlain(t))
+    const twice = batch.filter(t => !plain.includes(t) && t.retold)
+    const again = mostly ? [] : batch.filter(t => !plain.includes(t) && !twice.includes(t))
+    this.tasks.noteReport('cut', batch, { words, heard_s: info.heardS == null ? null : Math.round(info.heardS * 10) / 10, again: again.length })
+    if (mostly) this.tasks.markTold(batch, 'mostly heard')
+    else {
+      this.tasks.markTold(plain, 'talked over: plain')
+      this.tasks.markTold(twice, 'talked over twice')
+    }
     if (again.length) {
+      for (const t of again) t.retold = true
       this.box.unshift(...again)
       this.since = this.clock()
       this.lastAdd = this.since
+      this.againAt = this.since + (this.timing.reportAgainS ?? 0)
     }
+  }
+
+  /** A command that simply worked: nothing in it he must hear (the screen shows it). An answer he asked for is not plain. */
+  isPlain(t) {
+    return this.plainMaxWords > 0 && (t.status === 'done' || t.status === 'cancelled') && t.kind !== 'question' &&
+      Reporter.words(t.answer) <= this.plainMaxWords
+  }
+
+  /** One line for two or more plain results: the brain's own words when two short ones say something, else how many. */
+  many(batch, lang) {
+    if (batch.length < 2 || !this.manyLines.two || !batch.every(t => t.status === 'done' && this.isPlain(t))) return ''
+    const said = [...new Map(batch.map(t => [norm(t.answer), t.answer.trim()])).values()]
+    if (said.length === 1 && Reporter.words(said[0]) > 2) return said[0]             // the same command given twice
+    if (batch.length === 2 && said.every(x => Reporter.words(x) > 2) &&
+      Reporter.words(said.join(' ')) <= this.verbatimMaxWords) return said.map(x => (/[.!?।]$/u.test(x) ? x : `${x}.`)).join(' ')
+    return this.manyLines[batch.length === 2 ? 'two' : 'many'][Reporter.langKey(lang)].split('{n}').join(String(batch.length))
   }
 
   /** You asked "status?": told at once, finished-and-untold included. */
   async statusNow(lang, signal) {
     const batch = [...this.box]
     this.box.length = 0
+    this.kept = null
+    this.held = 0
     const text = await this.compose(batch, lang, true, signal)
     const v = this.voice()
     if (v) await v.say(text, signal)
@@ -177,11 +276,14 @@ export class Reporter {
   }
 
   async compose(batch, lang, asked, signal) {
+    const again = !asked && batch.some(t => t.retold)
     if (!asked && batch.length === 1 && (batch[0].status === 'done' || batch[0].status === 'partial') && batch[0].answer &&
-        Reporter.words(batch[0].answer) <= this.verbatimMaxWords) {
+        Reporter.words(batch[0].answer) <= (again ? Math.min(this.againMaxWords, this.verbatimMaxWords) : this.verbatimMaxWords)) {
       return batch[0].answer                             // the brain's own words, short enough
     }
     if (this.asleep) return Reporter.plain(batch, lang)
+    const many = asked ? '' : this.many(batch, lang)
+    if (many) return many
     const running = this.tasks.tasks.filter(t => RUNNING.has(t.status)).map(t => t.text)
     const waiting = this.tasks.tasks.filter(t => t.status === 'waiting').map(t => t.text)
     const name = String(this.ownerName() || '').trim()
@@ -189,7 +291,8 @@ export class Reporter {
       lang,
       ...(name ? { his_name: name.slice(0, 40) } : {}),
       asked_for_status: asked,
-      finished: batch.map(t => liveData({ asked: t.text, result: t.status, brain_said: t.answer, error: t.error })),
+      finished: batch.map(t => liveData({ asked: t.text, result: t.status, brain_said: t.answer, error: t.error,
+        ...(again && t.retold ? { told_again: true } : {}) })),
       running,
       waiting,
     })

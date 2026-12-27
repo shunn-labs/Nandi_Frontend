@@ -1330,6 +1330,36 @@ kbd {
 .fview:hover .fview__tools, .fview__tools:focus-within { opacity: 1; }
 @media (hover: none) { .fview__tools { opacity: 1; } }
 .fview__open { display: inline-flex; align-items: center; text-decoration: none; }
+
+/* A Markdown file is read like a page: its tools stand in a bar above it, its contents beside it. */
+.fview--markdown .fview__tools {
+  position: static; order: -1; flex: none; opacity: 1; justify-content: flex-end; align-items: center; flex-wrap: wrap;
+  padding: 6px 10px; border-bottom: 1px solid var(--border);
+}
+.fview--markdown .vbox__tool { border: 1px solid var(--border-light); background: var(--bg-surface); color: var(--text-secondary); }
+.fview--markdown .vbox__tool:hover:not(:disabled) { color: var(--text-primary); border-color: var(--text-muted); background: var(--bg-surface); }
+.fview__failed { margin-right: auto; color: var(--error); font-size: 12px; }
+.fview--markdown .fview__doc { container-type: inline-size; padding: 16px 20px 28px; }
+.fview__report { max-width: 760px; margin: 0 auto; }
+.fview__page { min-width: 0; }
+.fview__page .md h1 { font-size: 1.45rem; margin-top: 0; }
+.fview__page .md h2 { font-size: 1.16rem; margin-top: 1.5em; }
+.fview__page .md h2, .fview__page .md h3 { scroll-margin-top: 8px; }
+.fview__contents {
+  display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 16px; padding: 8px 12px;
+  border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.fview__contents button {
+  padding: 2px 0; border: none; background: none; color: var(--text-secondary); font: 400 13px/1.4 var(--font-body);
+  text-align: left; cursor: pointer; overflow-wrap: anywhere;
+}
+.fview__contents button:hover { color: var(--cyan); }
+.fview__contents .fview__contents--sub { display: none; }
+@container (min-width: 820px) {
+  .fview__report--contents { max-width: 1000px; display: grid; grid-template-columns: 200px minmax(0, 760px); gap: 28px; justify-content: center; }
+  .fview__report--contents .fview__contents { position: sticky; top: 0; align-self: start; flex-direction: column; flex-wrap: nowrap; margin: 0; max-height: 80cqh; overflow: auto; border-width: 0 1px 0 0; border-radius: 0; padding: 0 12px 0 0; }
+  .fview__contents .fview__contents--sub { display: block; padding-left: 12px; color: var(--text-muted); }
+}
 .vbox__tool:disabled { opacity: 0.5; cursor: default; }
 
 /* ── Toasts ── */
