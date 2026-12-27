@@ -273,7 +273,7 @@ function transportText(c, hubUsable) {
 /** This device's camera: which path it took, and why not the hub when it didn't. */
 function ownCameraText(p) {
   const size = p.width && p.height ? `${p.width}×${p.height}${p.fps ? ` @${p.fps}` : ''}` : ''
-  if (p.path === 'hub') return `via media hub${size ? ` · ${size}` : ''}`
+  if (p.path === 'hub') return `via media hub${size ? ` · ${size}` : ''}${p.sound ? ' · with sound' : ''}`
   return `via JPEG frames${size ? ` · ${size}` : ''} — ${p.reason}`
 }
 

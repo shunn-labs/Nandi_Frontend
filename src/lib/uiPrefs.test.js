@@ -1,7 +1,10 @@
 // Small per-device screen preferences (lib/uiPrefs.js): the Nandi box's quiet time, the Space key.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SPACE_MODE_CHOICES, TALK_LINGER_CHOICES, TALK_LINGER_DEFAULT, getSpaceMode, getTalkLinger, setSpaceMode, setTalkLinger } from './uiPrefs.js'
+import {
+  SPACE_MODE_CHOICES, TALK_LINGER_CHOICES, TALK_LINGER_DEFAULT,
+  getSpaceMode, getTalkLinger, normalizeUiControl, setSpaceMode, setTalkLinger,
+} from './uiPrefs.js'
 
 function withStorage(initial, fn) {
   const had = Object.prototype.hasOwnProperty.call(globalThis, 'localStorage')
@@ -58,4 +61,12 @@ test('the Space key: tap to start and tap to stop by default; hold when chosen; 
     assert.equal(setSpaceMode('wiggle'), 'tap')
   })
   withStorage({ nandi_space_mode: 'sometimes' }, () => assert.equal(getSpaceMode(), 'tap'))
+})
+
+test('Nandi may switch this device’s camera, its sound, or the microphone alone', () => {
+  for (const target of ['camera', 'camera_sound', 'microphone']) {
+    assert.deepEqual(normalizeUiControl({ action: 'ui_set', target, value: 'on' }), { action: 'ui_set', target, value: true })
+    assert.deepEqual(normalizeUiControl({ action: 'ui_set', target, value: false }), { action: 'ui_set', target, value: false })
+  }
+  assert.equal(normalizeUiControl({ action: 'ui_set', target: 'speaker', value: 'on' }), null)      // unknown: ignored
 })

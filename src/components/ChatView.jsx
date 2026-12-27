@@ -1551,6 +1551,8 @@ export default function ChatView({ onLogout }) {
       case 'scheme': if (SCHEMES[value]) setScheme(value); break
       case 'ambient': setAmbient(value); break
       case 'camera': if (value) vision.startCamera(); else vision.stopCamera(); break
+      case 'camera_sound': vision.setCameraSound(value); break
+      case 'microphone': if (value !== micShare.on) toggleMicShare(value); break
       case 'logs': handleShowLogsChange(value); break
       default:
     }
@@ -1584,6 +1586,7 @@ export default function ChatView({ onLogout }) {
   const openStreams = useCallback(() => setStreamsOpen(true), [])
   const autoArrange = useCallback(() => stageRef.current?.autoArrange(), [])
 
+  const cameraSound = Boolean(vision.cameraPath?.sound)     // its microphone goes along
   // How the Space key dictates (Settings → Space key), read at each render for the hints.
   const spaceHint = getSpaceMode() === 'tap' ? 'tap Space' : 'hold Space'
   const menuItems = [
@@ -1619,6 +1622,7 @@ export default function ChatView({ onLogout }) {
     { label: 'Open scheduled tasks', hint: 'console', onSelect: () => openConsole('tasks') },
     { label: consoleOpen ? 'Close console' : 'Open console', hint: 'Ctrl `', onSelect: () => setConsoleOpen(o => !o) },
     { label: vision.cameraOn ? 'Stop sharing camera' : 'Share camera', onSelect: vision.toggleCamera },
+    { label: cameraSound ? 'Camera: microphone off' : 'Share camera with sound', onSelect: () => vision.setCameraSound(!cameraSound) },
     { label: 'Auto-arrange windows', hint: 'O', onSelect: autoArrange },
     { label: 'Clear the screen', hint: 'Esc Esc', onSelect: clearStage },
     { label: 'Clear the conversation', hint: 'Ctrl L', onSelect: clearConversation },
@@ -1783,7 +1787,10 @@ export default function ChatView({ onLogout }) {
   const camera = useMemo(() => ({ on: cameraOn, onToggle: toggleCamera }), [cameraOn, toggleCamera])
   const micNotice = micShare.on && !micShare.busy
     ? { label: 'Mic shared', title: `This device's microphone is being shared as ${micStreamId()}`, onClick: openStreams }
-    : null
+    : cameraSound
+      ? { label: 'Camera with sound', title: 'This device\'s microphone goes along with its camera. Click to turn it off.',
+        onClick: () => vision.setCameraSound(false) }
+      : null
   // A brain that sends task cards (work.known) shows them instead of the old job pill.
   const jobStrip = work.known ? null : <JobStrip job={runningJob} pending={pending ? pending.progress : null} onStop={handleStopTask} />
   const openPrompts = useMemo(() => messages.filter(isOpenPrompt), [messages])
