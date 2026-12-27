@@ -390,3 +390,21 @@ test('pack_v20_bursts_short_acks_and_the_long_road_by_the_work', () => {
   assert.deepEqual([p.brain.reportPlainMaxWords, p.brain.reportMany, p.brain.timing.burstS, p.brain.timing.reportAgainS], [0, {}, 0, 0])
   assert.equal(p.thresholds.ackMaxWords, Number.MAX_SAFE_INTEGER)
 })
+
+test('pack_v21_the_pc_agent_mode', () => {
+  assert.ok(pack.version >= 21)
+  const pc = pack.brain.pcMode
+  assert.deepEqual([pc.idleS, pc.hangMs], [180, 500])
+  for (const k of ['device', 'agent', 'start', 'stop', 'small']) assert.ok(pc[k].length > 5, k)
+  assert.ok(!pc.start.some(w => pc.stop.includes(w) || pc.small.includes(w)) && !pc.stop.some(w => pc.small.includes(w)), 'a word has one meaning')
+  for (const k of ['pc_on', 'pc_off']) {
+    assert.ok(pack.clips[k].every(t => t.includes('PC agent')), k)
+    assert.ok(pack.clips[k].some(t => /[\u0900-\u097F]/.test(t)) && pack.clips[k].some(t => /^[\x20-\x7E]+$/.test(t)), 'English and Hindi')
+  }
+  const old = JSON.parse(packText)
+  delete old.brain.pc_mode
+  assert.equal(parsePack(old).brain.pcMode, null, 'an older pack: no such mode')
+  const half = JSON.parse(packText)
+  delete half.clips.pc_off
+  assert.throws(() => parsePack(half), /pc_off/)
+})

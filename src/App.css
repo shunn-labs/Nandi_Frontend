@@ -1791,6 +1791,15 @@ kbd {
 }
 .topbar__notice i { width: 6px; height: 6px; border-radius: 50%; background: var(--red); animation: voice-pulse 1.6s ease-in-out infinite; }
 
+/* The PC agent mode is on (TopBar): Live's own colour, a click ends it. */
+.topbar__pc {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px 0 10px;
+  border: 1px solid var(--cyan); border-radius: 12px; background: none;
+  color: var(--cyan); font: 600 11.5px var(--font-body); white-space: nowrap; cursor: pointer;
+}
+.topbar__pc:hover { background: var(--hover); }
+.topbar__pc i { width: 6px; height: 6px; border-radius: 50%; background: #10b981; box-shadow: 0 0 6px #10b981; }
+
 /* ── Transcript: a line said in voice mode ── */
 .tr__via {
   display: inline-block; margin-left: 8px; padding: 0 6px; vertical-align: 1px;

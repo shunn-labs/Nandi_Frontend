@@ -126,6 +126,51 @@ test('tasks_go_one_at_a_time_in_the_order_given', () => runTest(async (s) => {
   r.stop()
 }))
 
+test('a PC agent sentence (spec L-024): on the screen only once the brain said it was for the PC, and never reported', () => runTest(async (s) => {
+  const brain = new FakeBrain()
+  const answers = {
+    'next tab': new BrainAnswer('ok', '', 'Switched to the next tab.', [], 'done'),
+    'delete it': new BrainAnswer('ok', '', 'You said no.', [], 'no'),
+    'what is open': new BrainAnswer('ok', 'Two windows.', '- Brave\n- Files', [], 'answer'),
+    'mummy is coming': new BrainAnswer('ok', '', '', [], 'ignored'),
+    'send it to Rahul': new BrainAnswer('ok', 'Sent to Rahul.', 'Sent to Rahul.', [], 'nandi'),
+    'open the page': new BrainAnswer('error', '', '', ['it broke'], 'nandi'),
+  }
+  brain.run = async (task, onProgress) => {
+    brain.queries.push([task.query(), task.pc])
+    if (task.words === 'send it to Rahul') onProgress('', 'nandi')
+    return answers[task.words]
+  }
+  const r = rig(s)
+  const seen = []
+  const cards = []
+  r.bus.subscribe((e) => { if (e.kind === 'answer') cards.push(e.text) })
+  r.tl.onPc = (t, outcome) => { seen.push([t.words, outcome, t.status]) }
+  r.tl.setLink(brain)
+  r.start()
+  const hear = async (text) => { r.tl.add(text, text, 'en', { holdS: 0, pc: true }); await s.advanceUntilIdle() }
+  await hear('next tab')
+  await hear('next tab')
+  await hear('delete it')
+  await hear('what is open')
+  await hear('mummy is coming')
+  await hear('send it to Rahul')
+  await hear('open the page')
+  assert.deepEqual(brain.queries.slice(0, 2), [['next tab', true], ['next tab', true]], 'the same words again: a second command')
+  assert.deepEqual(seen, [
+    ['next tab', 'done', 'done'], ['next tab', 'done', 'done'], ['delete it', 'no', 'done'], ['what is open', 'answer', 'done'],
+    ['mummy is coming', 'ignored', 'cancelled'], ['send it to Rahul', 'handed', 'running'], ['send it to Rahul', 'nandi', 'done'],
+    ['open the page', 'nandi', 'error'],
+  ])
+  assert.deepEqual(r.finished.map(t => t.words), ['send it to Rahul', 'open the page'], 'only what Nandi did herself is reported')
+  assert.ok(r.tl.tasks.every(t => t.words !== 'mummy is coming'))
+  const shown = r.bus.history.filter(e => e.kind === 'task')
+  assert.ok(shown.every(e => e.words !== 'mummy is coming'))
+  assert.deepEqual(shown.filter(e => e.words === 'delete it').map(e => e.status), ['done'], 'not while the brain still decides')
+  assert.deepEqual(cards, ['- Brave\n- Files'], 'a list for the screen; none for a plain "done"')
+  r.stop()
+}))
+
 test('what_the_brain_receives', () => runTest(async (s) => {
   const brain = new FakeBrain()
   const r = rig(s)

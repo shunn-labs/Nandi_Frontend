@@ -66,6 +66,12 @@ import { arr, asText, bool, jsonObj, str } from './types.js'
 //                                                "lang","card","stopped","cancel_live","options"}
 //     (spec L-013, the voice door: his words about the work in hand ("stop the WhatsApp one", "yes,
 //     allow"), answered at once, also while a task runs; only when the features list "control")
+//   → a query with "pc": true                 ← {"type":"pc","request_id","status":"nandi"}  (sometimes), and
+//                                                "pc": done | no | answer | ignored | nandi in the response
+//   → {"type":"pc_prepare","words"}           no answer
+//     (spec L-024, the PC agent mode: his sentence as heard, for the brain's small AI with PC buttons; the
+//     early frame says Nandi's normal road took it over; pc_prepare lets it start on half a sentence, and
+//     with no words tells it the mode was just switched on; only when the features list "pc_mode")
 
 const isObject = v => v != null && typeof v === 'object' && !Array.isArray(v)
 
@@ -87,14 +93,20 @@ export const ChatProtocol = {
    * older brain ignores it. quick (spec L-020): { tool, device, args, confidence }, Chetana's pick of a listed
    * quick action; the brain tries its quick road first. Null = no key (an older brain never sees one either).
    * effort (spec L-021): "quick" | "auto" | "deep" from the judge's verdict; '' = no key (the brain takes auto).
+   * pc (spec L-024): said in the PC agent mode; false = no key.
    */
   query(text, clientId, deviceName, requestId, { attachments = [], voice = false, lang = '', stream = true, source = '', quick = null,
-    effort = '' } = {}) {
+    effort = '', pc = false } = {}) {
     return JSON.stringify({
       query: text, client_id: clientId, device_name: deviceName, request_id: requestId,
       attachments, stream, speech: true, mode: voice ? 'voice' : '', lang, ...(source ? { source } : {}), ...(quick ? { quick } : {}),
-      ...(effort ? { effort } : {}),
+      ...(effort ? { effort } : {}), ...(pc ? { pc: true } : {}),
     })
+  },
+
+  /** Half a sentence said in the PC agent mode (spec L-024); '' = the mode was just switched on. */
+  pcPrepare(words) {
+    return JSON.stringify({ type: 'pc_prepare', words: String(words ?? '').slice(0, 1000) })
   },
 
   cancel(requestId) {
@@ -128,8 +140,8 @@ export const ChatProtocol = {
   },
 
   /**
-   * One frame from the brain: { type: authenticated | auth_failed | progress | delta | response | pong | control_result | other, … }.
-   * A response is { requestId, response, status, speech, streamed, speechStreamed, errors, duplicate }.
+   * One frame from the brain: { type: authenticated | auth_failed | progress | pc | delta | response | pong | control_result | other, … }.
+   * A response is { requestId, response, status, speech, streamed, speechStreamed, errors, pc, duplicate }.
    */
   parse(text) {
     const o = jsonObj(text)
@@ -140,6 +152,8 @@ export const ChatProtocol = {
     switch (str(o, 'type')) {
       case 'progress':
         return { type: 'progress', requestId: str(o, 'request_id'), message: str(o, 'message') }
+      case 'pc':
+        return { type: 'pc', requestId: str(o, 'request_id'), status: str(o, 'status') }
       case 'delta':
       case 'speech_delta':
         return { type: 'delta', requestId: str(o, 'request_id'), messageId: str(o, 'message_id'), text: str(o, 'text'),
@@ -154,6 +168,7 @@ export const ChatProtocol = {
           speechStreamed: bool(o, 'speech_streamed'),
           errors: arr(o, 'errors').map(e => (isObject(e) ? (str(e, 'message') || str(e, 'hint')) : null))
             .filter(x => x != null && !isBlank(x)),
+          pc: str(o, 'pc'),
         })
       case 'pong':
         return { type: 'pong' }
@@ -321,6 +336,11 @@ export class BrainLink {
   /** The brain answers voice-door frames (spec L-013): it said "control" at the last sign-in. */
   get canControl() {
     return this.features.includes('control')
+  }
+
+  /** The brain has the PC agent mode (spec L-024). */
+  get canPc() {
+    return this.features.includes('pc_mode')
   }
 
   address() {
@@ -537,13 +557,15 @@ export class BrainLink {
   }
 
   /**
-   * One task: resolves with its BrainAnswer; onProgress(message) for the brain's progress lines. Several tasks may
+   * One task: resolves with its BrainAnswer; onProgress(message) for the brain's progress lines, onProgress('', status)
+   * for its early word on a PC agent sentence (spec L-024: "nandi" = the normal road took it over). Several tasks may
    * run at once on the one connection (spec L-021): each reads only the frames of its own request id, from its
    * own queue, registered before the query goes out so no frame can slip past.
    */
   async run(task, onProgress, signal) {
     const query = ChatProtocol.query(task.query(), this.clientId, this.deviceName, task.id,
-      { voice: true, lang: task.lang === 'en' ? 'en' : 'hi', stream: false, source: 'live', quick: task.quick, effort: task.effort || '' })
+      { voice: true, lang: task.lang === 'en' ? 'en' : 'hi', stream: false, source: 'live', quick: task.quick, effort: task.effort || '',
+        pc: !!task.pc })
     let s = null
     let w = null
     for (let attempt = 0; ; attempt++) {
@@ -564,7 +586,8 @@ export class BrainLink {
         if (ev.type === 'failed') throw new LinkLost(`the link broke while the brain worked (${ev.why})`)
         const f = ChatProtocol.parse(ev.text)                    // its own request's frames only (connect() sorts them)
         if (f.type === 'progress') onProgress(f.message)
-        else if (f.type === 'response') return new BrainAnswer(f.status, f.speech, f.response, f.errors)
+        else if (f.type === 'pc') onProgress('', f.status)
+        else if (f.type === 'response') return new BrainAnswer(f.status, f.speech, f.response, f.errors, f.pc || '')
       }
     } catch (e) {
       if (e instanceof LinkLost) this.forget(s)
@@ -638,6 +661,25 @@ export class BrainLink {
   controlAnswered(f) {
     const w = this.controlWaits.get(f.requestId)
     if (w) w.complete(f)
+  }
+
+  /**
+   * The PC agent mode (spec L-024): the brain may start on these words; nothing runs and nothing is answered.
+   * '' = the mode was just switched on. A problem is left for the sentence itself.
+   */
+  async prepare(words) {
+    if (!this.canPc) return false
+    let s
+    try {
+      s = await this.acquire(null)
+    } catch {
+      return false
+    }
+    try {
+      return s.send(ChatProtocol.pcPrepare(words), this.clock())
+    } finally {
+      this.done()
+    }
   }
 
   /** Asks the brain to stop a running task (it answers that task with status "cancelled"), on the connection it went out on. */

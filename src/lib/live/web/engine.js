@@ -177,6 +177,7 @@ export class LiveEngine {
       bus: this.bus, store: this.store, timing: pack.brain.timing, defaultHoldS: pack.timing.holdS,
       onFinished: t => this.reporter.add(t), onNotice: t => this.notice(t), clock, scheduler: this.sched, wallMs,
       onEnded: t => this.timed(t), onError,
+      onPc: (t, outcome) => { if (this.session && this.session.conductor) this.session.conductor.pcOutcome(t, outcome) },
     })
     this.reporter = new Reporter({
       voice: () => (this.session ? this.session.voice : null), judge: () => (this.session ? this.session.judge : null),
@@ -330,6 +331,7 @@ export class LiveEngine {
       s.conductor.tasks = this.taskList                           // brain mode: commands go to Nandi's brain
       s.conductor.reporter = this.reporter
     }
+    s.conductor.sound = (kind, g) => s.voice.sound(chime(kind, pack.voiceRate), g)   // the PC agent's sounds (spec L-024)
     if (this.sleeps) {
       s.chimes = { wake: chime('wake', pack.voiceRate), sleep: chime('sleep', pack.voiceRate) }
       /** Asleep: the mic goes here (the wake word), not to the gate. */
@@ -462,7 +464,12 @@ export class LiveEngine {
     }
     const s = this.session
     if (!s) return
-    try { if (s.conductor) s.conductor.closeOffer() } catch (e) { this.onError(e) }   // spec L-016: back to the brain
+    try {
+      if (s.conductor) {
+        s.conductor.closeOffer()                     // spec L-016: back to the brain
+        s.conductor.endPc('off', true)               // spec L-024: its badge goes with Live
+      }
+    } catch (e) { this.onError(e) }
     const dropped = this.taskList.dropUnsent()       // not sent: dropped; the running one finishes quietly
     this.reporter.enabled = false
     this.reporter.clear()                            // nothing from before is told after Live is on again
@@ -710,7 +717,7 @@ export class LiveEngine {
   /** A task ended: how long from your last word to the brain, and the brain's own time. */
   timed(t) {
     if (!t.sentAt) return                            // never sent: nothing to time
-    const hangS = this.pack.timing.hangMs / 1000      // the line ends a pause after your last word
+    const hangS = (t.pc && this.pack.brain.pcMode ? this.pack.brain.pcMode.hangMs : this.pack.timing.hangMs) / 1000   // the line ends a pause after your last word
     const startMs = t.heardAt ? (t.sentAt - t.heardAt + hangS) * 1000 : null
     const brainMs = (t.ended - t.sentAt) * 1000
     this.meter.taskTimed({ startMs, brainMs })
@@ -725,6 +732,18 @@ export class LiveEngine {
     const now = this.clock()
     for (const t of batch) if (t.ended) this.meter.taskTimed({ speakMs: (now - t.ended) * 1000 })
     if (batch.length) this.bus.emit('speed', this.meter.speed())
+  }
+
+  /** The PC agent mode is on (spec L-024). */
+  pcMode() {
+    const c = this.session && this.session.conductor
+    return !!(c && c.pcOn)
+  }
+
+  /** The badge's button: the PC agent mode ends. → true if it was on. */
+  pcModeOff() {
+    const c = this.session && this.session.conductor
+    return !!(c && c.endPc('button'))
   }
 
   /** "Stop all": the task the brain is running and every waiting one (Live on or off). */
@@ -806,7 +825,7 @@ export class LiveEngine {
   /** The panel's opening message (control = this page drives Live). */
   hello(control) {
     return { type: 'hello_ok', control, listening: this.session != null, asleep: this.asleep,
-      link: this.link ? this.taskList.linkState : 'none', door: this.doorOn(), tasks: this.tasks() }
+      link: this.link ? this.taskList.linkState : 'none', door: this.doorOn(), pc_mode: this.pcMode(), tasks: this.tasks() }
   }
 
   /** For a page that follows: the opening message and the last lines, said and notices. */

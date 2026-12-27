@@ -19,9 +19,10 @@ Android app's Kotlin core (`core/live/`, itself a port of the agent's Python,
 | `tasks.js` | brain-mode task list (TaskList / brain.py); a task carries the judge's quick-action pick to the brain as `quick` (spec L-020; only a pick that covers his whole line, spec L-022) and its effort level as `effort`; up to `brain.timing.max_running` tasks run at once, each in its own job, a held one never blocking the others; a card names its task by request id (spec L-021) |
 | `quickActions.js` | the brain's quick actions (the one-step commands it runs by rule), fetched from `GET /api/live/quick-actions` with the login at start, every 5 min and at a new sign-in, for the judge's context (spec L-020) |
 | `reporter.js` | one spoken report at your pause (Reporter / report.py) |
+| `pcMode.js` | the PC agent mode (spec L-024): is it on, and the fixed words that switch it. The rest is in `conductor.js` (the mode's own block: no judge, a sound for an answer), `tasks.js` (`pc`, `onPc`: what became of a sentence) and `brainLink.js` (`pc_prepare`, `pc` in the frames); the small AI and its PC buttons are in the brain (`claude_engine/pcmode.py`) |
 | `sleeper.js` | asleep / awake: the order of things at a wake and at a sleep, the wake log (Sleeper / sleep.py) |
 | `asleepEars.js` | asleep: the mic feeds only the wake word, keeps 6 s, hands Live the 2 s before "hey Nandi" (AsleepEars / asleep.py) |
-| `chimes.js` | the wake and sleep chimes, made in code (LiveChimes / chime.py) |
+| `chimes.js` | the wake and sleep chimes, and the PC agent's three sounds, made in code (LiveChimes / chime.py) |
 | `brainLink.js` | `/ws/chat`, one kept connection while awake; tasks, notes and the voice door's `control` frames (BrainLink, ChatProtocol); several tasks share the connection, each frame sorted to its task by `request_id` (spec L-021) |
 | `echoCheck.js`, `testRun.js`, `meter.js`, `store.js`, `bus.js` | echo check, test lines, cost meter, records, events |
 | `scheduler.js`, `queue.js` | time and jobs without page timers; Kotlin's Channel |
@@ -103,6 +104,7 @@ sends, so each one can go straight into `liveReduce` in `../live.js`:
 | `task` | `{ id, text, words, status, step, answer, shown, error, told }` |
 | `link` | `{ state, why }`, state = none / ok / down / refused |
 | `door` | `{ on }`: he can answer cards by voice here — the brain has the voice door and this Live has voice ID (spec L-013; sent by `web/engine.js`, also in `hello_ok.door`) |
+| `pc_mode` | `{ on, why }`: the PC agent mode went on or off (asked / button / idle / sleep / off; spec L-024), also in `hello_ok.pc_mode` |
 | `notice` | `{ text }` |
 | `label`, `draft`, `plan`, `command` | extra detail (`liveReduce` ignores them) |
 

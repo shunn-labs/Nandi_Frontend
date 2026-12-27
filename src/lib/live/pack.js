@@ -307,6 +307,12 @@ export function parsePack(input) {
        * Live takes no offers (the page answers "no_answer").
        */
       dak: dakOf(b, bt, clips),
+      /**
+       * Pack v21 (spec L-024), the PC agent mode: the words that switch it (see pcMode.js), after how long without a
+       * sentence for the PC it ends (idleS), and the pause that ends a sentence in it (hangMs). Null in an older pack:
+       * there is no such mode.
+       */
+      pcMode: pcModeOf(b, clips),
     },
     /**
      * Pack v3: the judge's instructions for a device that can sleep (agent: mind/prompt.py SYSTEM_SLEEP,
@@ -371,6 +377,22 @@ function dakOf(b, bt, clips) {
     more,
     answerS: dbl(bt, 'dak_answer_s', 'brain.timing.'),
     waitS: dbl(bt, 'dak_wait_s', 'brain.timing.'),
+  }
+}
+
+function pcModeOf(b, clips) {
+  const m = b.pc_mode
+  if (m == null || typeof m !== 'object' || Array.isArray(m)) return null
+  for (const k of ['pc_on', 'pc_off']) if (!(k in clips)) throw new Error(`conversation pack: missing clips.${k}`)
+  const at = 'brain.pc_mode.'
+  return {
+    idleS: dbl(m, 'idle_s', at),
+    hangMs: int(m, 'hang_ms', at),
+    device: list(m, 'device', at),
+    agent: list(m, 'agent', at),
+    start: list(m, 'start', at),
+    stop: list(m, 'stop', at),
+    small: list(m, 'small', at),
   }
 }
 
