@@ -92,7 +92,7 @@ function TalkTurn({ t, d, now, newest }) {
     )
   }
   const nandi = t.nandi
-  const long = !!(nandi && nandi.panel && !nandi.live)
+  const long = !!(nandi && (nandi.panel || nandi.elsewhere) && !nandi.live)
   const command = t.command || (t.you && t.you.text) || ''
   const heard = t.command && t.you ? t.you.text : ''
   const lines = (t.lines || []).filter(l => l.text && !(nandi && nandi.text && nandi.text.includes(l.text)))
@@ -122,7 +122,7 @@ function TalkTurn({ t, d, now, newest }) {
           {nandi && (
             <div className={`talk__nandi${nandi.isError ? ' talk__nandi--error' : ''}`}>
               {nandi.thinking ? <i className="msg__thinking">{nandi.progress || 'Thinking…'}</i>
-                : long ? <>{nandi.spoken || firstSentence(plain(nandi.text), 200)} <span className="talk__note">the whole answer is in its window</span></>
+                : long ? <>{nandi.spoken || firstSentence(plain(nandi.text), 200)} <span className="talk__note">{nandi.elsewhere ? 'the rest is on the card it opened' : 'the whole answer is on its card'}</span></>
                 : nandi.live ? nandi.text
                 : <Markdown>{nandi.text}</Markdown>}
             </div>

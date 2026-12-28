@@ -1181,8 +1181,8 @@ kbd {
 @media (prefers-reduced-motion: reduce) { .live-words, .live-words__caret { animation: none; } }
 .voice__bar .chat-input-error { margin-bottom: 0; }
 
-/* ── The stage: pop-up windows that share the space (Stage.jsx) ──
-   Windows are placed with inline transform / width / height (tiled, moved or
+/* ── The stage: cards that share the space (Stage.jsx) ──
+   They are placed with inline transform / width / height (tiled, moved or
    maximised); the transitions make every re-flow glide. */
 .stage {
   position: absolute; top: calc(6px + var(--talk-top, 0px)); left: 16px; right: calc(16px + var(--talk-right, 0px));
@@ -1193,6 +1193,8 @@ kbd {
    phone; otherwise a pixel of rounding would show a scrollbar. */
 .stage--scroll, .stage--list { overflow-y: auto; }
 .stage--empty { visibility: hidden; pointer-events: none; }
+/* Only small cards left: the core behind the stage is reachable again. */
+.stage--chips { pointer-events: none; }
 .stage__inner { position: relative; min-height: 100%; }
 
 .win {
@@ -1212,6 +1214,8 @@ kbd {
 @keyframes win-in { from { opacity: 0; scale: 0.94; } }
 .win[data-moving] { transition: none; }
 .win--leaving { opacity: 0; scale: 0.96; pointer-events: none; }
+/* "This" is the card in front: with more than one open, its edge says which. */
+.win--front { border-color: var(--cyan-edge); }
 .win--manual { box-shadow: var(--shadow), 0 14px 34px rgba(0, 0, 0, 0.22); }
 .win--alert { border-color: var(--needs-edge); box-shadow: var(--shadow), 0 0 0 3px var(--needs-soft); }
 
@@ -1223,6 +1227,12 @@ kbd {
 .win--max .win__head, .stage--list .win__head { cursor: default; }
 .win__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--cyan); flex-shrink: 0; }
 .win--alert .win__dot { background: var(--needs); }
+/* The number he can say. */
+.win__n {
+  display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; flex-shrink: 0;
+  border-radius: 6px; background: var(--hover); color: var(--text-primary); font: 600 12px/1 var(--font-body);
+}
+.win--front .win__n { background: var(--cyan); color: var(--on-cyan); }
 .win__title {
   margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 500 13.5px var(--font-body); color: var(--text-primary);
@@ -1239,6 +1249,7 @@ kbd {
   border: none; border-radius: 7px; background: none; color: var(--text-muted); cursor: pointer;
 }
 .win__btn:hover { color: var(--text-primary); background: var(--hover); }
+.win__btn--on, .win__btn--on:hover { color: var(--cyan); }
 .win__body { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 16px; }
 .win__body:has(> .vbox),
 .win__body:has(> .fview),
@@ -1249,7 +1260,7 @@ kbd {
 .win__fit { display: flow-root; }
 .win[data-fitting] { transition: none; }
 
-/* Minimised: the window waits as a chip at the bottom right of the stage; a click brings it back. */
+/* Small: the card waits at the bottom right of the stage; a click brings it back. */
 .win--min { display: none; }
 .stage__tray {
   position: absolute; right: 0; bottom: 0; z-index: 300; max-width: 100%;
@@ -1267,6 +1278,9 @@ kbd {
   border: none; background: none; cursor: pointer; font: 500 13px var(--font-body); color: var(--text-primary);
 }
 .stage__chip-open > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stage__chip-open > svg { flex-shrink: 0; width: 13px; height: 13px; color: var(--cyan); }
+.stage__chip--alert .stage__chip-open { padding-right: 14px; }
+.stage__chip--alert .win__dot { background: var(--needs); }
 .stage__chip-x {
   display: grid; place-items: center; width: 28px; height: 28px; margin-right: 3px;
   border: none; border-radius: 50%; background: none; color: var(--text-muted); cursor: pointer;

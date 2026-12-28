@@ -46,6 +46,7 @@
 // ═══════════════════════════════════════════════════════════
 
 import { isDesktop, windowState, onWindowState } from './desktop.js'
+import { layoutOf } from './stage/report.ts'
 
 // This page never speaks first (the owner's choice): Nandi's voices here are
 // Live and the answer to a Talk-button turn. So the brain always hears
@@ -55,7 +56,8 @@ const SPEAK_FIRST = false
 
 // 'dak': this screen shows the owner's Dak (the bell and the box, lib/dak.js) and hands the brain's offers to Live
 // 'munshi': it asks about a card aloud when the brain tells it to (prompt_ask), and never by itself
-const FEATURES = ['presence', 'speak_flag', 'talk', 'wake_claim', 'dak', 'munshi']
+// 'cards': it keeps the rule book, does the brain's card_do, and reports what is open (lib/stage/)
+const FEATURES = ['presence', 'speak_flag', 'talk', 'wake_claim', 'dak', 'munshi', 'cards']
 // A change in one of these sends a frame. Never last_input_s on its own.
 const TRIGGERS = ['visible', 'focused', 'app_front', 'voice', 'can_speak', 'can_listen', 'asks', 'speak_on', 'listen_on', 'dnd']
 const DEBOUNCE_MS = 2000
@@ -125,9 +127,10 @@ function bundleName() {
   return src.split(/[?#]/)[0].split('/').pop() || ''
 }
 
-/** The optional fields of the register frame: kind, platform, model, app_version, features. */
+/** The optional fields of the register frame: kind, platform, model, app_version, features, and the screen: layout, w, h. */
 export function registerFields() {
-  const fields = { kind: isDesktop ? 'desktop' : 'web', platform, features: [...FEATURES] }
+  const w = window.innerWidth, h = window.innerHeight
+  const fields = { kind: isDesktop ? 'desktop' : 'web', platform, features: [...FEATURES], layout: layoutOf(w), w, h }
   if (model) fields.model = model
   const version = bundleName()
   if (version) fields.app_version = version

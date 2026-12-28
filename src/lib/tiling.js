@@ -25,7 +25,7 @@
 // ═══════════════════════════════════════════════════════════
 
 export const HEAD = 40          // a window's title bar
-export const MIN_W = 184        // the narrowest window whose title bar still holds its dot and four buttons
+export const MIN_W = 200        // the narrowest window whose title bar still holds its number and five buttons
 
 // Shapes are content width / content height (the title bar not counted).
 // A media window shows its picture with object-fit: contain, so it may take
@@ -226,7 +226,7 @@ export function layoutTiles(tiles, box, { gap = 10, pad = 0, head = HEAD, maxExa
 // shows:
 //   media    the picture's own shape, as big as the place allows, with no black bars: a phone
 //            video comes out tall and narrow, a 16:9 one wide (and may be large). Never narrower
-//            than MIN_W, so the title bar keeps its four buttons
+//            than MIN_W, so the title bar keeps its five buttons
 //   content  a set width for its type, and the height its content needs, never more than the
 //            place (beyond that it scrolls inside): an answer, an Allow or choice card, a
 //            notification, a job, an audio clip
@@ -234,7 +234,7 @@ export function layoutTiles(tiles, box, { gap = 10, pad = 0, head = HEAD, maxExa
 // It sits in the middle of its place.
 
 /** Widths (px) of the windows sized to their content, by item type (useStageItems). */
-export const FIT_WIDTH = { answer: 640, prompt: 480, plan: 480, memoryPlan: 480, jobPlan: 540, job: 480, notification: 460, audio: 420 }
+export const FIT_WIDTH = { answer: 640, prompt: 480, plan: 480, memoryPlan: 480, jobPlan: 540, job: 480, notification: 460, audio: 420, key: 440 }
 
 /** item (useStageItems' descriptor) → { mode: 'media' | 'content' | 'fill', w? } */
 export function fitOf(item) {

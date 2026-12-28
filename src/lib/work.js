@@ -102,6 +102,8 @@ function cardOf(f, prev, now) {
     // The Nandi box showed it finished and took it along when it folded (foldWithBox): it is not
     // shown again on its own, even within its fold time.
     boxed: !!(prev && prev.boxed) && state === 'done',
+    // Put out of sight while it ran (tuckAway): no later step brings the card back.
+    tucked: !!(prev && prev.tucked),
     // By this screen's clock (the brain's started_at is its own clock): when this screen first saw
     // the card, and when it last changed. The Nandi box follows changedAt (lib/talkBox.js).
     seenAt: prev && prev.seenAt ? prev.seenAt : now,
@@ -190,6 +192,7 @@ export function foldMs(card) {
 
 /** running | leaving (its fold animation) | gone (in the console only). */
 export function cardPhase(card, now) {
+  if (card.tucked) return 'gone'
   if (card.state !== 'done') return 'running'
   if (card.boxed) return 'gone'
   const left = card.doneAt + foldMs(card) - now
@@ -212,7 +215,7 @@ export function shownCards(state, now = Date.now()) {
 export function nextChangeAt(state, now = Date.now()) {
   let next = 0
   for (const c of Object.values(state.cards)) {
-    if (c.state !== 'done' || c.boxed) continue
+    if (c.state !== 'done' || c.boxed || c.tucked) continue
     for (const t of [c.doneAt + foldMs(c), c.doneAt + foldMs(c) + LEAVE_MS]) {
       if (t > now && (!next || t < next)) next = t
     }
@@ -232,6 +235,21 @@ export function foldWithBox(state, at) {
   for (const [id, c] of Object.entries(state.cards)) {
     const take = c.state === 'done' && !c.boxed && c.doneAt && c.doneAt <= at && cardPhase(c, at) !== 'gone'
     cards[id] = take ? { ...c, boxed: true } : c
+    if (take) changed = true
+  }
+  return changed ? { ...state, cards } : state
+}
+
+/**
+ * "Clear the screen", or one task card closed (`ids`): out of sight. A finished card leaves as it does with
+ * the box; a running one is tucked away: the work goes on, and the core and the Activity tab still say so.
+ */
+export function tuckAway(state, at, ids = null) {
+  let changed = false
+  const cards = {}
+  for (const [id, c] of Object.entries(state.cards)) {
+    const take = (!ids || ids.includes(id)) && cardPhase(c, at) !== 'gone'
+    cards[id] = !take ? c : c.state === 'done' ? { ...c, boxed: true } : { ...c, tucked: true }
     if (take) changed = true
   }
   return changed ? { ...state, cards } : state
