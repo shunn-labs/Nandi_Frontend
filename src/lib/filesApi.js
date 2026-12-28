@@ -152,6 +152,10 @@ export const fetchDak = (limit = 50) => request(`/api/dak?limit=${limit}`)
 export const dakSeen = (ids = null) => request('/api/dak/seen', { method: 'POST', body: ids ? { ids } : {} })
 /** He cleared them (every item without ids) → { marked }. */
 export const dakDone = (ids = null) => request('/api/dak/done', { method: 'POST', body: ids ? { ids } : {} })
+/** Locked (on) or unlocked: it stays through "clear all". */
+export const dakLock = (ids, on = true) => request('/api/dak/lock', { method: 'POST', body: { ids, on } })
+/** What he cleared last comes back (10 minutes). */
+export const dakBack = () => request('/api/dak/back', { method: 'POST', body: {} })
 
 // ── Where the owner is (Brain: manager/presence.py, GET /api/presence) ───
 

@@ -1,53 +1,90 @@
 /* ── The Dak box (DakBox.jsx) and the bell beside the clock (TopBar.jsx) ──────────
    Only theme tokens, so every appearance and accent works. */
 
-.dak { display: flex; flex-direction: column; gap: 12px; }
+/* The board fills its card: boxes in rows, pages instead of a scroll (only one thing alone, or the short rows of a
+   narrow window, scroll). */
+.win__body:has(> .dak) { display: flex; overflow: hidden; padding-bottom: 10px; }
+.stage--list .win__body:has(> .dak) { overflow: visible; }
+.dak { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
 .dak__empty, .dak__error { margin: 0; color: var(--text-muted); line-height: 1.5; }
 .dak__error { color: var(--error); }
 
-.dak__group { display: flex; flex-direction: column; gap: 8px; }
-.dak__head {
-  margin: 0; font: 600 10.5px var(--font-display); letter-spacing: 0.1em; text-transform: uppercase;
-  color: var(--text-muted);
-}
+.dak__grid { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.dak__line { flex: 1; min-height: 0; display: flex; gap: 8px; }
+.dak__line > .dak__item { flex: 1; min-width: 0; }
 
 .dak__item {
-  display: flex; flex-direction: column; gap: 6px;
-  padding: 10px 12px; border: 1px solid var(--border-light); border-left: 3px solid var(--cyan);
+  display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow: hidden;
+  padding: 8px 10px 10px; border: 1px solid var(--border-light); border-left: 3px solid var(--cyan);
   border-radius: 6px; background: var(--panel);
 }
 .dak__item--success { border-left-color: var(--log-green); }
 .dak__item--warning { border-left-color: var(--amber); }
 .dak__item--error { border-left-color: var(--red); }
-.dak__item--seen { border-left-color: var(--border-light); opacity: 0.78; }
+.dak__item--seen { border-left-color: var(--border-light); }
+.dak__item--seen .dak__title { color: var(--text-secondary); }
 
-.dak__top { display: flex; align-items: center; gap: 8px; }
+.dak__top { display: flex; align-items: center; gap: 8px; flex: none; }
+.dak__space { flex: 1; }
+.dak__n {
+  min-width: 22px; height: 22px; padding: 0 5px; border-radius: 11px; flex: none;
+  font: 700 12px/22px var(--font-mono); text-align: center; color: var(--bg-base); background: var(--text-secondary);
+}
 .dak__chip {
-  font: 500 0.7rem var(--font-mono); letter-spacing: 0.02em; text-transform: uppercase;
+  font: 500 0.7rem var(--font-mono); letter-spacing: 0.02em; text-transform: uppercase; white-space: nowrap;
   color: var(--text-secondary); border: 1px solid var(--border-light); border-radius: 4px; padding: 1px 6px;
 }
-.dak__when { font: 400 12px var(--font-mono); color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.dak__clear {
-  margin-left: auto; width: 22px; height: 22px; border: none; border-radius: 4px;
-  background: none; color: var(--text-muted); font-size: 16px; line-height: 1; cursor: pointer;
+.dak__when { font: 400 12px var(--font-mono); color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dak__icon, .dak__arrow {
+  min-width: 28px; height: 28px; border: none; border-radius: 4px; flex: none;
+  background: none; color: var(--text-muted); font-size: 15px; line-height: 1; cursor: pointer;
 }
-.dak__clear:hover { color: var(--text-primary); background: var(--hover); }
+.dak__icon:hover, .dak__arrow:hover:not(:disabled) { color: var(--text-primary); background: var(--hover); }
+.dak__icon--on { color: var(--amber); }
+.dak__arrow { font-size: 20px; }
+.dak__arrow:disabled { opacity: 0.35; cursor: default; }
+.dak__count { font: 500 12px var(--font-mono); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 
-.dak__title { margin: 0; font-size: 1rem; font-weight: 600; color: var(--text-primary); line-height: 1.35; }
-.dak__body { color: var(--text-secondary); max-height: 16em; overflow: auto; }
+.dak__title { margin: 0; font-size: 1rem; font-weight: 600; color: var(--text-primary); line-height: 1.35; flex: none; }
+.dak__body { color: var(--text-secondary); min-height: 0; }
 .dak__body > :first-child { margin-top: 0; }
 .dak__body > :last-child { margin-bottom: 0; }
+/* On the board a long text is cut, and fades out; a click opens it alone. */
+.dak__body--cut {
+  flex: 1; overflow: hidden; cursor: pointer;
+  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
 
-.dak__files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+/* One thing alone: all of its text, the one scroll there is. */
+.dak__alone { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.dak__nav { display: flex; align-items: center; gap: 6px; flex: none; }
+.dak__item--alone { flex: 1; }
+.dak__body--all { flex: 1; overflow: auto; scrollbar-width: thin; }
+
+/* A narrow window: short rows; a tap opens one. */
+.dak__rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; overflow: auto; }
+.dak__row {
+  width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px; min-height: 48px; text-align: left;
+  border: 1px solid var(--border-light); border-left: 3px solid var(--cyan); border-radius: 6px;
+  background: var(--panel); color: var(--text-primary); cursor: pointer; font: inherit;
+}
+.dak__row--warning { border-left-color: var(--amber); }
+.dak__row--error { border-left-color: var(--red); }
+.dak__row--seen { border-left-color: var(--border-light); color: var(--text-secondary); }
+.dak__rowtitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.dak__files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; flex: none; }
 .dak__files li { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .dak__file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); }
 .dak__file small { color: var(--text-muted); }
 
-.dak__ask { display: flex; flex-direction: column; gap: 6px; }
+.dak__ask { display: flex; flex-direction: column; gap: 6px; flex: none; }
 .dak__then { margin: 0; color: var(--text-muted); font-size: 0.9em; }
 .dak__yes { border-color: var(--cyan); color: var(--cyan); }
 
-.dak__foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; color: var(--text-muted); }
+.dak__foot { display: flex; align-items: center; gap: 8px; flex: none; min-height: 36px; color: var(--text-muted); }
+.dak__pages { display: flex; align-items: center; gap: 4px; }
 
 /* The bell: quiet until something waits, then a red dot (and the count when more than one). */
 .icon-btn.dak-bell { position: relative; }

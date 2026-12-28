@@ -5,7 +5,7 @@ import { sendDisplay } from '../lib/clientControl.js'
 import { copySecret } from '../lib/clipboard.js'
 import { secretItem } from '../lib/secretItem.js'
 import { doneFrame } from '../lib/stage/report.ts'
-import { actsIn, isClear } from '../lib/stage/rules.ts'
+import { actsIn, dakActsOf, isClear } from '../lib/stage/rules.ts'
 import { dakCard, factOf, isLiveBox, keyCard, talkFact, taskFacts, taskOf } from '../lib/stageItems.js'
 
 const FADE_MS = 180        // a closed card fades this long before it is taken away (App.css .win--leaving)
@@ -25,6 +25,8 @@ const now = () => Date.now() / 1000
  *   page  vision (useVisionBoxes), aspects, messages, dak and dakOpenAt, work (lib/work.js), speaking, stageRef,
  *         talk { up, at }        the conversation box
  *         setMessages, openDak(), closeDak(), foldTalk(), foldTasks(ids)
+ *         dakDo(acts)            Dak's board does what the brain asks of it: { done, left, opens } (lib/dak.js dakActs)
+ *         dakReport()            its board for the brain while it is open, else null
  *         cleared()              the screen was cleared: the captions, the box and the task cards go too
  *         hush(requestId)        this command was about the cards: it opens no conversation box, and no task card
  *
@@ -71,7 +73,10 @@ export default function useCards(desk, page) {
   }
 
   // ── Where each one stands ──────────────────────────────
+  const dakSaid = page.dakReport?.() || null
   const view = useDesk(desk, {
+    report: () => { const d = pageRef.current.dakReport?.(); return d ? { dak: d } : {} },
+    reportKey: JSON.stringify(dakSaid),
     // The task cards are in the conversation box while it is up.
     facts: () => [...items.map(factOf), ...(talk.up ? [talkFact(talk.at)] : taskFacts(work))],
     held: id => page.stageRef.current?.held(id),
@@ -99,6 +104,7 @@ export default function useCards(desk, page) {
   // ── What happens to them ───────────────────────────────
   // The commands that did something with the cards, by request id (the last few).
   const about = useRef([])
+  const [asked, setAsked] = useState([])                         // frames from the brain, carried out after the draw
   const act = useCallback((acts, requestId = '') => {
     const out = desk.act(acts, now())
     const cleared = acts.some(isClear)
@@ -120,8 +126,27 @@ export default function useCards(desk, page) {
   }, [])
 
   const carryOut = useCallback(async (frame) => {
-    const out = act(actsIn(frame), typeof frame.request_id === 'string' ? frame.request_id : '')
-    const done = [], left = [...out.left]
+    const requestId = typeof frame.request_id === 'string' ? frame.request_id : ''
+    // Dak's board first ("open the second one and make it full screen"). When Dak has to open for it, the rest
+    // waits until its card is drawn, and one answer goes back for all of it.
+    const before = frame.dakDone || { done: [], left: [] }
+    const board = frame.action === 'card_do' && !frame.dakDone ? dakActsOf(frame.acts) : []
+    if (board.length) {
+      const o = pageRef.current.dakDo(board)
+      before.done.push(...o.done)
+      before.left.push(...o.left)
+      if (requestId && o.done.length) {
+        about.current = [...about.current, requestId].slice(-20)
+        pageRef.current.hush(requestId)
+      }
+      if (o.opens) {
+        setAsked(prev => [...prev, { ...frame, dakDone: before }])
+        return
+      }
+    }
+    const cardActs = actsIn(frame)
+    const out = cardActs.length ? act(cardActs, requestId) : { done: [], left: [] }
+    const done = [...before.done], left = [...before.left, ...out.left]
     for (const d of out.done) {
       if (d.do !== 'copy' || await copyKey(d.id)) done.push(d)
       else left.push({ ...d, why: 'blocked' })
@@ -130,7 +155,6 @@ export default function useCards(desk, page) {
   }, [act, copyKey])
   // What the brain asks comes after what it showed: "open the sheet and lock it" is one breath, and the desk knows
   // the sheet only once it is drawn (useDesk).
-  const [asked, setAsked] = useState([])
   const fromBrain = useCallback((frame) => setAsked(prev => [...prev, frame]), [])
   useEffect(() => {
     if (!asked.length) return

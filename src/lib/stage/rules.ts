@@ -224,6 +224,26 @@ export function actsOf(raw: unknown): Act[] {
   return acts
 }
 
+/** Dak's board (lib/dak.js): what this screen shows of it. What is in Dak the brain changes itself. */
+export type DakDo = 'dak_open' | 'dak_list' | 'dak_next' | 'dak_prev'
+export interface DakAct { do: DakDo, ids?: string[], numbers?: number[] }
+const DAK_DO: readonly string[] = ['dak_open', 'dak_list', 'dak_next', 'dak_prev']
+
+/** The acts of a `card_do` for Dak's board, in their order; actsOf() leaves them out. */
+export function dakActsOf(raw: unknown): DakAct[] {
+  const acts: DakAct[] = []
+  for (const a of Array.isArray(raw) ? raw.slice(0, 20) : []) {
+    if (!a || typeof a !== 'object' || !DAK_DO.includes(a.do)) continue
+    const act: DakAct = { do: a.do }
+    const ids = Array.isArray(a.ids) ? a.ids.filter((x: unknown) => typeof x === 'string' && x) as string[] : []
+    const numbers = Array.isArray(a.numbers) ? a.numbers.filter((n: unknown) => Number.isInteger(n)) as number[] : []
+    if (ids.length) act.ids = ids
+    if (numbers.length) act.numbers = numbers
+    acts.push(act)
+  }
+  return acts
+}
+
 const OLD_DO: Readonly<Record<string, Do>> = { minimise: 'minimise', maximise: 'max', fullscreen: 'full', restore: 'restore' }
 
 /** What the brain asks of the cards here: a `card_do`, or the same from a brain before it (`close_cards`, `window`). */
