@@ -1,7 +1,7 @@
 // When the Nandi box is up (lib/talkBox.js).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { HUSH_MS, TALK_LINGER_MS, talkActivity, talkFoldsAt, talkIsUp } from './talkBox.js'
+import { HUSH_MS, TALK_LINGER_MS, hush, onlyHushed, talkActivity, talkFoldsAt, talkIsUp } from './talkBox.js'
 
 const T = 1_700_000_000_000
 
@@ -125,11 +125,11 @@ test('Live: a second command heard restarts the quiet time the same way', () => 
   assert.equal(talkFoldsAt(talkActivity({ liveLines: more })), T + 21_000)
 })
 
-test('the command that cleared the screen does not open the box again; the next one does', () => {
+test('a command about the cards does not open the box again; the next one does', () => {
   const clear = T + 1000                                         // "clear the screen", asked at T, done a second later
-  const hush = { id: 'r1', from: clear, until: clear + HUSH_MS }
+  const hushes = hush([], 'r1', clear)
   const his = { role: 'user', text: 'clear the screen', ts: T }
-  const up = (more, now) => talkIsUp(talkActivity({ ...more, hush }), now, clear)
+  const up = (more, now) => talkIsUp(talkActivity({ ...more, hushes }), now, clear)
   // still running, its last step, its reply (typed), its answer card (Live)
   assert.equal(up({ messages: [his, { role: 'ai', thinking: true, requestId: 'r1', ts: T }] }, clear + 10), false)
   assert.equal(up({ cards: [{ id: 'r1', state: 'running', changedAt: clear + 200 }] }, clear + 300), false)
@@ -138,13 +138,34 @@ test('the command that cleared the screen does not open the box again; the next 
   assert.equal(up({ messages: [{ role: 'ai', id: 'live-answer-r1', ts: clear + 900 }] }, clear + 1000), false)
   // another command's reply does
   assert.equal(up({ messages: [his, { role: 'ai', id: 'answer-r2', ts: clear + 900 }] }, clear + 1000), true)
+  // and so does this one, when it also does something else ("close this and tell me the weather")
+  const step = (domain, call) => ({ id: call, domain, call, state: 'ok' })
+  const card = (...steps) => ({ id: 'r1', state: 'done', changedAt: clear + 900, doneAt: clear + 900, steps })
+  assert.equal(up({ cards: [card(step('screen', 'close(front)'), step('files', 'hide(a.xlsx)'))] }, clear + 1000), false)
+  assert.equal(up({ cards: [card(step('screen', 'close(front)'), step('research', 'weather()'))] }, clear + 1000), true)
+})
+
+test('several such commands in a row: none of them opens it', () => {
+  const hushes = hush(hush(hush([], 'r1', T), 'r2', T + 4000), 'r1', T + 5000)
+  assert.deepEqual(hushes.map(h => h.id), ['r2', 'r1'], 'each once, the latest last')
+  const reply = (id, ts) => ({ role: 'ai', id: `answer-${id}`, ts })
+  assert.equal(talkActivity({ messages: [reply('r1', T + 100), reply('r2', T + 4100)], hushes }).at, 0)
+  assert.equal(talkActivity({ messages: [reply('r1', T + 100), reply('r3', T + 6000)], hushes }).at, T + 6000)
+})
+
+test('the box goes when all it holds is about the cards', () => {
+  const hushes = hush([], 'live-1', T)
+  assert.equal(onlyHushed([{ id: 'req:live-1' }], hushes), true)
+  assert.equal(onlyHushed([], hushes), true)
+  assert.equal(onlyHushed([{ id: 'req:live-1' }, { id: 'req:r2' }], hushes), false, 'an answer he still reads')
+  assert.equal(onlyHushed([{ id: 'live-said-1' }], hushes), false)
 })
 
 test('what Nandi says about it does not either: until his next line, or 20 seconds', () => {
-  const hush = { id: 'live-1', from: T, until: T + HUSH_MS }
+  const hushes = hush([], 'live-1', T)
   const hers = (ts) => ({ who: 'nandi', text: 'Cleared. The camera stays.', ts })
   const his = (ts, to = 'nandi') => ({ who: 'you', text: 'what is the time', to, ts })
-  const at = (...liveLines) => talkActivity({ liveLines, hush }).at
+  const at = (...liveLines) => talkActivity({ liveLines, hushes }).at
   assert.equal(at(his(T - 2000), hers(T + 1500)), T - 2000)
   assert.equal(at(hers(T + 1500), his(T + 5000), hers(T + 6000)), T + 6000)
   assert.equal(at(hers(T + 1500), his(T + 5000, 'ignored'), hers(T + 6000)), 0, 'room talk is not his next line')

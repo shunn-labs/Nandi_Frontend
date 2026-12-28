@@ -66,8 +66,10 @@ function TalkWindow({ store, leaving = false }) {
         </button>
       </header>
       <div className="talk__col" ref={colRef} onScroll={onScroll}>
-        {d.turns.map((t, i) => <TalkTurn key={t.id} t={t} d={d} now={now} newest={i === 0} />)}
-        {!d.turns.length && <p className="talk__empty">{label}</p>}
+        <div className="talk__list">
+          {d.turns.map((t, i) => <TalkTurn key={t.id} t={t} d={d} now={now} newest={i === 0} />)}
+          {!d.turns.length && <p className="talk__empty">{label}</p>}
+        </div>
       </div>
     </div>
   )

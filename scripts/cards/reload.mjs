@@ -1,0 +1,31 @@
+// A lost connection, a reload, and a second tab of the same device.
+import { PAGE, world, sleep } from './lib.mjs'
+const w = await world('reload')
+const pc = await w.client('pc', 1600, 900)
+pc.say('question', false); await sleep(300)
+await pc.say('job'); await pc.say('sheet'); await pc.say('lock 2'); await sleep(400)
+w.check((await pc.wins()).length === 3, 'a question, a job, a sheet', await pc.wins())
+// a short loss of the network: nothing doubles, nothing is lost, the lock stays
+await pc.context.setOffline(true); await sleep(2500); await pc.context.setOffline(false)
+await pc.until(async () => (await pc.screen())?.cards?.length >= 3, 8000)
+let x = await pc.wins()
+w.check(x.length === 3 && x.some(c => c.locked), 'after a short loss of the network all three are there once, the lock too', x)
+// reload: what the brain still has comes back to this screen
+await pc.page.reload(); await pc.until(async () => (await pc.wins()).length >= 2, 6000); await sleep(500)
+x = await pc.wins()
+w.check(x.length === 2 && x.some(c => c.title === 'Nandi') && x.some(c => c.title === 'Job'), 'after a reload the question and the job are back', x)
+await pc.until(async () => (await pc.screen())?.cards?.length >= 2, 4000)
+const s = await pc.screen()
+w.check(s.cards.some(c => c.kind === 'ask') && s.cards.some(c => c.kind === 'job'), 'and the brain knows it', s)
+await pc.page.click('[data-win] button:has-text("The small one")')
+await sleep(4600)
+x = await pc.wins()
+w.check(!x.some(c => c.title === 'Nandi'), 'answered, it goes after four seconds', x)
+// a second tab of the same device: one device, both do what he says
+const page2 = await pc.context.newPage(); await page2.goto(PAGE); await sleep(1200)
+await pc.say('sheet Both'); await sleep(500)
+const n = () => page2.evaluate(() => document.querySelectorAll('[data-win]:not(.win--leaving)').length)
+w.check((await n()) >= 1, 'a second tab of this device shows it too', await n())
+const r = await pc.say('close files'); await sleep(500)
+w.check(/Both/.test(r.response) && !(await pc.wins()).some(c => /Both/.test(c.title)), 'and "close files" closes it in both', [r.response, await n()])
+await w.end()

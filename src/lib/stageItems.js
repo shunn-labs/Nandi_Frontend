@@ -7,7 +7,7 @@
 //    what the stage draws      id, at (when it appeared, ms), title, source, alert, aspect, data and
 //                              type  vision | prompt | plan | jobPlan | memoryPlan | job |
 //                                    notification | answer | dak | key
-//                              kind  media | doc | panel | compact   (how it is tiled: lib/tiling.js)
+//                              kind  media | doc | panel | compact   (what it is for the layout: lib/stage/looks.ts)
 //    what the desk decides by  rule    its row in the rule book (lib/stage/rules.ts)
 //                              name    what Nandi and its chip call it (default: the title)
 //                              media, file, own, words   what "the last picture" or "the camera" may

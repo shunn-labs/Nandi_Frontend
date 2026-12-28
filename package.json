@@ -8,7 +8,9 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "node --test src/lib/*.test.js src/lib/stage/*.test.js src/lib/live/*.test.js src/lib/live/web/*.test.js",
-    "types": "tsc --noEmit"
+    "types": "tsc --noEmit",
+    "layout-cases": "node scripts/layout-cases.mjs",
+    "cards": "node scripts/cards/run.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.19.0",

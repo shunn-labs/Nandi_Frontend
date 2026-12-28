@@ -13,9 +13,12 @@
 //  or he) keeps an open box up, and the quiet time counts from the moment the
 //  talking ended. Closing it by hand keeps it down until something newer happens.
 //
-//  "Clear the screen" folds it too. What that command itself still brings (its
-//  steps, its reply, Nandi's "Cleared, the camera stays") does not open it again
-//  (`hush`), nor does a task that was running and went out of sight with it.
+//  A command that is only about the cards ("clear the screen", "close the second
+//  one", "lock it") does not open it: what it does is seen on the stage, and the
+//  box would move every card. Its steps, its reply and Nandi's "Closed" are no
+//  move (`hushes`), and if the box came up for that command alone it goes again
+//  (onlyHushed). "Clear" also folds a box that holds something else, and a task
+//  that went out of sight with it does not open it again.
 //
 //  Every time here is this screen's own clock (a card's changedAt and doneAt,
 //  a message's ts, a Live line's ts, busyAt), never the brain's started_at: the
@@ -24,11 +27,23 @@
 
 import { isOpenPrompt } from './messages.js'
 import { requestOf } from './turns.js'
+import { onlyCards } from './work.js'
 
 /** The default quiet time before the box folds (the owner can change it in Settings). */
 export const TALK_LINGER_MS = 12000
-/** What Nandi says about the command that cleared the screen comes within this time. */
+/** What Nandi says about a command that was about the cards comes within this time. */
 export const HUSH_MS = 20000
+const HUSHES_MAX = 8
+
+/** One more command (its request id) that was about the cards: { id, from, until }, the last few. */
+export function hush(hushes, id, now) {
+  return [...hushes.filter(h => h.id !== id), { id, from: now, until: now + HUSH_MS }].slice(-HUSHES_MAX)
+}
+
+/** Is all of this (the box's turns, lib/turns.js) about such commands? Then the box has nothing to stay for. */
+export function onlyHushed(turns, hushes) {
+  return turns.every(t => hushes.some(h => t.id === `req:${h.id}`))
+}
 
 /**
  * When the conversation last moved, and whether something is still going on.
@@ -37,14 +52,15 @@ export const HUSH_MS = 20000
  *              lines from an earlier visit do not count)
  *   liveLines  lib/liveLog.js entries (a line heard for Nandi, or said by her)
  *   busy       Nandi or he is talking right now; busyAt: when that last started or ended
- *   hush       { id, from, until }: the command (its request id) that folded the box. Its card and its reply
- *              are no move, and neither is a line of hers before `until`, or his next line to her
+ *   hushes     the commands that were about the cards (hush() above). Their cards and replies are no move,
+ *              unless they do more than that; neither is a line of hers before `until`, or his next line to her
  *   small      the ids of the questions that wait as a chip: they do not hold the box
  * → { at: ms since epoch of the latest move (0 = nothing yet), ongoing, busy, busyAt }
  *   Talking is kept apart from the moves: it keeps an open box up, but never opens one.
  */
-export function talkActivity({ cards = [], messages = [], liveLines = [], busy = false, busyAt = 0, hush = null, small = null }) {
-  const hushed = (id) => !!hush && !!hush.id && id === hush.id
+export function talkActivity({ cards = [], messages = [], liveLines = [], busy = false, busyAt = 0, hushes = [], small = null }) {
+  const more = new Set(cards.filter(c => c && !onlyCards(c)).map(c => c.id))
+  const hushed = (id) => !!id && !more.has(id) && hushes.some(h => h.id === id)
   let at = 0
   let ongoing = false
   for (const c of cards) {
@@ -62,14 +78,12 @@ export function talkActivity({ cards = [], messages = [], liveLines = [], busy =
       if (isOpenPrompt(m) && !(small && small.has(m.id))) ongoing = true
     }
   }
-  let spoke = false                                             // his next line after the hush began
+  let his = 0                                                   // when he last said something to her
   for (const l of liveLines) {
     if (!l || (l.who !== 'nandi' && l.to !== 'nandi')) continue
     const ts = Number(l.ts) || 0
-    if (hush && ts >= hush.from) {
-      if (l.who !== 'nandi') spoke = true
-      else if (!spoke && ts < hush.until) continue
-    }
+    if (l.who !== 'nandi') his = ts
+    else if (hushes.some(h => ts >= h.from && ts < h.until && his < h.from)) continue
     at = Math.max(at, ts)
   }
   return { at, ongoing, busy: !!busy, busyAt: Number(busyAt) || 0 }

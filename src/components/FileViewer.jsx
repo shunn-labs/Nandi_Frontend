@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useRef, useState } from 'react'
 import CopyButton from './CopyButton.jsx'
+import Fit from './Fit.jsx'
 import Markdown from './Markdown.jsx'
 import {
   absoluteUrl, downloadAs, downloadFile, fetchFileBlob, fetchFileText, fetchPreview, fileLink, humanSize, SOURCE_LABEL,
@@ -10,6 +11,9 @@ const PDF_MAX_BYTES = 40 * 1024 * 1024
 const TEXT_MAX_BYTES = 512 * 1024
 const CSV_MAX_ROWS = 500
 const CONTENTS_FROM = 4           // headings
+const PAGE_LINE = 760             // px of a report's longest line (App.css .fview__report), and with its contents beside it
+const PAGE_LINE_CONTENTS = 1000
+const TEXT_LINE = 900
 const LINK_TTL_S = 12 * 3600      // a fresh link for a window left open a long time
 
 // Put in front of an HTML file shown in a window. The iframe is sandboxed (no
@@ -210,12 +214,12 @@ function TextView({ fileId, size, viewer, tsv, onText }) {
   const { text, truncated } = st.value
   const cut = truncated && <div className="fview__cut">Showing the first {humanSize(TEXT_MAX_BYTES)} — download for the rest.</div>
   if (viewer === 'markdown') return <Report text={text} cut={cut} />
-  if (viewer === 'csv') return <div className="fview__doc"><CsvTable text={text} delimiter={tsv ? '\t' : ','} />{cut}</div>
+  if (viewer === 'csv') return <div className="fview__doc"><Fit table><CsvTable text={text} delimiter={tsv ? '\t' : ','} />{cut}</Fit></div>
   let shown = text
   if (viewer === 'json' && !truncated) {
     try { shown = JSON.stringify(JSON.parse(text), null, 2) } catch { /* not valid JSON: as it is */ }
   }
-  return <div className="fview__doc"><pre className="fview__pre">{shown}</pre>{cut}</div>
+  return <div className="fview__doc"><Fit line={TEXT_LINE}><pre className="fview__pre">{shown}</pre>{cut}</Fit></div>
 }
 
 /** A Markdown file as a page to read, with its contents beside it (above it in a narrow window). */
@@ -229,17 +233,19 @@ function Report({ text, cut }) {
   }, [text])
   return (
     <div className="fview__doc">
-      <div className={`fview__report${heads.length ? ' fview__report--contents' : ''}`}>
-        {heads.length > 0 && (
-          <nav className="fview__contents" aria-label="Contents">
-            {heads.map((h, i) => (
-              <button key={i} type="button" className={h.sub ? 'fview__contents--sub' : undefined}
-                onClick={() => find()[i]?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>{h.words}</button>
-            ))}
-          </nav>
-        )}
-        <div className="fview__page" ref={page}><Markdown>{text}</Markdown>{cut}</div>
-      </div>
+      <Fit line={heads.length ? PAGE_LINE_CONTENTS : PAGE_LINE} cols={heads.length ? 1 : 3} className="fit--report">
+        <div className={`fview__report${heads.length ? ' fview__report--contents' : ''}`}>
+          {heads.length > 0 && (
+            <nav className="fview__contents" aria-label="Contents">
+              {heads.map((h, i) => (
+                <button key={i} type="button" className={h.sub ? 'fview__contents--sub' : undefined}
+                  onClick={() => find()[i]?.scrollIntoView({ block: 'start', behavior: 'smooth' })}>{h.words}</button>
+              ))}
+            </nav>
+          )}
+          <div className="fview__page" ref={page}><Markdown>{text}</Markdown>{cut}</div>
+        </div>
+      </Fit>
     </div>
   )
 }
@@ -261,8 +267,10 @@ function PreviewView({ fileId, preview, f, label }) {
   if (!p) return <Empty f={f} label={label} />
   return (
     <div className="fview__doc">
-      {p.format === 'text' ? <pre className="fview__pre">{p.text}</pre> : <Markdown>{p.text}</Markdown>}
-      {p.truncated && <div className="fview__cut">Preview of the start — download for the whole file.</div>}
+      <Fit line={p.format === 'text' ? TEXT_LINE : PAGE_LINE} table={p.format !== 'text'}>
+        {p.format === 'text' ? <pre className="fview__pre">{p.text}</pre> : <Markdown>{p.text}</Markdown>}
+        {p.truncated && <div className="fview__cut">Preview of the start — download for the whole file.</div>}
+      </Fit>
     </div>
   )
 }
