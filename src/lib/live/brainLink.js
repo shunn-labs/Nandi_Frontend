@@ -72,6 +72,13 @@ import { arr, asText, bool, jsonObj, str } from './types.js'
 //     (spec L-024, the PC agent mode: his sentence as heard, for the brain's small AI with PC buttons; the
 //     early frame says Nandi's normal road took it over; pc_prepare lets it start on half a sentence, and
 //     with no words tells it the mode was just switched on; only when the features list "pc_mode")
+//   → a control frame with "screen": true, and "only" | "judged" | "talk" | "pc": true
+//                                             ← control_result with "status":"screen","sound","say"
+//     (spec L-025, the cards on his screen: "close the second one", "clear the screen" are done at once on the
+//     screen he speaks to. only: no card waits for an answer, so nothing else can take the line; judged: Live's
+//     judge says the line was for Nandi, so a free sentence counts too; talk: he is speaking with Nandi, so "close
+//     it" counts; pc: the PC agent mode is on. sound: "ok" | "no" | "" (another device did it); say: the one line he
+//     must hear. Only when the features list "screen". A query about the cards is answered with "screen": ok | no)
 
 const isObject = v => v != null && typeof v === 'object' && !Array.isArray(v)
 
@@ -125,9 +132,10 @@ export const ChatProtocol = {
    * His words for the brain's voice door (spec L-013), cut to the brain's limits. speaker: the voice ID's
    * { verdict, score, via } for this line, or null where Live has no voice ID (the brain then refuses an
    * approval: only his voice approves). tasks: Live's own open tasks, [{ id, text, status }]. card: the card
-   * he was just asked about here (spec L-017; '' = none).
+   * he was just asked about here (spec L-017; '' = none). about (spec L-025): the line may be about the cards on his
+   * screen, { only, judged, talk, pc }; null = no such keys.
    */
-  control(requestId, words, lang, speaker, tasks, clientId, deviceName, card = '') {
+  control(requestId, words, lang, speaker, tasks, clientId, deviceName, card = '', about = null) {
     const o = {
       type: 'control', request_id: requestId, words: String(words ?? '').slice(0, 500), lang: lang || '',
       live_tasks: (tasks || []).slice(0, 20).map(t => ({ id: String(t.id), text: String(t.text ?? '').slice(0, 300),
@@ -136,12 +144,16 @@ export const ChatProtocol = {
     }
     if (speaker) o.speaker = speaker
     if (card) o.card = String(card).slice(0, 80)
+    if (about) {
+      o.screen = true
+      for (const k of ['only', 'judged', 'talk', 'pc']) if (about[k]) o[k] = true
+    }
     return JSON.stringify(o)
   },
 
   /**
    * One frame from the brain: { type: authenticated | auth_failed | progress | pc | delta | response | pong | control_result | other, … }.
-   * A response is { requestId, response, status, speech, streamed, speechStreamed, errors, pc, duplicate }.
+   * A response is { requestId, response, status, speech, streamed, speechStreamed, errors, pc, screen, duplicate }.
    */
   parse(text) {
     const o = jsonObj(text)
@@ -169,6 +181,7 @@ export const ChatProtocol = {
           errors: arr(o, 'errors').map(e => (isObject(e) ? (str(e, 'message') || str(e, 'hint')) : null))
             .filter(x => x != null && !isBlank(x)),
           pc: str(o, 'pc'),
+          screen: str(o, 'screen'),
         })
       case 'pong':
         return { type: 'pong' }
@@ -185,6 +198,7 @@ export const ChatProtocol = {
           say: str(o, 'say').slice(0, 400),
           about: str(o, 'about').slice(0, 80),
           listenS: Number(o.listen_s) > 0 ? Number(o.listen_s) : 0,
+          sound: str(o, 'sound'),                                // spec L-025, status "screen": ok | no | ''
           stopped: arr(o, 'stopped').filter(isObject)
             .map(x => ({ requestId: str(x, 'request_id'), stepId: str(x, 'step_id'), title: str(x, 'title') })),
           cancelLive: arr(o, 'cancel_live').map(asText).filter(x => x !== ''),
@@ -341,6 +355,11 @@ export class BrainLink {
   /** The brain has the PC agent mode (spec L-024). */
   get canPc() {
     return this.features.includes('pc_mode')
+  }
+
+  /** The brain can do his words about the cards on a control frame (spec L-025). */
+  get canScreen() {
+    return this.features.includes('screen')
   }
 
   address() {
@@ -587,7 +606,7 @@ export class BrainLink {
         const f = ChatProtocol.parse(ev.text)                    // its own request's frames only (connect() sorts them)
         if (f.type === 'progress') onProgress(f.message)
         else if (f.type === 'pc') onProgress('', f.status)
-        else if (f.type === 'response') return new BrainAnswer(f.status, f.speech, f.response, f.errors, f.pc || '')
+        else if (f.type === 'response') return new BrainAnswer(f.status, f.speech, f.response, f.errors, f.pc || '', f.screen || '')
       }
     } catch (e) {
       if (e instanceof LinkLost) this.forget(s)
@@ -629,9 +648,10 @@ export class BrainLink {
    * The voice door (spec L-013): his words about the work in hand go to the brain at once, on the
    * connection Live keeps (also while a task runs on it), and the brain says what it did with them:
    * the parsed control_result. Null when the brain has no door (an older brain), can't be reached, or
-   * gives no answer within door_s (connection included): Live then goes on as before. Nothing is resent.
+   * gives no answer within door_s (connection included): Live then goes on as before. Nothing is resent. about: the
+   * line may be about the cards on his screen (spec L-025, ChatProtocol.control).
    */
-  async control({ words, lang = '', speaker = null, tasks = [], card = '' }, signal) {
+  async control({ words, lang = '', speaker = null, tasks = [], card = '', about = null }, signal) {
     if (!this.canControl) return null
     const id = `live-door-${Math.round(this.clock() * 1000)}-${++this.controls}`
     const answer = deferred()
@@ -646,7 +666,8 @@ export class BrainLink {
           return null                                            // LinkDown / LinkRefused: nothing was sent
         }
         try {
-          if (!s.send(ChatProtocol.control(id, words, lang, speaker, tasks, this.clientId, this.deviceName, card), this.clock())) return null
+          if (!s.send(ChatProtocol.control(id, words, lang, speaker, tasks, this.clientId, this.deviceName, card,
+            this.canScreen ? about : null), this.clock())) return null
           return await guard(answer.promise, sig)
         } finally {
           this.done()

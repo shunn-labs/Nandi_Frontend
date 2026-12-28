@@ -139,6 +139,16 @@ Version history:
   `agent`, `start`, `stop`, and `small`, the words that may stand around them: anything else makes the line an
   ordinary one), `idle_s` (180: it ends after this long without a sentence for the PC) and `hang_ms` (500: the pause
   that ends a sentence in the mode). `clips.pc_on` and `clips.pc_off`. An older pack has no such mode.
+- **22** (2026-12-29): his words about the cards on the screen (spec L-025). `screen`: four word lists (`act` 185,
+  `carry` 46, `number` 104, `named` 27 words, English, Hindi and Hinglish) and `max_words` (16). A line with such a word
+  goes to the brain's client control first, through the voice door, with `screen` and `only`: "close the second card",
+  "screen saaf karo", "make it bigger" are done there at once, by rules, and the line is finished with a soft sound (or one
+  sentence when it could not be done). Nothing in the pack decides that: the lists only say which lines are worth asking
+  about, and "none" comes back in a few milliseconds. A free sentence ("the picture can go now") is read by a small model
+  of the brain beside the judge; when the judge is done and the brain has an act for exactly these words (`screen: true` in
+  the judge's answer), the line goes to the door once more (`judged`) instead of becoming a task. In the PC agent mode only
+  a `named` word counts, because "close this window" is about the PC there. An older pack has no `screen`, and a brain that
+  does not offer "screen" is never asked: both as before.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.

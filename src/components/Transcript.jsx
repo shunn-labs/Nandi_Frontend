@@ -36,6 +36,9 @@ function Attachments({ list }) {
   ))
 }
 
+/** This line was about the cards on the screen: no task, the brain's client control did it. */
+const CardsTag = () => <span className="tr__via" title="About the cards on the screen">cards</span>
+
 /** His line. */
 function YouRow({ m, ts }) {
   return (
@@ -43,6 +46,7 @@ function YouRow({ m, ts }) {
       {m.text}
       {m.live && <span className="tr__via" title="Said to Nandi Live">live</span>}
       {m.voice && <span className="tr__via" title="Said in voice mode">voice</span>}
+      {m.cards && <CardsTag />}
       {m.history && <span className="tr__via" title="From an earlier visit (kept by Nandi)">earlier</span>}
       <Attachments list={m.attachments} />
     </Row>
@@ -147,6 +151,7 @@ function Single({ m, ts, onOpen }) {
         textClass={`${m.who === 'you' ? 'tr__text--user' : ''}${taken ? ' tr__text--aside' : ''}`}>
         {m.text}
         <span className="tr__via" title="Heard or said through Nandi Live">live</span>
+        {m.who === 'you' && m.what === 'screen' && <CardsTag />}
         {taken && <span className="tr__via">{taken}</span>}
       </Row>
     )

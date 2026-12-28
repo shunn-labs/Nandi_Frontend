@@ -214,6 +214,13 @@ the brain's rule book (`docs/client-control.md` there); this page keeps to it an
 - `Stage.jsx` draws it, `Fit.jsx` measures a text and lets its letters grow with its box, `useTalkCorner.js` gives
   the Nandi box its corner.
 
+**In his own words.** "Close the second card", "screen saaf karo", "make the picture bigger", typed or said to Live,
+are done by the brain's client control at once: by word rules, or for a free sentence by a small AI. Then the card
+just does it. There is no task card, no answer and no Nandi box; a soft sound says it was done, and one line comes only
+when it could not be done ("There is no card 5."). The brain marks such an answer with `screen`. The page holds the
+box back for a typed line that may be one (`src/lib/cardLine.js`, Live's own word list) until the brain has said so.
+In the console's Transcript these lines carry the mark "cards".
+
 ```bash
 npm test                  # the plain logic, no browser (also: npm run types)
 npm run layout-cases      # after a change in layout.ts: writes the list of boxes the app's Kotlin copy is tested with

@@ -171,6 +171,40 @@ test('a PC agent sentence (spec L-024): on the screen only once the brain said i
   r.stop()
 }))
 
+test('a command the brain found to be about the cards (spec L-025): done on the screen, never reported, no answer card', () => runTest(async (s) => {
+  const brain = new FakeBrain()
+  const answers = {
+    'make the sheet bigger': new BrainAnswer('ok', '', 'Done.', [], '', 'ok'),
+    'close card 9': new BrainAnswer('ok', 'There is no card 9.', 'There is no card 9.', [], '', 'no'),
+    'close the second card': new BrainAnswer('ok', '', 'Done.', [], '', 'ok'),
+    'close card 8': new BrainAnswer('ok', 'There is no card 8.', 'There is no card 8.', [], '', 'no'),
+  }
+  brain.run = async task => answers[task.words]
+  const r = rig(s)
+  const done = []
+  const pc = []
+  const cards = []
+  r.bus.subscribe((e) => { if (e.kind === 'answer') cards.push(e.text) })
+  r.tl.onScreen = (t) => { done.push([t.words, t.answer, t.screen]) }
+  r.tl.onPc = (t, outcome) => { pc.push([t.words, outcome]) }
+  r.tl.setLink(brain)
+  r.start()
+  const hear = async (text, more = {}) => { r.tl.add(text, text, 'en', { holdS: 0, ...more }); await s.advanceUntilIdle() }
+  await hear('make the sheet bigger')
+  await hear('close card 9')
+  assert.deepEqual(done, [['make the sheet bigger', '', 'ok'], ['close card 9', 'There is no card 9.', 'no']])
+  assert.deepEqual(r.finished, [], 'no report')
+  assert.deepEqual(cards, [], 'and no answer card with "Done."')
+  assert.ok(r.tl.tasks.every(t => t.told && t.status === 'done' && t.shown === ''))
+  assert.equal(r.bus.history.filter(e => e.kind === 'task').at(-1).screen, 'no', 'the page hears it: its box stays shut')
+  // in the PC agent mode the mode's own way of answering
+  await hear('close the second card', { pc: true })
+  await hear('close card 8', { pc: true })
+  assert.deepEqual(pc, [['close the second card', 'done'], ['close card 8', 'answer']])
+  assert.equal(done.length, 2)
+  r.stop()
+}))
+
 test('what_the_brain_receives', () => runTest(async (s) => {
   const brain = new FakeBrain()
   const r = rig(s)

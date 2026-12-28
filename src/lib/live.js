@@ -79,13 +79,14 @@ export function initialLive() {
     partial: '',          // what is being heard right now
     said: '',             // the last thing Nandi said
     lines: [],            // [{id, text, to, what}], oldest first
-    tasks: [],            // [{id, text, words, status, step, answer, shown, error, told}], newest first
+    tasks: [],            // [{id, text, words, status, step, answer, shown, error, screen, told}], newest first
     notice: '',
     error: '',
   }
 }
 
-export const TASK_FIELDS = ['id', 'text', 'words', 'status', 'step', 'answer', 'shown', 'error']
+/** screen (spec L-025): ok | no once the brain did it as a command about the cards on his screen; '' = an ordinary task. */
+export const TASK_FIELDS = ['id', 'text', 'words', 'status', 'step', 'answer', 'shown', 'error', 'screen']
 
 function taskOf(t) {
   const out = {}

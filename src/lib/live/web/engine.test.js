@@ -590,6 +590,42 @@ test('the PC agent mode, whole: switched on by words, a sentence to the brain wi
   assert.deepEqual(r.errors, [])
 })
 
+// ── spec L-025: the cards on his screen ─────────────────────────────────
+test('"close the second card", whole: the brain does it, one short sound, no task; a query the brain does there needs no report either', async () => {
+  const r = engineRig()
+  r.net.brainFeatures = ['speech', 'notes', 'control', 'screen']
+  r.net.door = f => (f.screen && f.words.includes('second card') ? { status: 'screen', sound: 'ok', say: '' } : null)
+  await r.engine.start()
+  await settle()
+  const saidBefore = r.of('said').length
+  const played = () => r.speakers[0].played.length
+  let before = played()
+  await r.say('Close the second card.')
+  await r.feed(3)
+  assert.deepEqual(r.net.controls.map(f => [f.words, f.screen, f.only]), [['Close the second card.', true, true]])
+  assert.equal(played(), before + 1, 'one short sound')
+  assert.equal(r.of('said').length, saidBefore, 'no words')
+  assert.deepEqual(r.state.tasks, [])
+  assert.deepEqual(r.state.lines.map(l => [l.to, l.what]), [['nandi', 'screen']])
+
+  // the door left it alone, the judge made it a command, and then the brain found it was about the cards
+  const line = 'Nandi, make the camera a bit larger for me'
+  r.verdicts.set(line, { to: 'nandi', kind: 'quick_command', confidence: 0.95, say: '', command: 'Make the camera larger', lang: 'en', risk: 'low' })
+  r.net.brainAnswer = 'hold'
+  await r.say(line)
+  await r.feed(5)
+  assert.equal(r.net.held.length, 1)
+  before = played()
+  r.net.brainSockets[0].recv({ type: 'response', request_id: r.net.held[0].query.request_id, status: 'ok', response: 'Done.', speech: '', screen: 'ok', show_card: false })
+  await r.feed(5)
+  assert.equal(played(), before + 1, 'the sound')
+  assert.equal(r.of('answer').length, 0)
+  await r.idle(40)
+  assert.equal(r.of('said').filter(e => /done|lights/i.test(e.text)).length, 0, 'nothing to report')
+  assert.equal(r.state.tasks[0].screen, 'ok')
+  assert.deepEqual(r.errors, [])
+})
+
 // ── spec L-020: the brain's quick actions, and the judge's pick ─────────
 test('the brain\'s quick actions: fetched with the login at start, on the timer and at a new sign-in; in the judge\'s context; the pick rides to the brain (L-020)', async () => {
   const r = engineRig()

@@ -19,7 +19,9 @@
 //  A client that declares `takesLine` (Chetana's brain look-alike, which posts
 //  to the brain instead of Anthropic) gets the judged words in the request
 //  OPTIONS of a judge call, never in the Messages body: the brain prepares his
-//  memory for them meanwhile (spec L-019). The SDK path gets none.
+//  memory for them meanwhile (spec L-019), and looks whether they are about the
+//  cards on his screen: its answer then has `screen: true` beside the message
+//  (spec L-025, Verdict.screen). The SDK path gets neither.
 // ═══════════════════════════════════════════════════════════
 
 import { cancelReason, errMessage, guard, isCancel, monotonicNow } from '../scheduler.js'
@@ -127,6 +129,7 @@ export class ClaudeJudge {
     }
     const v = Verdict.parse(textOf(m), ms, u)
     if (!v) this.lastError = 'bad JSON from the judge'
+    else v.screen = m.screen === true                            // spec L-025 (only a client that asks the brain)
     return v
   }
 

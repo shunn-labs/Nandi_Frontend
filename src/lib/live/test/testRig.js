@@ -12,6 +12,7 @@
 //                          timers on a Clock and its replies in the test scope
 //    brainMode, FakeLink   the conductor in brain mode: a task list and a reporter
 //    doorMode, DoorLink    … with the brain's voice door: every frame is kept, the test answers it
+//    onScreen              the door's answer to a line about the cards (link.canScreen = true: the brain can do them)
 //    fr, num, Word         asleep: numbered 10 ms frames and a wake word that fires on cue
 //    pack, cases           the conversation pack and rule-cases.json
 // ═══════════════════════════════════════════════════════════
@@ -315,6 +316,9 @@ export class DoorLink extends FakeLink {
     return { type: 'control_result', requestId: `live-door-${this.calls.length}`, ...DOOR_NONE, ...(a || {}) }
   }
 }
+
+/** The door's answer to a line about the cards on his screen (spec L-025). */
+export const onScreen = (sound = 'ok', say = '') => ({ status: 'screen', sound, say })
 
 /** Brain mode with the door; `answers` as in DoorLink. */
 export function doorMode(s, m, clock, answers) {
