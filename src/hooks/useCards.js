@@ -26,7 +26,7 @@ const now = () => Date.now() / 1000
  *         talk { up, at }        the conversation box
  *         setMessages, openDak(), closeDak(), foldTalk(), foldTasks(ids)
  *         cleared()              the screen was cleared: the captions, the box and the task cards go too
- *         hush(requestId)        what this command still says does not open the conversation box again
+ *         hush(requestId)        this command was about the cards: it opens no conversation box, and no task card
  *
  * → items, view              for the stage; chips: the questions that wait, shrunk (a Set of ids)
  *   act(acts), clear(), back()        lib/stage/rules.ts Act; "bring back what closed"
@@ -105,7 +105,7 @@ export default function useCards(desk, page) {
     if (cleared) pageRef.current.cleared()
     if (requestId) {
       about.current = [...about.current, requestId].slice(-20)
-      if (cleared || out.done.some(d => d.kind === 'talk')) pageRef.current.hush(requestId)
+      if (cleared || out.done.length) pageRef.current.hush(requestId)
     }
     return out
   }, [desk])

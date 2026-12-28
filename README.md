@@ -128,7 +128,7 @@ while it runs: a command said to Live, typed, or a scheduled run.
   worked, a ✗ with the reason when it failed, and ■ when stopped.
 - **Stop:** **Stop** on the card stops the whole task. The small ■ on a running step stops only that step,
   and a phone or PC task also gets the device's own stop.
-- **Folding away:** a card folds away 4 s after it ends (10 s after a failure). It stays in the console's
+- **Folding away:** a card folds away 10 s after it ends (15 s after a failure). It stays in the console's
   **Activity** tab.
 - **Layout:** while cards show, the globe moves aside (left; on a phone, above them). Up to three cards
   show. Older running tasks, and commands Live has not sent yet ("Next"), are pills under them. With windows
@@ -200,6 +200,31 @@ node scripts/live-lab.mjs --mode wake --dir ~/live-tests  # the "hey Nandi" mode
 - The browser profile keeps the keys in `node_modules/.cache/live-lab-profile`, outside git. Change it with
   `--profile`.
 - Other options: `--chrome <path>`, `--url <lab page>`, `--pace <x>` (lines; default 2), `--headed`.
+
+## The cards on the stage
+
+Everything Nandi shows is a card. What a card may do (how long it stays, its lock, what "clear" does with it) is
+the brain's rule book (`docs/client-control.md` there); this page keeps to it and tells the brain what is open.
+
+**Where the code is** (`src/lib/stage/`, TypeScript, plain logic without a browser):
+- `rules.ts`, `desk.ts`: every act on a card (number, lock, small, full, clear, bring back), the same for a button,
+  a key, his words and a timer. Tested with the brain's own list, `card-cases.json`.
+- `layout.ts`: which box each card gets. The stage is cut side by side and one above the other until every card has
+  a box, so the whole stage is used. `looks.ts`: what each kind of card needs for that.
+- `Stage.jsx` draws it, `Fit.jsx` measures a text and lets its letters grow with its box, `useTalkCorner.js` gives
+  the Nandi box its corner.
+
+```bash
+npm test                  # the plain logic, no browser (also: npm run types)
+npm run layout-cases      # after a change in layout.ts: writes the list of boxes the app's Kotlin copy is tested with
+npm run cards             # the real page in a headless Chrome, about half a minute
+npm run cards -- key two  # only these checks
+npm run cards -- --serve  # just the page and the stand-in brain, to click through by hand
+```
+
+`npm run cards` needs a working copy of the brain beside this one (`BRAIN_DIR`, `BRAIN_PYTHON`): the page runs
+against its stand-in (`test/card_bench.py`), which has the real card rules but no model, no database and no keys.
+Pictures of every scene go to the temp folder (`CARDS_SHOTS`).
 
 ## In the desktop app
 

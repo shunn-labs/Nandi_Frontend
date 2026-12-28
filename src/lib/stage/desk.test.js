@@ -310,3 +310,39 @@ test('Esc: the card that fills the screen, else the one in front that he may clo
   s.act({ do: 'full', ids: ['c'] })
   assert.equal(s.desk.full(), 'c')
 })
+
+// ── the stage is full ──────────────────────────────────────────────────────
+test('more cards than have room: the ones he has not touched for the longest wait small, live views last', () => {
+  const s = screen(cam('c'), file('a'), file('b'))
+  s.desk.setRoom(3, s.now)
+  s.show(file('d'))
+  assert.deepEqual(['c', 'a', 'b', 'd'].map(s.seat), ['1 open', '2 min', '3 open', '4 open'])
+  s.desk.raise('b')                                     // touched: now it is the last to go
+  s.show(file('e'))
+  assert.deepEqual(['c', 'a', 'b', 'd', 'e'].map(s.seat), ['1 open', '2 min', '3 open', '4 min', '5 open'])
+  s.desk.setRoom(1, s.now)                              // a small window: not even the camera has room
+  assert.deepEqual(['c', 'b', 'e'].map(s.seat), ['1 min', '3 min', '5 open'], 'the newest always stands')
+})
+
+test('what is locked, waits for his answer or lies under his hand is not put aside', () => {
+  const s = screen(file('a'), ask('p'), file('b'))
+  s.act({ do: 'lock', ids: ['a'] })
+  s.desk.tick(s.now, { held: id => id === 'b' })
+  s.desk.setRoom(1, s.now)
+  s.show(file('d'))
+  assert.deepEqual(['a', 'p', 'b', 'd'].map(s.seat), ['1 open locked', '0 open', '2 open', '3 open'])
+})
+
+test('a card put aside for lack of room keeps its time; one he made small does not', () => {
+  const s = screen(file('a'), file('b'), file('d'))
+  s.act({ do: 'minimise', ids: ['b'] })
+  s.desk.setRoom(1, s.now)
+  assert.deepEqual(['a', 'b', 'd'].map(s.seat), ['1 min', '2 min', '3 open'])
+  assert.deepEqual([s.desk.leftOf('a', s.now), s.desk.leftOf('b', s.now)], [BOOK.file.life_s, null])
+  assert.deepEqual(s.wait(BOOK.file.life_s + 1).sort(), ['a', 'd'])
+  // He opens one of them himself: then the other one makes room.
+  const t = screen(file('a'), file('b'))
+  t.desk.setRoom(1, t.now)
+  t.act({ do: 'restore', ids: ['a'] })
+  assert.deepEqual(['a', 'b'].map(t.seat), ['1 open', '2 min'])
+})

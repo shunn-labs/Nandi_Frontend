@@ -101,9 +101,14 @@ interface Place extends Seat {
   expired: boolean
   /** brought back, not there yet: until when it is waited for */
   awaited: number
+  /** small only because the stage was full: its time runs on */
+  put: boolean
 }
 
 interface Card extends CardNow { fact: Fact }
+
+/** He made it small: it waits for him, and its time stands still. */
+const isPut = (p: Place): boolean => p.state === 'min' && !p.put
 
 const EMPTY: View = { seats: new Map(), order: [], closing: new Map(), front: '', open: 0, small: 0, numbered: false }
 
@@ -117,6 +122,7 @@ export class Desk {
   #closed: Closed<Card>[] = []
   #view: View = EMPTY
   #listeners = new Set<() => void>()
+  #room = Infinity
 
   // ── for React (useSyncExternalStore) and the reporter ──────────────────
   subscribe = (fn: () => void): (() => void) => {
@@ -169,6 +175,28 @@ export class Desk {
     if (changed || fresh.length) this.#changed()
   }
 
+  /** This many cards have room on the stage. More: the ones he has not touched for the longest wait small. */
+  setRoom(most: number, now: number): void {
+    this.#room = most
+    if (this.#putAside(now)) this.#changed()
+  }
+
+  #putAside(now: number): boolean {
+    const open = this.#order.map(id => this.#places.get(id)!).filter(p => !isSmall(p) && !isBeside(p.fact))
+    let over = open.length - this.#room
+    if (over <= 0) return false
+    // From the back to the front. A live view only when nothing else can go; the newest card never.
+    const may = open.slice(0, -1).filter(p => p.state === 'open' && !p.locked && !p.fact.waiting && p.heldUntil <= now)
+    const stays = (p: Place) => ruleOf(p.fact.kind).on_clear === 'stay'
+    for (const p of [...may.filter(p => !stays(p)), ...may.filter(stays)]) {
+      if (over-- <= 0) break
+      p.state = 'min'
+      p.smallAt = now
+      p.put = true
+    }
+    return may.length > 0
+  }
+
   #open(fresh: Fact[], now: number): void {
     const loud = fresh.filter(f => !f.quiet && !isBeside(f))
     const breaks = loud.some(f => f.breaks)
@@ -177,11 +205,12 @@ export class Desk {
     if (loud.length) for (const p of this.#places.values()) if (p.state === 'max' || (breaks && p.state === 'full')) p.state = 'open'
     for (const f of fresh) this.#places.set(f.id, this.#seat(f, now))
     this.#order = [...fresh.filter(f => !loud.includes(f)).map(f => f.id), ...this.#order, ...loud.map(f => f.id)]
+    if (fresh.length) this.#putAside(now)
   }
 
   #seat(fact: Fact, now: number): Place {
     return { fact, n: 0, state: 'open', locked: false, opened: now, shown: now, lockedAt: 0, again: null, smallAt: 0,
-      heldUntil: 0, expired: false, awaited: 0 }
+      heldUntil: 0, expired: false, awaited: 0, put: false }
   }
 
   #drop(id: string): void {
@@ -197,6 +226,7 @@ export class Desk {
     for (const a of acts) this.#one(a, now, out, closed, back)
     this.#closed = this.#closed.filter(g => now - g.at <= BACK_S).slice(-GROUPS_MAX)
     if (out.done.length) {
+      this.#putAside(now)
       this.#changed()
       for (const d of out.done) d.n = this.#places.get(d.id)?.n ?? d.n       // brought back: the number it has now
     }
@@ -235,6 +265,7 @@ export class Desk {
         back.push(c.fact)
         continue
       }
+      if (c.state !== p.state) p.put = false
       p.state = c.state
       p.smallAt = c.smallAt ?? 0
       if (c.locked !== p.locked) {
@@ -298,7 +329,7 @@ export class Desk {
     const p = this.#places.get(id)
     if (!p) return null
     const firm = isFirm(p.fact.kind)
-    if (!firm && (isBig(p) || p.state === 'min')) return null
+    if (!firm && (isBig(p) || isPut(p))) return null
     const end = this.#end(p)
     return end === null ? null : Math.max(0, Math.round((firm ? end : Math.max(end, p.heldUntil)) - now))
   }
@@ -317,7 +348,7 @@ export class Desk {
       if (p.fact.hold) { p.shown = now; continue }
       if (speaking && !p.expired && waitsForSpeech(p.fact.kind)) p.shown = now
       const firm = isFirm(p.fact.kind)
-      if (!firm && (isBig(p) || p.state === 'min' || held(id))) { p.heldUntil = now + GRACE_S; continue }
+      if (!firm && (isBig(p) || isPut(p) || held(id))) { p.heldUntil = now + GRACE_S; continue }
       if (!firm && now < p.heldUntil) continue
       const end = this.#end(p)
       if ((p.expired && !p.locked) || (end !== null && now >= end)) due.push(id)

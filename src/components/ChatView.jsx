@@ -26,6 +26,7 @@ import LivePopup from './desktop/LivePopup.jsx'
 import SecretCard from './SecretCard.jsx'
 import useVisionBoxes from '../hooks/useVisionBoxes.js'
 import useCards from '../hooks/useCards.js'
+import useTalkCorner from '../hooks/useTalkCorner.js'
 import { Desk } from '../lib/stage/desk.ts'
 import { loadRecentConversation, loadRecentLines } from '../lib/conversationApi.js'
 import {
@@ -52,11 +53,11 @@ import { watchPermission } from '../lib/mediaPermission.js'
 import { createStore } from '../lib/store.js'
 import { createLiveClient } from '../lib/live.js'
 import { liveVoice, setPresence } from '../lib/presence.js'
-import { anyRunning, foldWithBox, historyCards, initialWork, markAsked, runningCards, tuckAway, workLine, workReduce } from '../lib/work.js'
+import { anyRunning, foldWithBox, historyCards, initialWork, markAsked, quieten, runningCards, tuckAway, workLine, workReduce } from '../lib/work.js'
 import { globeTapAction, liveLight } from '../lib/globe.js'
 import { initialLiveLog, liveLogStep, noticeToShow } from '../lib/liveLog.js'
 import { boxTurns, buildTurns } from '../lib/turns.js'
-import { HUSH_MS, talkActivity, talkFoldsAt, talkIsUp } from '../lib/talkBox.js'
+import { hush, onlyHushed, talkActivity, talkFoldsAt, talkIsUp } from '../lib/talkBox.js'
 import { liveKeysMissing } from '../lib/live/web/keys.js'
 import { dakDone, dakSeen, fetchDak, markNotificationsRead } from '../lib/filesApi.js'
 import { showFileHere } from '../lib/showFile.js'
@@ -186,10 +187,11 @@ export default function ChatView({ onLogout }) {
   const [talkUp, setTalkUp] = useState(false)
   const talkUpRef = useRef(false)
   const [talkSince, setTalkSince] = useState(0)
-  // Closed by hand (its ✕, or Clear): it stays down until the conversation moves again. What the command that
-  // cleared the screen still says is no such move (lib/talkBox.js).
+  // Closed by hand (its ✕, or Clear): it stays down until the conversation moves again. What a command about
+  // the cards says is no such move: `hushes` are those commands (lib/talkBox.js).
   const [talkDismissedAt, setTalkDismissedAt] = useState(0)
-  const [hush, setHush] = useState(null)
+  const [hushes, setHushes] = useState([])
+  const talkTurnsRef = useRef([])            // the turns in the box now
   // The owner's Dak (lib/dak.js): the bell's count, and the box's items once it was opened.
   const [dak, setDak] = useState(dakInitial)
   // When the Dak box was opened (0 = closed): it is a card on the stage until he closes it.
@@ -588,7 +590,13 @@ export default function ChatView({ onLogout }) {
       setTalkDismissedAt(Date.now())
       setWork(w => tuckAway(w, Date.now()))
     },
-    hush: id => setHush({ id, from: Date.now(), until: Date.now() + HUSH_MS }),
+    hush: (id) => {
+      const now = Date.now()
+      const next = hush(hushes, id, now)
+      setHushes(next)
+      setWork(w => quieten(w, id))
+      if (onlyHushed(talkTurnsRef.current, next)) setTalkDismissedAt(now)     // the box came up for this alone
+    },
   })
 
   // ── Chat socket ────────────────────────────────────────
@@ -1375,8 +1383,8 @@ export default function ChatView({ onLogout }) {
     setBusyAt(Date.now())
   }, [busy])
   const talkAct = useMemo(
-    () => talkActivity({ cards: cardList, messages, liveLines: liveLog.entries, busy, busyAt, hush, small: chips }),
-    [cardList, messages, liveLog.entries, busy, busyAt, hush, chips])
+    () => talkActivity({ cards: cardList, messages, liveLines: liveLog.entries, busy, busyAt, hushes, small: chips }),
+    [cardList, messages, liveLog.entries, busy, busyAt, hushes, chips])
   useEffect(() => {
     const now = Date.now()
     const linger = talkLinger * 1000
@@ -1401,10 +1409,13 @@ export default function ChatView({ onLogout }) {
     setWork(w => foldWithBox(w, Date.now()))
   }, [talkUp, talkHeld])
 
-  // The box at the top right takes room: the core centres itself in what is left (beside it; under
-  // it on a phone), and the stage's cards make room for it, through two CSS variables on the main
-  // area that App.css's .stage reads (--talk-right, --talk-top). Back to nothing when it folds.
+  // The box at the top right takes room: the core centres itself in what is left (beside it; under it on a
+  // phone), and the cards make room for it: on the stage it is a corner the layout leaves free
+  // (hooks/useTalkCorner.js), in a phone's list two CSS variables on the main area (App.css .stage--list:
+  // --talk-right, --talk-top). Back to nothing when it folds.
   const talkDockRef = useRef(null)
+  const { corner, cardsUnder } = useTalkCorner(talkUp && !narrow, mainRef, talkDockRef)
+  const roomFor = useCallback(n => desk.setRoom(n, Date.now() / 1000), [desk])
   const sideTakenRef = useRef({ right: 0, top: 0 })
   useLayoutEffect(() => {
     const main = mainRef.current
@@ -1434,6 +1445,7 @@ export default function ChatView({ onLogout }) {
     return () => { ro.disconnect(); clear() }
   }, [talkHeld])
   const talkTurns = useMemo(() => (talkHeld ? boxTurns(turns, talkSince) : []), [turns, talkHeld, talkSince])
+  talkTurnsRef.current = talkTurns
   const dismissTalk = useCallback(() => act([{ do: 'close', what: 'talk' }]), [act])
 
   const stopAllJobs = useCallback(() => {
@@ -1794,7 +1806,7 @@ export default function ChatView({ onLogout }) {
         {!stageMode && work.known && !talkHeld && workStack('middle')}
 
         <Stage ref={stageRef} items={items} view={view} renderContent={renderContent} act={act}
-          onRaise={raiseCard} narrow={narrow} onArrangedChange={setArranged} />
+          onRaise={raiseCard} narrow={narrow} corner={corner} onUnder={cardsUnder} onRoom={roomFor} onArrangedChange={setArranged} />
 
         {/* The Nandi box: pinned to the top right, the newest exchange on top (the cards make room). */}
         {talkHeld && (
