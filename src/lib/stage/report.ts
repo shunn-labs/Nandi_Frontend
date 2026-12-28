@@ -3,7 +3,8 @@
 //
 //    {type: 'screen_state', layout, w, h, front, cards: [{id, kind, title, n, state, locked, left_s}]}
 //        after every registration, and whenever something changed (a clock that
-//        only ran on is no change)
+//        only ran on is no change); while Dak is open also its board:
+//        dak: {item, page, pages, items: [{id, n, title, locked}]} (lib/dak.js)
 //    {type: 'card_done', command_id, done, left}
 //        the answer to the brain's `card_do`: at once, with what really happened
 //
@@ -18,7 +19,11 @@ export type Layout = 'large' | 'tablet' | 'phone'
 export const NARROW_PX = 820
 export const layoutOf = (width: number): Layout => (width <= NARROW_PX ? 'phone' : 'large')
 
-export interface ScreenState { type: 'screen_state', layout: Layout, w: number, h: number, front: string, cards: Line[] }
+export interface DakBoardLine { id: string, n: number, title: string, locked: boolean }
+export interface DakBoard { item: string, page: number, pages: number, items: DakBoardLine[] }
+export interface ScreenState {
+  type: 'screen_state', layout: Layout, w: number, h: number, front: string, cards: Line[], dak?: DakBoard
+}
 
 /** What a change is: everything but the seconds left (that a clock runs at all, counts). */
 const mark = (s: ScreenState): string => JSON.stringify({ ...s, cards: s.cards.map(c => ({ ...c, left_s: c.left_s === null })) })

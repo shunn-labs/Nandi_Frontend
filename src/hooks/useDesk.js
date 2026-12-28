@@ -16,6 +16,8 @@ const now = () => Date.now() / 1000
  *   speaking           Nandi is talking: what she talks about counts from when she has stopped
  *   onClosed(facts)    these closed: fade them out, then take them away
  *   onBack(facts)      these are opened again ("bring it back")
+ *   report()           more for the brain's picture of this screen ({dak}: Dak's board, while it is open)
+ *   reportKey          changes when that does
  *
  * → the desk's view: each card's number, place, lock; the order; what fades out
  */
@@ -23,6 +25,7 @@ export default function useDesk(desk, page) {
   const view = useSyncExternalStore(desk.subscribe, desk.view)
   const pageRef = useRef(page)
   pageRef.current = page
+  const reporterRef = useRef(null)
 
   // After every render, before it is painted: what there is now. The same cards again change nothing.
   useLayoutEffect(() => {
@@ -44,10 +47,11 @@ export default function useDesk(desk, page) {
     const reporter = createReporter({
       read: () => ({
         type: 'screen_state', layout: layoutOf(window.innerWidth), w: window.innerWidth, h: window.innerHeight,
-        front: desk.view().front, cards: desk.lines(now()).slice(0, MAX_CARDS),
+        front: desk.view().front, cards: desk.lines(now()).slice(0, MAX_CARDS), ...(pageRef.current.report?.() || {}),
       }),
       send: (frame) => serverHas('cards') && sendDisplay(frame),
     })
+    reporterRef.current = reporter
     const offs = [desk.subscribe(reporter.soon), onRegistered(reporter.now)]
     window.addEventListener('resize', reporter.soon)
     reporter.now()                               // registered already
@@ -55,8 +59,10 @@ export default function useDesk(desk, page) {
       offs.forEach(off => off())
       window.removeEventListener('resize', reporter.soon)
       reporter.stop()
+      reporterRef.current = null
     }
   }, [desk])
+  useEffect(() => { reporterRef.current?.soon() }, [page.reportKey])
 
   return view
 }

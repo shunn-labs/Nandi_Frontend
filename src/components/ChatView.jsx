@@ -59,9 +59,11 @@ import { initialLiveLog, liveLogStep, noticeToShow } from '../lib/liveLog.js'
 import { boxTurns, buildTurns } from '../lib/turns.js'
 import { hush, onlyHushed, talkActivity, talkFoldsAt, talkIsUp } from '../lib/talkBox.js'
 import { liveKeysMissing } from '../lib/live/web/keys.js'
-import { dakDone, dakSeen, fetchDak, markNotificationsRead } from '../lib/filesApi.js'
+import { dakBack, dakDone, dakLock, dakSeen, fetchDak, markNotificationsRead } from '../lib/filesApi.js'
 import { showFileHere } from '../lib/showFile.js'
-import { dakChime, dakDoneHere, dakFromList, dakFromState, dakInitial } from '../lib/dak.js'
+import {
+  dakActs, dakBoard, dakChime, dakClosed, dakDoneHere, dakFromList, dakFromState, dakInitial, dakLockedHere, dakReport,
+} from '../lib/dak.js'
 import { scheduleText, waitingText } from '../lib/taskText.js'
 import { THEMES, SCHEMES, applyTheme, applyScheme, loadTheme, loadScheme } from '../lib/themes.js'
 import {
@@ -611,7 +613,12 @@ export default function ChatView({ onLogout }) {
     speaking: speaking || liveUi.speaking,
     talk: { up: talkUp, at: talkSince },
     openDak: () => openDakRef.current(),
-    closeDak: () => setDakOpenAt(0),
+    closeDak: () => {
+      setDakOpenAt(0)
+      setDak(s => dakClosed(s))                     // the next board numbers afresh
+    },
+    dakDo: acts => dakDoRef.current(acts),
+    dakReport: () => (dakOpenAt ? dakReport(dak) : null),
     foldTalk: () => {
       talkUpRef.current = false
       setTalkUp(false)
@@ -894,6 +901,8 @@ export default function ChatView({ onLogout }) {
         // away a system notice that says nothing of what it is. Nothing opens by itself.
         setDak(s => dakFromState(s, f))
         const chime = dakChime(f)
+        // Cleared, locked or brought back by his words or on another screen: an open board loads again.
+        if (!chime && f.changed === true && dakOpenRef.current) dakLoadRef.current?.(false)
         if (!chime) break
         playChime(chime)
         if (dakOpenRef.current) dakLoadRef.current?.(true)            // the box is open: the new item shows at once
@@ -1206,6 +1215,33 @@ export default function ChatView({ onLogout }) {
       loadDak(false)
     })
   }, [loadDak])
+  // A lock keeps a thing through "clear all"; "Bring back" undoes the last clearing (10 minutes). The brain then
+  // tells every open board (dak_state), which loads again.
+  const lockDak = useCallback((ids, on) => {
+    setDak(s => dakLockedHere(s, ids, on))
+    dakLock(ids, on).catch(err => {
+      setDak(s => ({ ...s, error: `Not ${on ? 'locked' : 'unlocked'}: ${err?.message || 'not reachable'}` }))
+      loadDak(false)
+    })
+  }, [loadDak])
+  const backDak = useCallback(() => {
+    dakBack().then(() => loadDak(false)).catch(err => setDak(s => ({ ...s, error: `Nothing came back: ${err?.message || 'not reachable'}` })))
+  }, [loadDak])
+  const boardDak = useCallback((change) => setDak(s => dakBoard(s, change)), [])
+  // What the brain asks of the board (card_do: dak_open, dak_list, dak_next, dak_prev; hooks/useCards.js).
+  const dakNowRef = useRef(dak)
+  dakNowRef.current = dak
+  const dakDo = useCallback((acts) => {
+    const open = !!dakOpenRef.current && !desk.isClosing('dak')    // fading out: closed (an open brings it back)
+    const r = dakActs(dakNowRef.current, acts, open)
+    dakNowRef.current = r.s
+    setDak(prev => dakActs(prev, acts, open).s)
+    if (r.opens) openDak()
+    else if (r.done.some(d => d.do === 'dak_open' || d.do === 'dak_list')) showCard('dak')
+    return r
+  }, [desk, openDak, showCard])
+  const dakDoRef = useRef(null)
+  dakDoRef.current = dakDo
   const handleSendRef = useRef(null)
   handleSendRef.current = handleSend
   // An item that proposes something: his yes sends its command as if he had typed it.
@@ -1252,12 +1288,13 @@ export default function ChatView({ onLogout }) {
       case 'job': return <ActivityCard item={m} onStop={handleStopTask} />
       case 'notification': return <NotificationCard msg={m} onTalkAck={handleTalkAck} />
       case 'answer': return <AnswerCard msg={m} />
-      case 'dak': return <DakBox dak={m} onShowFile={showFileHere} onAnswer={answerDak} onClear={clearDak} onRetry={retryDak} />
+      case 'dak': return <DakBox dak={m} onShowFile={showFileHere} onAnswer={answerDak} onClear={clearDak} onLock={lockDak}
+        onBack={backDak} onBoard={boardDak} onRetry={retryDak} />
       case 'key': return <SecretCard item={m} desk={desk} onCopy={copyKey} />
       default: return null
     }
   }, [handleVisionCapture, handlePromptAnswer, handlePlanChange, handleMemoryPlanChange, handleStopTask, setAspect,
-    handleTalkAck, liveAwake, liveUi.door, answerDak, clearDak, retryDak, desk, copyKey])
+    handleTalkAck, liveAwake, liveUi.door, answerDak, clearDak, lockDak, backDak, boardDak, retryDak, desk, copyKey])
 
   const raiseCard = useCallback(id => desk.raise(id), [desk])
 
