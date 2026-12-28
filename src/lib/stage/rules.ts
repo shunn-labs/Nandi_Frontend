@@ -17,10 +17,16 @@ export type Lock = 'open' | 'timed' | 'none'
 /** open: in its place · min: a small pill · max: the whole stage · full: the whole screen · chip: waits for his answer, shrunk */
 export type State = 'open' | 'min' | 'max' | 'full' | 'chip'
 export type Do = 'close' | 'clear' | 'lock' | 'unlock' | 'minimise' | 'restore' | 'full' | 'max' | 'front' | 'back' | 'copy'
+  | 'next' | 'prev' | 'bigger' | 'smaller' | 'left' | 'right' | 'arrange'
 export type What = 'front' | 'last_video' | 'videos' | 'last_image' | 'images' | 'last_answer' | 'answers' | 'files'
   | 'notifications' | 'live' | 'key' | 'dak' | 'talk' | 'all'
-/** Why a card was left as it is. "blocked" comes from the browser: it did not allow the copy. */
+/** Why a card was left as it is. "blocked" comes from the browser: it did not allow the copy. same: it cannot go
+ *  further that way · alone: it is the only card · one: this screen shows one card at a time */
 export type Why = 'live' | 'locked' | 'waits' | 'no lock' | 'no copy' | 'blocked' | 'secret' | 'done' | 'gone' | 'none'
+  | 'same' | 'alone' | 'one'
+/** His wishes for a card on the stage: how large, and on which side (layout.ts). */
+export type Size = 'large' | 'small'
+export type Side = 'left' | 'right'
 /** What happened to a card: the act, or what the rule book makes of it (a question shrinks, Dak folds). */
 export type Happened = Do | 'chip' | 'fold'
 
@@ -180,6 +186,8 @@ export interface CardNow {
   file?: string
   /** this device's own camera: it has its own switch */
   own?: boolean
+  size?: Size
+  side?: Side
 }
 
 export interface Act {
@@ -190,7 +198,10 @@ export interface Act {
   what?: What
 }
 
-const DO: readonly string[] = ['close', 'clear', 'lock', 'unlock', 'minimise', 'restore', 'full', 'max', 'front', 'back', 'copy']
+const DO: readonly string[] = ['close', 'clear', 'lock', 'unlock', 'minimise', 'restore', 'full', 'max', 'front', 'back', 'copy',
+  'next', 'prev', 'bigger', 'smaller', 'left', 'right', 'arrange']
+/** These name no card. */
+const NO_CARDS: readonly string[] = ['clear', 'back', 'next', 'prev', 'arrange']
 const WHAT: readonly string[] = ['front', 'last_video', 'videos', 'last_image', 'images', 'last_answer', 'answers', 'files',
   'notifications', 'live', 'key', 'dak', 'talk', 'all']
 
@@ -208,7 +219,7 @@ export function actsOf(raw: unknown): Act[] {
     if (numbers.length) act.numbers = numbers
     if (WHAT.includes(a.what)) act.what = a.what
     const names = act.ids || act.file_ids || act.numbers || act.what
-    if (names || act.do === 'clear' || act.do === 'back') acts.push(act)
+    if (names || NO_CARDS.includes(act.do)) acts.push(act)
   }
   return acts
 }
@@ -254,7 +265,8 @@ function frontOf<C extends CardNow>(cards: C[], act: Do): C[] {
     const big = cards.filter(isBig)
     if (big.length) return [big[big.length - 1]]
     const small = cards.filter(isSmall)
-    return small.length ? [small.reduce((a, b) => ((b.smallAt ?? b.at ?? 0) >= (a.smallAt ?? a.at ?? 0) ? b : a))] : []
+    if (small.length) return [small.reduce((a, b) => ((b.smallAt ?? b.at ?? 0) >= (a.smallAt ?? a.at ?? 0) ? b : a))]
+    return cards.filter(c => c.size).slice(-1)
   }
   const open = cards.filter(c => !isSmall(c))
   const seen = open.some(c => !isBeside(c)) ? open.filter(c => !isBeside(c)) : open
@@ -302,7 +314,7 @@ function pick<C extends CardNow>(cards: C[], act: Act): { picked: C[], missing: 
   if (act.what) add(byWhat(cards, act.what, act.do))
   if (act.do === 'restore' && act.what && !act.ids?.length && !act.numbers?.length) {
     // "Leave full screen", said of another card than the one that is full: what is not in its place, else that one.
-    const changed = picked.filter(c => c.state !== 'open')
+    const changed = picked.filter(c => c.state !== 'open' || c.size)
     const use = changed.length ? changed : frontOf(cards, 'restore')
     picked.length = 0
     add(use)
@@ -311,12 +323,43 @@ function pick<C extends CardNow>(cards: C[], act: Act): { picked: C[], missing: 
   return { picked, missing }
 }
 
+/** The cards "next" and "previous" go along: those on the stage, by their numbers. A question is no such card, and a
+ *  live view is one only while it is in front itself (`one`: only when nothing else is open). */
+function inRow<C extends CardNow>(cards: C[], one: boolean): C[] {
+  const open = cards.filter(c => !isSmall(c) && !isBeside(c) && !waits(c))
+  const others = open.filter(c => ruleOf(c.kind).on_clear !== 'stay')
+  const row = others.length && (one || others.includes(open[open.length - 1])) ? others : open
+  return [...row].sort((a, b) => (a.n || 999) - (b.n || 999))
+}
+
+type Step = { state?: State, size?: Size } | null
+
+/** One step larger; null: it cannot. `one`: this screen shows one card at a time. */
+function larger(c: CardNow, one: boolean, alone: boolean): Step {
+  if (isBeside(c) || c.state === 'full' || (one && c.state === 'max')) return null
+  if (isSmall(c)) return { state: 'open' }
+  if (one || c.state === 'max') return { state: 'full' }
+  if (c.size === 'small') return { state: 'open' }
+  return c.size === 'large' || alone ? { state: 'max' } : { state: 'open', size: 'large' }
+}
+
+/** One step smaller; null: it cannot. */
+function lesser(c: CardNow, one: boolean, alone: boolean): Step {
+  if (isBeside(c) || isSmall(c)) return null
+  if (isBig(c)) return { state: 'open' }
+  if (one || c.size === 'small') return { state: waits(c) ? 'chip' : 'min' }
+  if (c.size === 'large') return { state: 'open' }
+  return alone ? null : { state: 'open', size: 'small' }
+}
+
 /**
  * What one act does to these cards (from the back to the front), by the rule book. Changes nothing itself: the
  * caller gets what happened, what was left and why, and how everything stands afterwards.
  *   closed   what closed before (for "bring it back"); now: the same clock, in seconds
+ *   one      this screen shows one card at a time (a phone): larger is full, and nothing stands left or right
  */
-export function decide<C extends CardNow>(before: readonly C[], closedBefore: readonly Closed<C>[], asked: Act, now: number): Decision<C> {
+export function decide<C extends CardNow>(before: readonly C[], closedBefore: readonly Closed<C>[], asked: Act, now: number,
+  one = false): Decision<C> {
   const act: Act = isClear(asked) ? { do: 'clear' } : asked
   let cards: C[] = before.map(c => ({ ...c }))
   let closed: Closed<C>[] = [...closedBefore]
@@ -331,7 +374,11 @@ export function decide<C extends CardNow>(before: readonly C[], closedBefore: re
     cards = cards.filter(x => x !== c)
     done.push({ do: as, card: c })
     const row = ruleOf(c.kind)
-    if (row.back || row.secret) went.push({ ...c, state: 'open', locked: false })      // a key: only that it was there
+    if (!row.back && !row.secret) return                                               // of a key: only that it was there
+    const kept: C = { ...c, state: 'open', locked: false }
+    delete kept.size
+    delete kept.side
+    went.push(kept)
   }
   const shut = (c: C, clearing: boolean) => {
     if (waits(c)) {
@@ -341,6 +388,8 @@ export function decide<C extends CardNow>(before: readonly C[], closedBefore: re
     }
     remove(c, ruleOf(c.kind).on_clear === 'fold' ? 'fold' : 'close')
   }
+
+  const alone = cards.filter(c => !isSmall(c) && !isBeside(c)).length < 2
 
   if (act.do === 'clear') {
     for (const c of [...cards]) {
@@ -368,6 +417,25 @@ export function decide<C extends CardNow>(before: readonly C[], closedBefore: re
       }
     }
     if (!done.length && !left.length) left.push({ why: 'none', id: '' })
+  } else if (act.do === 'next' || act.do === 'prev') {
+    const row = inRow(cards, one)
+    const top = cards.filter(c => row.includes(c)).pop()
+    if (top && row.length > 1) {
+      const c = row[(row.indexOf(top) + (act.do === 'next' ? 1 : row.length - 1)) % row.length]
+      const state = top.state                            // a full one: the next is full too
+      inPlace()
+      c.state = state
+      toFront(c)
+      done.push({ do: act.do, card: c })
+    } else left.push({ why: 'none', id: '' })
+  } else if (act.do === 'arrange') {
+    inPlace()
+    for (const c of cards) {
+      if (isSmall(c) || isBeside(c)) continue
+      c.size = c.side = undefined
+      done.push({ do: 'arrange', card: c })
+    }
+    if (!done.length) left.push({ why: 'none', id: '' })
   } else {
     const { picked, missing } = pick(cards, act)
     left.push(...missing)
@@ -394,6 +462,7 @@ export function decide<C extends CardNow>(before: readonly C[], closedBefore: re
       case 'restore':
         for (const c of picked) {
           if (isSmall(c)) { inPlace(c); c.state = 'open'; toFront(c) } else c.state = 'open'
+          c.size = undefined
           done.push({ do: 'restore', card: c })
         }
         break
@@ -413,6 +482,40 @@ export function decide<C extends CardNow>(before: readonly C[], closedBefore: re
           if (isSmall(c)) c.state = 'open'
           toFront(c)
           done.push({ do: 'front', card: c })
+        }
+        break
+      case 'bigger':
+      case 'smaller':
+        for (const c of picked) {
+          const step = act.do === 'bigger' ? larger(c, one, alone) : lesser(c, one, alone)
+          if (!step) {
+            left.push({ why: act.do === 'smaller' && c.state === 'open' && !isBeside(c) ? 'alone' : 'same', id: c.id, card: c })
+            continue
+          }
+          const was = c.state
+          if (step.state === 'min' || step.state === 'chip') c.smallAt = now
+          else inPlace(c)
+          c.state = step.state ?? c.state
+          c.size = step.size
+          // One card at a time has the largest part of the stage.
+          if (c.size === 'large') for (const x of cards) if (x.size === 'large' && !picked.includes(x)) x.size = undefined
+          if (isBig(c) || was === 'min' || was === 'chip') toFront(c)
+          done.push({ do: act.do, card: c })
+        }
+        break
+      case 'left':
+      case 'right':
+        for (const c of picked) {
+          const others = cards.filter(x => x !== c && !isSmall(x) && !isBeside(x))
+          if (one || isBeside(c) || !others.length) {
+            left.push({ why: one ? 'one' : isBeside(c) ? 'same' : 'alone', id: c.id, card: c })
+            continue
+          }
+          for (const x of others) if (x.side === act.do && !picked.includes(x)) x.side = undefined
+          inPlace()
+          if (isSmall(c)) { c.state = 'open'; toFront(c) }
+          c.side = act.do
+          done.push({ do: act.do, card: c })
         }
         break
       case 'copy':                                       // the page copies; "done" is said only when it worked

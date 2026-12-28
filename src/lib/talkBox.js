@@ -19,20 +19,23 @@
 //  move (`hushes`), and if the box came up for that command alone it goes again
 //  (onlyHushed). "Clear" also folds a box that holds something else, and a task
 //  that went out of sight with it does not open it again.
+//  Most of these never get as far as a task: the brain's client control does them
+//  at once (spec L-025). Then his line is marked (`cards`, or a Live line's
+//  `what: 'screen'`), and a typed one that may be one waits for the brain's word
+//  first (`held`), so the box does not come and go.
 //
 //  Every time here is this screen's own clock (a card's changedAt and doneAt,
 //  a message's ts, a Live line's ts, busyAt), never the brain's started_at: the
 //  two clocks need not agree. Plain logic (tests: talkBox.test.js).
 // ═══════════════════════════════════════════════════════════
 
+import { HUSH_MS } from './liveLog.js'
 import { isOpenPrompt } from './messages.js'
 import { requestOf } from './turns.js'
 import { onlyCards } from './work.js'
 
 /** The default quiet time before the box folds (the owner can change it in Settings). */
 export const TALK_LINGER_MS = 12000
-/** What Nandi says about a command that was about the cards comes within this time. */
-export const HUSH_MS = 20000
 const HUSHES_MAX = 8
 
 /** One more command (its request id) that was about the cards: { id, from, until }, the last few. */
@@ -49,8 +52,8 @@ export function onlyHushed(turns, hushes) {
  * When the conversation last moved, and whether something is still going on.
  *   cards      lib/work.js cards (a frame arriving is a move; running = going on)
  *   messages   the chat (his and her lines; a pending reply or an open card = going on;
- *              lines from an earlier visit do not count)
- *   liveLines  lib/liveLog.js entries (a line heard for Nandi, or said by her)
+ *              lines from an earlier visit do not count, nor does one about the cards, or held back)
+ *   liveLines  lib/liveLog.js entries (a line heard for Nandi, or said by her; not one about the cards)
  *   busy       Nandi or he is talking right now; busyAt: when that last started or ended
  *   hushes     the commands that were about the cards (hush() above). Their cards and replies are no move,
  *              unless they do more than that; neither is a line of hers before `until`, or his next line to her
@@ -69,7 +72,7 @@ export function talkActivity({ cards = [], messages = [], liveLines = [], busy =
     if (c.state === 'running') ongoing = true
   }
   for (const m of messages) {
-    if (!m || m.history || hushed(requestOf(m))) continue
+    if (!m || m.history || m.cards || m.held || hushed(requestOf(m))) continue
     if (m.role === 'user' || m.role === 'ai') {
       at = Math.max(at, Number(m.ts) || 0)
       if (m.thinking) ongoing = true
@@ -80,7 +83,7 @@ export function talkActivity({ cards = [], messages = [], liveLines = [], busy =
   }
   let his = 0                                                   // when he last said something to her
   for (const l of liveLines) {
-    if (!l || (l.who !== 'nandi' && l.to !== 'nandi')) continue
+    if (!l || (l.who !== 'nandi' && l.to !== 'nandi') || l.what === 'screen') continue
     const ts = Number(l.ts) || 0
     if (l.who !== 'nandi') his = ts
     else if (hushes.some(h => ts >= h.from && ts < h.until && his < h.from)) continue

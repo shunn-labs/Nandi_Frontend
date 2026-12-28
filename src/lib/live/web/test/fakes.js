@@ -256,6 +256,8 @@ export class FakeNet {
     this.brainSpeech = 'Sir, the lights are off.'
     this.held = []                     // brain queries the test answers by hand
     this.prepared = []                 // the PC agent's half sentences (spec L-024)
+    this.controls = []                 // the frames for the voice door, and what it answers (spec L-013, L-025)
+    this.door = null
     this.brainPongs = true             // the brain answers a ping (its reader does, even mid-task)
     this.brainFeatures = ['speech']    // what the sign-in answer says the brain can do ("notes": spec L-008)
     this.quickStatus = 200             // GET /api/live/quick-actions: 200, or 404 for a brain without a quick road (spec L-020)
@@ -361,6 +363,12 @@ export class FakeNet {
     }
     if (m.type === 'pc_prepare') {
       this.prepared.push(m.words)
+      return
+    }
+    if (m.type === 'control') {                                    // the voice door: this.door(frame) → its answer, null = "none"
+      this.controls.push(m)
+      const a = (this.door && this.door(m)) || { status: 'none' }
+      queueMicrotask(() => ws.recv({ type: 'control_result', request_id: m.request_id, ...a }))
       return
     }
     if (m.query && m.pc) {                                         // spec L-024: the PC agent did it

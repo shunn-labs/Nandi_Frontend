@@ -104,6 +104,15 @@
 //  short line counts as his voice for the whole mode, but still approves no card by itself after follow_s. It ends by
 //  words ("close the PC agent", from anyone), the screen's button, idle_s without a sentence for it, sleep or Live off.
 //
+//  The cards on his screen (spec L-025, pack v22, a brain with "screen"): "close the second one", "clear the screen",
+//  "make it bigger" are no tasks. Past the voice check a line that may be about them (screenLine.js) goes to the
+//  brain's door first, while Haiku starts on it: the brain knows what is open there, does it at once by its own word
+//  rules, and answers "screen". The line is over then: a short sound, no "okay", no hold, no task, no report; a sentence
+//  only when he must know more ("There is no card 4"). A free sentence ("make the camera bigger and remove the other
+//  one") Haiku judges as usual; when it was meant for Nandi and the brain says it can do it (Verdict.screen), it goes
+//  to the same door, marked judged. "none" either way = an ordinary line. In the PC agent mode only a line that names a
+//  card, the screen, a key or Dak is asked about. Never in a dictation, nor in busy without the name.
+//
 //  Injected (README.md): voice { speaking, overlaps, textsBetween, lastText,
 //  stop, say(text, signal), clip(key, signal) }, judge { lastError,
 //  judge(ctx, signal), tidy(lines, signal), report(facts, signal) }, executor
@@ -116,6 +125,7 @@ import { PcMode } from './pcMode.js'
 import { Queue } from './queue.js'
 import { LiveRules } from './rules.js'
 import { CancelledError, childController, errMessage, guard, isCancel, launch, monotonicNow, throwIfCancelled } from './scheduler.js'
+import { ScreenLine } from './screenLine.js'
 import { HeardLine, JudgeContext, Verdict, liveData } from './types.js'
 
 export const LiveMode = Object.freeze({ IDLE: 'idle', TALKING: 'talking', DICTATION: 'dictation', BUSY: 'busy' })
@@ -320,6 +330,8 @@ export class Conductor {
     this.dakQuietS = pack.brain.timing.reportQuietS
     /** The PC agent mode (spec L-024); null in an older pack. */
     this.pc = pack.brain.pcMode ? new PcMode(pack.brain.pcMode, this.rules) : null
+    /** The cards on his screen (spec L-025): which lines the brain is asked about first; null with an older pack. */
+    this.screenLine = pack.screen ? new ScreenLine(pack.screen) : null
     /** async (kind, signal): plays one of Nandi's short sounds (chimes.js: ok, no, work); set by the engine. */
     this.sound = async () => {}
     /** spec L-023: the shortest pause a result may start in. */
@@ -658,6 +670,9 @@ export class Conductor {
           const r = await this.askDoor(text, line.lang, this.heardVoice, signal, line)
           if (r != null && r.status !== 'none') return this.doorDone(r, rec)
           replaced = r != null
+        } else if (who === 'short' && this.aboutScreen(text, named)) {  // spec L-025: "next", "clear screen": nothing it could harm
+          const r = await this.askDoor(text, line.lang, this.heardVoice, signal, line, { only: true })
+          if (r != null && r.status === 'screen') return this.doorDone(r, rec)
         }
         if (!replaced) {
           this.dropEarly()
@@ -748,6 +763,11 @@ export class Conductor {
       if (r != null && r.status !== 'none') return this.doorDone(r, rec)
       if (r != null) forced = replaced = true
       else if (stopCard && await this.stopLine(line, rec, named, speaking, now, signal, false) === 'done') return undefined
+    } else if (!forced && !stop && this.aboutScreen(text, named)) {
+      // spec L-025: about the cards on his screen? The brain knows at once; Haiku is at work meanwhile, in case it is not
+      if (this.earlyJudge == null && this.mayJudgeEarly(line, named, stop, now)) this.startEarly(line, named, now)
+      const r = await this.askDoor(text, line.lang, this.heardVoice, signal, line, { only: true })
+      if (r != null && r.status === 'screen') return this.doorDone(r, rec)
     }
 
     if (this.pcOn && !forced && !this.rules.isFiller(text)) return this.pcLine(line, rec)   // spec L-024: no judge
@@ -813,6 +833,10 @@ export class Conductor {
       this.done(rec, v.to, v.kind, 'judge')
       this.lastIgnored = rec
       return
+    }
+    if (v.screen && this.tasks != null && this.tasks.canScreen) {   // spec L-025: the brain knows what to do with the cards
+      const r = await this.askDoor(judgedText, line.lang, this.heardVoice, signal, line, { only: true, judged: true })
+      if (r != null && r.status === 'screen') return this.doorDone(r, rec)
     }
     this.meter.add('acted')
     await this.act(v, judgedText, rec, line)
@@ -1616,16 +1640,28 @@ export class Conductor {
       (this.cards.size === 0 && this.tasks.openTasks().some(t => t.status === 'needs_you'))
   }
 
+  /** May this line be about the cards on his screen, and may such a line act now (spec L-025)? */
+  aboutScreen(text, named) {
+    if (this.screenLine == null || !this.doorReady || !this.tasks.canScreen) return false
+    if (this.mode === LiveMode.DICTATION || (this.mode === LiveMode.BUSY && !named)) return false
+    return this.screenLine.may(text, this.pcOn)
+  }
+
   /**
    * His words to the brain's voice door: its answer, or null ("none": not about the work in hand; no answer in
-   * time). Status "none" with a card (spec L-017): his words replaced that card, and are the command now.
+   * time). Status "none" with a card (spec L-017): his words replaced that card, and are the command now. A line that
+   * may be about the cards on his screen says so (spec L-025); only: no card waits, nothing else can take it; judged:
+   * Haiku took it for a command to Nandi.
    */
-  async askDoor(text, lang, speaker, signal, line = null) {
+  async askDoor(text, lang, speaker, signal, line = null, { only = false, judged = false } = {}) {
     this.thinking++                                              // no report starts meanwhile
     let r = null
     try {
       const card = this.cardAnswer(line) ? this.cardAsked.id : this.cardJust(line) ? this.cardDone.id : ''
-      r = await guard(this.tasks.control(text, lang === 'en' ? 'en' : 'hi', speaker, signal, card), signal)
+      const named = this.rules.hasName(text)
+      const about = judged || this.aboutScreen(text, named)
+        ? { only, judged, talk: named || this.mode === LiveMode.TALKING, pc: this.pcOn } : null
+      r = await guard(this.tasks.control(text, lang === 'en' ? 'en' : 'hi', speaker, signal, card, about), signal)
     } catch (e) {
       if (isCancel(e)) throw e
       this.onError(e)
@@ -1683,10 +1719,19 @@ export class Conductor {
     return ''
   }
 
-  /** The door acted on a whole line: Nandi says what was done, and the line is decided. */
+  /**
+   * The door acted on a whole line: Nandi says what was done, and the line is decided. "screen" (spec L-025): it was
+   * about the cards, so the page does not open its conversation box for it.
+   */
   doorDone(r, rec) {
     this.applyDoor(r, rec)
-    return this.done(rec, 'nandi', `door: ${r.status}`, 'door')
+    return this.done(rec, 'nandi', r.status === 'screen' ? 'screen' : `door: ${r.status}`, 'door')
+  }
+
+  /** spec L-025: done on his screen: a short sound, or the one line he must hear; '' and '' = another device did it. */
+  screenDone(say, sound) {
+    if (say) this.say(say)
+    else if (sound) this.pcSound(sound)
   }
 
   /**
@@ -1697,6 +1742,13 @@ export class Conductor {
   applyDoor(r, rec) {
     const tl = this.tasks
     rec.door = r.status
+    if (r.status === 'screen') {
+      this.meter.add('screen')
+      if (this.pcOn) this.pc.usedAt = this.clock()               // he is at work: the PC agent mode does not run out
+      this.openTalk()
+      this.screenDone(r.say, r.sound)
+      return
+    }
     if (r.cancelLive.length) tl.dropById(r.cancelLive)
     const whole = r.stopped.filter(x => !x.stepId).map(x => x.requestId)
     if (whole.length) {

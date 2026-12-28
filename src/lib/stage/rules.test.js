@@ -55,10 +55,11 @@ for (const c of list.cases) {
     const cards = c.cards.map((card, i) => ({ state: 'open', locked: false, at: i, ...card }))
     const closed = (c.closed || []).map(g => ({ at: NOW - g.ago_s, cards: g.cards.map(x => ({ state: 'open', locked: false, ...x })) }))
     const before = JSON.stringify([cards, closed])
-    const got = decide(cards, closed, c.act, NOW)
+    const got = decide(cards, closed, c.act, NOW, c.one === true)
     assert.deepEqual(got.done.map(d => [d.do, d.card.id]), c.done, 'done')
     assert.deepEqual(got.left.map(l => [l.id, l.why]), c.left, 'left')
-    assert.deepEqual(Object.fromEntries(got.cards.map(x => [x.id, x.locked ? `${x.state} locked` : x.state])), c.after, 'after')
+    const stands = (x) => [x.state, x.locked && 'locked', x.size, x.side].filter(Boolean).join(' ')
+    assert.deepEqual(Object.fromEntries(got.cards.map(x => [x.id, stands(x)])), c.after, 'after')
     if (c.top) assert.equal(got.cards[got.cards.length - 1].id, c.top, 'in front')
     assert.equal(JSON.stringify([cards, closed]), before, 'what was handed in is not changed')
   })
@@ -99,8 +100,8 @@ test('the brain\'s table takes the place of this page\'s, row by row; nonsense i
 
 test('the acts of a frame: what this page knows, and nothing without a card named', () => {
   assert.deepEqual(actsOf([{ do: 'close', numbers: [2, 'x'], ids: [] }, { do: 'clear' }, { do: 'back' }, { do: 'dance', what: 'all' },
-    { do: 'close' }, { do: 'lock', what: 'cupboard' }, { do: 'copy', what: 'key' }, null, 'close']),
-  [{ do: 'close', numbers: [2] }, { do: 'clear' }, { do: 'back' }, { do: 'copy', what: 'key' }])
+    { do: 'close' }, { do: 'lock', what: 'cupboard' }, { do: 'copy', what: 'key' }, { do: 'next' }, { do: 'arrange' }, { do: 'bigger' }, null, 'close']),
+  [{ do: 'close', numbers: [2] }, { do: 'clear' }, { do: 'back' }, { do: 'copy', what: 'key' }, { do: 'next' }, { do: 'arrange' }])
   assert.deepEqual([actsOf(undefined), actsOf({ do: 'clear' })], [[], []])
 })
 

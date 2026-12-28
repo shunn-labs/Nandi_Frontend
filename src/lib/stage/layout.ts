@@ -199,15 +199,16 @@ function mostOf(t: Tile, room: Room): number {
   return t.kind === 'page' || !t.need?.length ? Infinity : roomOf(t, t.grow ?? 1)
 }
 
-// By his wish a large card has half of the stage, a small one no more than an eighth.
-const LARGE_PART = 0.5, SMALL_PART = 0.125
+// By his wish a large card has half of the stage (of two cards: two thirds), a small one no more than an eighth.
+const largePart = (cards: number): number => (cards === 2 ? 0.66 : 0.5)
+const SMALL_PART = 0.125
 
 /** Every card's share of the stage (px²): by his wish, else by weight. What one cannot use goes to the others. */
 export function sharesOf(tiles: readonly Tile[], room: Room, area: number): number[] {
   const got = tiles.map(() => 0)
   const most = tiles.map(t => mostOf(t, room))
   const larges = tiles.filter(t => t.size === 'large').length
-  tiles.forEach((t, i) => { if (t.size) got[i] = area * (t.size === 'large' ? LARGE_PART / larges : SMALL_PART) })
+  tiles.forEach((t, i) => { if (t.size) got[i] = area * (t.size === 'large' ? largePart(tiles.length) / larges : SMALL_PART) })
   let open = tiles.map((_, i) => i).filter(i => !tiles[i].size)
   let left = area - got.reduce((a, b) => a + b, 0)
   const sum = (list: readonly number[]) => list.reduce((a, i) => a + tiles[i].weight, 0)
@@ -315,7 +316,7 @@ const EVEN = 0.2                       // the white around a card the same on al
 const EQUAL = 0.3                      // pictures of one shape: one size
 const CALM = 0.5, HELD = 4             // cards stay where they are; the one he has his hand on much more so
 const SIDE = 0.5                       // his wish: where
-const SIZE = 1                         // and how large (LARGE_PART, SMALL_PART)
+const SIZE = 1                         // and how large (largePart, SMALL_PART)
 const SCROLLED = 0.2, HIDDEN = 0.6     // a short text that does not show whole; a question whose buttons do not show
 const SQUEEZED = 0.5                   // a table as far as it is narrower than it likes, a long text in a low box, a picture in a strip
 const KEEP = 0.08                      // the same cards change their boxes only for one that is better by this
@@ -327,7 +328,7 @@ const EASIER = [1, 0.75, 0.5, 0]       // too many cards for the smallest box: t
 const ALIKE = 0.05                     // pictures of one shape
 const OTHER_SIZE = 0.25                // from here on it is another size
 const alike = (a: Tile, b: Tile): boolean =>
-  a.kind === 'picture' && b.kind === 'picture' && Math.abs((a.aspect ?? 0) - (b.aspect ?? 0)) <= ALIKE * (a.aspect ?? 1)
+  a.kind === 'picture' && b.kind === 'picture' && !a.size && !b.size && Math.abs((a.aspect ?? 0) - (b.aspect ?? 0)) <= ALIKE * (a.aspect ?? 1)
 const apart = (a: number, b: number): number => 1 - Math.min(a, b) / Math.max(a, b)
 
 /** The parts of the stage the cards may use: all of it, or what the corner leaves (two ways). */
@@ -390,7 +391,7 @@ class Table {
     }
     if (t.side) m -= SIDE * (t.side === 'left' ? cx : t.side === 'right' ? 1 - cx : t.side === 'top' ? cy : 1 - cy)
     const has = b.w * b.h / this.area
-    if (t.size === 'large') m -= SIZE * Math.max(0, 1 - has / LARGE_PART)
+    if (t.size === 'large') m -= SIZE * Math.max(0, 1 - has / largePart(this.tiles.length))
     else if (t.size === 'small') m -= SIZE * Math.max(0, 1 - SMALL_PART / has)
     return m
   }

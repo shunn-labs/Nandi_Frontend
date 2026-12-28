@@ -68,13 +68,15 @@ export class LinkLost extends Error {
 
 /** The brain's final answer frame for one task (api/chat.py's "response"). */
 export class BrainAnswer {
-  constructor(status, speech, response, errors, pc = '') {
+  constructor(status, speech, response, errors, pc = '', screen = '') {
     this.status = status
     this.speech = speech
     this.response = response
     this.errors = errors
     /** spec L-024: what became of a PC agent sentence: done | no | answer | ignored | nandi; '' = not one. */
     this.pc = pc
+    /** spec L-025: it was about the cards on his screen, and is done there: ok | no (speech says why); '' = it was not. */
+    this.screen = screen
   }
 }
 
@@ -145,6 +147,8 @@ export class LiveTask {
     this.pc = false
     this.seen = false
     this.outcome = ''
+    /** spec L-025: ok | no once the brain did it on the screen as a command about the cards: no report, no answer card. */
+    this.screen = ''
   }
 
   get finished() {
@@ -159,7 +163,7 @@ export class LiveTask {
   /** The task as the screen and the records see it (the door's Task.public()). */
   public() {
     return liveData({ id: this.id, text: this.text, words: this.words, status: this.status, step: this.step,
-      answer: this.answer, shown: this.shown, error: this.error, told: this.told })
+      answer: this.answer, shown: this.shown, error: this.error, told: this.told, screen: this.screen || null })
   }
 }
 
@@ -170,7 +174,8 @@ export class LiveTask {
  */
 export class TaskList {
   constructor({ bus, store, timing, defaultHoldS, onFinished = () => {}, onNotice = () => {}, clock, scheduler,
-    timeoutS = timing.taskTimeoutS, wallMs = () => Date.now(), onEnded = () => {}, onError = undefined, onPc = () => {} }) {
+    timeoutS = timing.taskTimeoutS, wallMs = () => Date.now(), onEnded = () => {}, onError = undefined, onPc = () => {},
+    onScreen = () => {} }) {
     this.bus = bus
     this.store = store
     this.timing = timing
@@ -185,6 +190,8 @@ export class TaskList {
      * over), then once its end: done | no | answer | ignored | nandi, or "failed" (stopped, no answer, no brain).
      */
     this.onPc = onPc
+    /** (task) for a command the brain found to be about the cards on his screen, and did there (spec L-025). */
+    this.onScreen = onScreen
     this.clock = clock
     this.scheduler = scheduler
     this.timeoutS = timeoutS
@@ -228,12 +235,18 @@ export class TaskList {
 
   /**
    * His words to the brain's voice door: its parsed answer, or null (no door, no answer in time). card: the id of
-   * the card he was just asked about ('' = none: spec L-017).
+   * the card he was just asked about ('' = none: spec L-017). about: the line may be about the cards on his screen
+   * (spec L-025: { only, judged, talk, pc }), null = it is not.
    */
-  async control(words, lang, speaker, signal, card = '') {
+  async control(words, lang, speaker, signal, card = '', about = null) {
     const l = this.link
     if (l == null || typeof l.control !== 'function') return null
-    return l.control({ words, lang, speaker, tasks: this.doorTasks(), card }, signal)
+    return l.control({ words, lang, speaker, tasks: this.doorTasks(), card, ...(about ? { about } : {}) }, signal)
+  }
+
+  /** The brain does his words about the cards on his screen at the door (spec L-025), and we are not signed out. */
+  get canScreen() {
+    return this.canControl && this.link.canScreen === true
   }
 
   /** The brain has the PC agent mode (spec L-024), and we are not signed out. */
@@ -523,6 +536,11 @@ export class TaskList {
         return
       }
       // the PC agent did it (or he refused its card): a sound or its own line answers, never a report
+      // spec L-025: his words were about the cards, and the brain did it on the screen: likewise
+      if (frame.screen === 'ok' || frame.screen === 'no') {
+        task.screen = frame.screen
+        if (task.pc) task.outcome = !isBlank(frame.speech ?? '') ? 'answer' : frame.screen === 'ok' ? 'done' : 'no'
+      }
       const byAgent = task.outcome === 'done' || task.outcome === 'no' || task.outcome === 'answer'
       let err = (frame.errors || []).find(e => !isBlank(e)) ?? ''
       const mapped = status === 'ok' ? 'done'
@@ -534,8 +552,12 @@ export class TaskList {
       if (status === 'duplicate') err = 'another of your devices already asked for this'
       else if (quiet) err = err || 'stopped by you'
       const offQuiet = task.quiet && !quiet                     // Live went off while it ran: shown, never spoken
-      this.finish(task, mapped, { answer: frame.speech, shown: cpTake(frame.response, SHOWN_CHARS), error: err,
-        notify: !quiet && !offQuiet && !byAgent })
+      this.finish(task, mapped, { answer: frame.speech, shown: task.screen ? '' : cpTake(frame.response, SHOWN_CHARS), error: err,
+        notify: !quiet && !offQuiet && !byAgent && !task.screen })
+      if (task.screen) {                                          // no report and no answer card: a sound, or the one line
+        if (!task.pc && !quiet && !offQuiet) this.onScreen(task)
+        return
+      }
       // What the brain wrote to be shown (a list, a table, a story) goes to the page whole, once, for
       // its Answer card. Only when there is more than the spoken line: the brain sends the same text
       // in both when it has nothing else. Not kept: the task's stored copy is the cut one. A task

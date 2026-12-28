@@ -4,6 +4,7 @@
 //   const pc = await w.client('pc', 1920, 1080)   one device of that user ({ user }: of another one)
 //   await pc.type('answer')                       as he types it; pc.say(…) sends the same words from outside, and
 //                                                 their answer comes back here instead of showing on the page
+//   await pc.hear('close it')                     as Nandi Live asks the brain about a line it heard there
 //   w.check(ok, 'what it says', got)              one line of the result; await w.end() prints the sum
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
@@ -66,6 +67,7 @@ export async function world(name) {
         },
         say: (line, wait = true) => post('/bench', { user, client_id: id, say: line, wait }),
         frame: (frame) => post('/bench', { user, client_id: id, frame }),
+        hear: (words, extra) => control(user, id, words, extra),
         wins: () => page.evaluate(() => [...document.querySelectorAll('[data-win]')].map(e => {
           const r = e.getBoundingClientRect()
           const cs = getComputedStyle(e)
@@ -110,6 +112,21 @@ export async function world(name) {
     return j.screens || j
   }
   return w
+}
+
+/** What Nandi Live asks the brain about a line it heard on this device, before it does anything with it (spec L-025). */
+function control(user, client_id, words, extra = {}) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${BRAIN.replace('http', 'ws')}/ws/chat`)
+    const send = (o) => ws.send(JSON.stringify(o))
+    ws.onopen = () => send({ type: 'auth', token: user })
+    ws.onerror = () => reject(new Error('the chat socket does not open'))
+    ws.onmessage = ({ data }) => {
+      const o = JSON.parse(data)
+      if (o.status === 'authenticated') send({ type: 'control', request_id: 'live-door-1', words, lang: '', live_tasks: [], client_id, screen: true, only: true, ...extra })
+      else if (o.type === 'control_result') { ws.close(); resolve(o) }
+    }
+  })
 }
 
 export async function post(path, body) {

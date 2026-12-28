@@ -346,3 +346,33 @@ test('a card put aside for lack of room keeps its time; one he made small does n
   t.act({ do: 'restore', ids: ['a'] })
   assert.deepEqual(['a', 'b'].map(t.seat), ['1 open', '2 min'])
 })
+
+test('his wishes for the layout stay with the card until it is put in order, or closes', () => {
+  const s = screen(cam('c'), answer('a'), file('f'))
+  const wish = (id) => { const { size, side } = s.desk.view().seats.get(id); return [size, side].filter(Boolean).join(' ') }
+  s.act({ do: 'bigger', ids: ['c'] }, { do: 'left', ids: ['c'] }, { do: 'smaller', ids: ['f'] })
+  assert.deepEqual([wish('c'), wish('a'), wish('f')], ['large left', '', 'small'])
+  s.show(file('g'))
+  assert.equal(wish('c'), 'large left', 'a new card changes nothing about them')
+  s.act({ do: 'close', ids: ['c'] }, { do: 'back' })
+  assert.equal(wish('c'), '', 'brought back: as it first came')
+  const before = s.desk.view().arranged
+  s.act({ do: 'max', ids: ['a'] }, { do: 'arrange' })
+  assert.deepEqual([wish('f'), s.seat('a'), s.desk.view().arranged], ['', '2 open', before + 1])
+})
+
+test('next and previous: the card in front changes, a full one stays full', () => {
+  const s = screen(answer('a'), file('b'), file('c'))
+  const next = (what) => { s.act({ do: what }); return s.desk.view().front }
+  assert.deepEqual([next('next'), next('next'), next('prev'), next('prev')], ['a', 'b', 'a', 'c'])
+  s.act({ do: 'full', ids: ['c'] })
+  assert.deepEqual([next('prev'), s.seat('b'), s.seat('c')], ['b', '2 full', '3 open'])
+})
+
+test('the narrow list shows one card at a time: larger is full, and there is no left or right', () => {
+  const s = screen(answer('a'), file('b'))
+  s.desk.one = true
+  assert.deepEqual(s.act({ do: 'left', ids: ['b'] }).left.map(l => l.why), ['one'])
+  s.act({ do: 'bigger', ids: ['b'] })
+  assert.equal(s.seat('b'), '2 full')
+})

@@ -408,3 +408,17 @@ test('pack_v21_the_pc_agent_mode', () => {
   delete half.clips.pc_off
   assert.throws(() => parsePack(half), /pc_off/)
 })
+
+test('pack_v22_the_cards_on_his_screen', () => {
+  assert.ok(pack.version >= 22)
+  assert.equal(pack.screen.maxWords, 16)
+  for (const k of ['act', 'carry', 'number', 'named']) assert.ok(pack.screen[k].length > 20, k)
+  for (const w of ['close', 'clear', 'lock', 'next', 'bigger', 'band', 'बंद', 'हटाओ']) assert.ok(pack.screen.act.includes(w), w)
+  for (const w of ['card', 'screen', 'key', 'dak', 'कार्ड']) assert.ok(pack.screen.named.includes(w), w)
+  const old = JSON.parse(packText)
+  delete old.screen
+  assert.equal(parsePack(old).screen, null, 'an older pack: Live asks about nothing')
+  const half = JSON.parse(packText)
+  delete half.screen.act
+  assert.throws(() => parsePack(half), /screen\.act/)
+})

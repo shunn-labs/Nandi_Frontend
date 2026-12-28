@@ -66,7 +66,7 @@ import { scheduleText, waitingText } from '../lib/taskText.js'
 import { THEMES, SCHEMES, applyTheme, applyScheme, loadTheme, loadScheme } from '../lib/themes.js'
 import {
   asText, toProblem, findPending, insertCard, promptMessage, eventMessage, notificationMessage,
-  isOpenPrompt, cardLabel, needsPanel, firstSentence, splitSpeak,
+  isOpenPrompt, cardLabel, needsPanel, firstSentence, splitSpeak, aboutCards, letGo,
 } from '../lib/messages.js'
 import { stripEmotionTag } from '../lib/emotionTag.js'
 import { micStreamId, publishMic } from '../lib/audioStreams.js'
@@ -83,6 +83,10 @@ import { filesOf, namePasted } from './Attachment.jsx'
 // least every ~15 s) restarts it, so a long vision job that keeps reporting in
 // is never cut off — only silence is.
 const REPLY_TIMEOUT_MS = 90000
+
+// A typed line that may be about the cards on the screen opens the conversation box only after this long, or with
+// the first sign that it is something else. The brain's small AI has at most 2.5 s to read such a line.
+const HOLD_MS = 3000
 
 // Two presses of Esc within this window clear the whole screen.
 const DOUBLE_ESC_MS = 600
@@ -567,12 +571,41 @@ export default function ChatView({ onLogout }) {
     return () => { cancelAnimationFrame(raf); voiceLevelRef.current = 0 }
   }, [clipSpeaking, ttsSpeaking])
 
+  // ── A command about the cards ("clear the screen", "close the second one") ──
+  // What it does is seen on the stage. The conversation box does not come up for it, and goes again if it came up
+  // for it alone (lib/talkBox.js).
+  const hushesRef = useRef(hushes)
+  hushesRef.current = hushes
+  const hushTask = useCallback((id) => {
+    const now = Date.now()
+    const next = hush(hushesRef.current, id, now)
+    hushesRef.current = next
+    setHushes(next)
+    setWork(w => quieten(w, id))
+    if (onlyHushed(talkTurnsRef.current, next)) setTalkDismissedAt(now)
+  }, [])
+  // Live gave the brain his words as a task, and only the brain saw what they were (spec L-025).
+  const hushedTasksRef = useRef(new Set())
+  useEffect(() => {
+    for (const t of liveTasks) {
+      if (!t.screen || hushedTasksRef.current.has(t.id)) continue
+      hushedTasksRef.current.add(t.id)
+      hushTask(t.id)
+    }
+  }, [liveTasks, hushTask])
+  // A typed line that may be one is held back until the brain has said so. Live's own list of words.
+  const mayBeAboutCardsRef = useRef(() => false)
+  useEffect(() => {
+    import('../lib/cardLine.js').then((m) => { mayBeAboutCardsRef.current = m.mayBeAboutCards })
+      .catch(err => console.warn('[cards] the word list did not load:', err))
+  }, [])
+
   // ── The cards on this screen (hooks/useCards.js) ───────
   // Everything Nandi shows is a card, and one rule book says how long it stays, what a lock is and what "clear
   // the screen" does (lib/stage/rules.ts). Buttons, keys, the clock and the brain all act on them through this.
   const {
     items, view, chips, act, clear: clearStage, back: bringBack, fromBrain: cardsFromBrain, show: showCard,
-    reopen: reopenAnswer, newTurn, replied, addKey, copyKey, leaveFull, closeTop,
+    reopen: reopenAnswer, newTurn, noTurn, replied, addKey, copyKey, leaveFull, closeTop,
   } = useCards(desk, {
     vision, aspects, messages, setMessages, dak, dakOpenAt, work, stageRef,
     speaking: speaking || liveUi.speaking,
@@ -590,13 +623,7 @@ export default function ChatView({ onLogout }) {
       setTalkDismissedAt(Date.now())
       setWork(w => tuckAway(w, Date.now()))
     },
-    hush: (id) => {
-      const now = Date.now()
-      const next = hush(hushes, id, now)
-      setHushes(next)
-      setWork(w => quieten(w, id))
-      if (onlyHushed(talkTurnsRef.current, next)) setTalkDismissedAt(now)     // the box came up for this alone
-    },
+    hush: hushTask,
   })
 
   // ── Chat socket ────────────────────────────────────────
@@ -654,8 +681,8 @@ export default function ChatView({ onLogout }) {
         setMessages(prev => {
           const i = findPending(prev, requestId)
           if (i < 0) return prev
-          const next = [...prev]
-          next[i] = { ...prev[i], progress: asText(data.message) }
+          const next = [...letGo(prev, requestId)]        // the brain is at work on it: not about the cards
+          next[i] = { ...next[i], progress: asText(data.message) }
           return next
         })
         return
@@ -665,6 +692,20 @@ export default function ChatView({ onLogout }) {
       // `speech_delta` — included). Untyped ones come from older servers, and
       // are an answer only if they carry a response or an error.
       if (data.type && data.type !== 'response') return
+
+      // It was about the cards on this screen, and the brain's client control has done it (spec L-025). That is
+      // seen on the stage: no answer card and no box, only a short sound, or the one line Nandi has to say.
+      if (data.screen) {
+        clearReplyTimer(requestId)
+        noTurn(requestId)
+        const said = stripEmotionTag(asText(data.speech)).trim()
+        setMessages(prev => aboutCards(prev, requestId, said))
+        setCaption(said ? c => ({ key: Date.now(), echo: c?.echo, text: said, short: true }) : null)
+        if (!spokenTurnsRef.current.delete(requestId)) return
+        if (said) say(said)
+        else if (!liveOnRef.current) playChime(data.screen === 'no' ? 'no' : 'ok')
+        return
+      }
       // Two outputs: `response` is what is shown (it may be long — a story, a
       // list), `speech` the short line Nandi says. An older brain sends only
       // `response`, and then the whole of it is read out, as before. A stray
@@ -728,7 +769,7 @@ export default function ChatView({ onLogout }) {
     })
 
     ensureConnection()
-  }, [onLogout, armReplyTimer, clearReplyTimer, say, replied])
+  }, [onLogout, armReplyTimer, clearReplyTimer, say, replied, noTurn])
 
   // The recent conversation the brain keeps (Postgres), so answers that left
   // the screen — or are from an earlier visit — can be read and opened again.
@@ -958,7 +999,8 @@ export default function ChatView({ onLogout }) {
   // ── Sending ────────────────────────────────────────────
   // A message of his on the screen, with the placeholder its answer will replace. `spoken`: that answer is
   // read out (the bar sends every message so: typed or dictated). `voice`: he said it to a card's open mic.
-  const showTurn = useCallback((text, requestId, { attachments = [], spoken = false, voice = false } = {}) => {
+  // `held`: it may be about the cards, so the conversation box waits for the brain's word.
+  const showTurn = useCallback((text, requestId, { attachments = [], spoken = false, voice = false, held = false } = {}) => {
     if (spoken && requestId) {
       const turns = spokenTurnsRef.current
       turns.add(requestId)
@@ -966,27 +1008,29 @@ export default function ChatView({ onLogout }) {
     }
     setMessages(prev => [
       ...prev,
-      { role: 'user', text: text || '(file attachment)', ts: Date.now(), voice,
+      { role: 'user', text: text || '(file attachment)', ts: Date.now(), requestId, voice, held,
         attachments: attachments.length > 0 ? attachments : undefined },
-      { role: 'ai', text: '', thinking: true, requestId, progress: '', ts: Date.now() },
+      { role: 'ai', text: '', thinking: true, requestId, held, progress: '', ts: Date.now() },
     ])
+    if (held) setTimeout(() => setMessages(prev => letGo(prev, requestId)), HOLD_MS)
     setCaption({ key: Date.now(), echo: text || 'Sent a file', text: '', short: true })
     armReplyTimer(requestId)
   }, [armReplyTimer])
   const showTurnRef = useRef(null)
-  showTurnRef.current = (text, requestId, options) => { newTurn(); showTurn(text, requestId, options) }
+  showTurnRef.current = (text, requestId, options) => { newTurn(requestId); showTurn(text, requestId, options) }
 
   const handleSend = useCallback((text, attachments, { spoken = false } = {}) => {
     if (!text && attachments.length === 0) return
     munshiRef.current.stop()                       // whatever a card was being asked: he writes instead
     stopSpeech()
     setAmbient(false)
-    newTurn()
 
     // Sent first, because the placeholder needs the request id that the
     // server's progress frames and answer will quote back.
     const { status, requestId } = sendMessage(text, attachments)
-    showTurn(text, requestId, { attachments, spoken })
+    newTurn(requestId)
+    const held = status === 'sent' && attachments.length === 0 && mayBeAboutCardsRef.current(text)
+    showTurn(text, requestId, { attachments, spoken, held })
     if (status !== 'offline') return
     // Nothing is going to reconnect by itself, so say so now rather than
     // showing a placeholder that can never resolve.
@@ -1415,7 +1459,10 @@ export default function ChatView({ onLogout }) {
   // --talk-right, --talk-top). Back to nothing when it folds.
   const talkDockRef = useRef(null)
   const { corner, cardsUnder } = useTalkCorner(talkUp && !narrow, mainRef, talkDockRef)
-  const roomFor = useCallback(n => desk.setRoom(n, Date.now() / 1000), [desk])
+  const roomFor = useCallback((n, one) => {
+    desk.one = one
+    desk.setRoom(n, Date.now() / 1000)
+  }, [desk])
   const sideTakenRef = useRef({ right: 0, top: 0 })
   useLayoutEffect(() => {
     const main = mainRef.current

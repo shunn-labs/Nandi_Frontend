@@ -32,7 +32,7 @@ const now = () => Date.now() / 1000
  *   act(acts), clear(), back()        lib/stage/rules.ts Act; "bring back what closed"
  *   fromBrain(frame)         card_do, or an older brain's close_cards and window; answered with card_done
  *   show(id), reopen(message)         in front again; the transcript's "Open"
- *   newTurn(), replied(requestId)     what a new command makes room for
+ *   newTurn(requestId), noTurn(requestId), replied(requestId)     what a new command makes room for
  *   addKey(frame), copyKey(id)
  *   leaveFull(), closeTop()           Esc
  */
@@ -152,11 +152,15 @@ export default function useCards(desk, page) {
 
   // ── A new command (typed, or dictated) ─────────────────
   // The answers and notifications from before make room when its reply is here; not when the command was about the
-  // cards themselves ("lock this", "close the second one"): then he wants the others.
-  const turnAt = useRef(0)
-  const newTurn = useCallback(() => { turnAt.current = Date.now() }, [])
+  // cards themselves ("lock this", "close the second one"): then he wants the others, and it was no turn at all.
+  const turns = useRef([])                                        // the last few commands: { id, at }, the newest last
+  const turnAt = () => turns.current.at(-1)?.at || 0
+  const newTurn = useCallback((requestId) => {
+    turns.current = [...turns.current, { id: requestId, at: Date.now() }].slice(-20)
+  }, [])
+  const noTurn = useCallback((requestId) => { turns.current = turns.current.filter(t => t.id !== requestId) }, [])
   const replied = useCallback((requestId) => {
-    const since = turnAt.current
+    const since = turnAt()
     if (!since || about.current.includes(requestId)) return
     desk.expire(itemsRef.current.filter(i => (i.rule === 'answer' || i.rule === 'note') && i.at < since).map(i => i.id))
   }, [desk])
@@ -164,7 +168,7 @@ export default function useCards(desk, page) {
   // still has them.
   const { boxes } = vision
   useEffect(() => {
-    const since = turnAt.current
+    const since = turnAt()
     const media = boxes.filter(b => !isLiveBox(b))
     if (!since || !media.some(b => b.at >= since)) return
     desk.expire(media.filter(b => (b.backAt || b.at) < since).map(b => b.id))
@@ -179,5 +183,7 @@ export default function useCards(desk, page) {
     if (key) setKeys(prev => [...prev.filter(k => k.id !== key.id), key].slice(-KEYS_MAX))
   }, [])
 
-  return { items, view, chips, act, clear, back, fromBrain, show, reopen, newTurn, replied, addKey, copyKey, leaveFull, closeTop }
+  return {
+    items, view, chips, act, clear, back, fromBrain, show, reopen, newTurn, noTurn, replied, addKey, copyKey, leaveFull, closeTop,
+  }
 }

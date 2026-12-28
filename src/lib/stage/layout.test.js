@@ -206,6 +206,19 @@ test('his wishes: a side, and a size', () => {
   }
 })
 
+test('his wish, of two cards: the large one has clearly more than half', () => {
+  const total = BIG.w * BIG.h
+  for (const names of [['cam', 'answer'], ['sheet', 'answer'], ['cam', 'cam'], ['pdf', 'sheet']]) {
+    const set = tiles(...names)
+    for (const t of set) {
+      const plan = arrange(set.map(o => (o.id === t.id ? { ...o, size: 'large' } : o)), BIG, LARGE, arrange(set, BIG))
+      const part = area(plan.boxes.get(t.id)) / total
+      assert.ok(part > 0.56 && part < 0.86, `${names.join(' + ')}, ${t.id} large: ${Math.round(part * 100)} % of the stage`)
+      check(set, BIG, LARGE, plan, `${t.id} of two`)
+    }
+  }
+})
+
 test('shares: by weight, and what a short text cannot use goes to the others', () => {
   const total = BIG.w * BIG.h
   const sum = (list) => list.reduce((a, b) => a + b, 0)

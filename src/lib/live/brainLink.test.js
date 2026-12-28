@@ -633,7 +633,7 @@ test('door: nothing is sent to a brain without it; with it, the words go over th
   assert.deepEqual(r, {
     type: 'control_result', requestId: f.request_id, status: 'stopped', sayKey: 'stopped', sayArgs: { what: 'Send Rahul a WhatsApp' },
     lang: 'en', card: null, stopped: [{ requestId: 'live-9-2', stepId: '', title: 'Send Rahul a WhatsApp' }], cancelLive: ['live-9-3'],
-    options: [], say: '', about: '', listenS: 0,
+    options: [], say: '', about: '', listenS: 0, sound: '',
   })
   assert.equal(server.requestCount, 2, 'no new connection for the door')
   await l.control({ words: 'stop' })
@@ -645,6 +645,39 @@ test('door: nothing is sent to a brain without it; with it, the words go over th
   const back = await l.control({ words: 'send it to him', lang: 'en', card: 'p-7' })
   assert.equal(b.of('control')[2].o.card, 'p-7')
   assert.deepEqual([back.status, back.say, back.about, back.listenS, back.card], ['ask', 'Which Rahul: Sharma or Verma?', 'p-7', 20, null])
+})
+
+test('the cards on his screen on the wire (spec L-025): asked only of a brain that has it, the flags, the sound', async () => {
+  up()
+  const about = { only: true, judged: false, talk: true, pc: false }
+  const old = loggingBrain({ features: ['speech', 'control'] })
+  old.door = () => ({ status: 'none' })
+  server.enqueue(old.make())
+  const a = keptRig()
+  a.l.warm()
+  await until(() => a.l.sock != null)
+  await a.l.control({ words: 'close it', about })
+  assert.equal(a.l.canScreen, false)
+  for (const k of ['screen', 'only', 'talk']) assert.equal(k in old.of('control')[0].o, false, `an older brain gets no "${k}"`)
+
+  const b = loggingBrain({ features: ['speech', 'control', 'screen'] })
+  b.door = o => (o.screen ? { status: 'screen', sound: 'ok', say: '', lang: 'en' } : { status: 'none' })
+  server.enqueue(b.make())
+  const { l } = keptRig()
+  l.warm()
+  await until(() => l.sock != null)
+  assert.equal(l.canScreen, true)
+  const r = await l.control({ words: 'close it', lang: 'en', about })
+  const f = b.of('control')[0].o
+  assert.deepEqual([f.screen, f.only, f.talk, 'judged' in f, 'pc' in f], [true, true, true, false, false], 'only what is true is sent')
+  assert.deepEqual([r.status, r.sound, r.say], ['screen', 'ok', ''])
+  assert.equal((await l.control({ words: 'yes, allow' })).status, 'none')
+  assert.equal('screen' in b.of('control')[1].o, false)
+
+  // a query the brain found to be about the cards: the answer says so
+  const f2 = ChatProtocol.parse(JSON.stringify({ type: 'response', request_id: 'x', response: 'Done.', speech: '', status: 'ok', screen: 'ok', show_card: false }))
+  assert.equal(f2.screen, 'ok')
+  assert.equal(ChatProtocol.parse(JSON.stringify({ type: 'response', request_id: 'x', response: 'Hi.' })).screen, '')
 })
 
 test('door: answered at once while a task runs on the same connection; the task never sees the answer', async () => {

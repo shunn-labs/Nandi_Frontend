@@ -70,6 +70,13 @@ test('a brain look-alike that takes the line gets the judged words in the option
   assert.equal(fake.calls.length, 5)
   for (const c of fake.calls.slice(2)) assert.equal(c.options, undefined, 'tidy, report and ping carry no line')
 
+  // spec L-025: the same client says that the brain can do his words on the screen; only the boolean true counts
+  assert.equal(v.screen, false)
+  fake.answer = () => ({ ...answer(), screen: true })
+  assert.equal((await judge.judge(ctx)).screen, true)
+  fake.answer = () => ({ ...answer(), screen: 'yes' })
+  assert.equal((await judge.judge(ctx)).screen, false)
+
   const plain = new FakeClaude(answer)                            // the SDK path: never a line
   await new ClaudeJudge({ apiKey: 'unused', pack, meter: meter(), client: plain }).judge(ctx, ctl.signal)
   assert.deepEqual(plain.calls[0].options, { signal: ctl.signal })

@@ -178,6 +178,7 @@ export class LiveEngine {
       onFinished: t => this.reporter.add(t), onNotice: t => this.notice(t), clock, scheduler: this.sched, wallMs,
       onEnded: t => this.timed(t), onError,
       onPc: (t, outcome) => { if (this.session && this.session.conductor) this.session.conductor.pcOutcome(t, outcome) },
+      onScreen: (t) => { if (this.session && this.session.conductor) this.session.conductor.screenDone(t.answer, t.screen) },
     })
     this.reporter = new Reporter({
       voice: () => (this.session ? this.session.voice : null), judge: () => (this.session ? this.session.judge : null),

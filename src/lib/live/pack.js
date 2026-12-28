@@ -326,6 +326,11 @@ export function parsePack(input) {
      * minSpeechS of speech is too short to tell. Null in an older pack (the conductor's defaults).
      */
     voiceId: voiceIdOf(root),
+    /**
+     * Pack v22 (spec L-025), the cards on his screen: the words that make a line worth asking the brain's client
+     * control about, before Haiku decides (see screenLine.js). Null in an older pack: Live never asks.
+     */
+    screen: screenOf(root),
   }
 }
 
@@ -403,6 +408,18 @@ function voiceIdOf(root) {
     followS: dbl(v, 'follow_s', 'voice_id.'),
     refuseEveryS: dbl(v, 'refuse_every_s', 'voice_id.'),
     minSpeechS: dbl(v, 'min_speech_s', 'voice_id.'),
+  }
+}
+
+function screenOf(root) {
+  const s = root.screen
+  if (s == null || typeof s !== 'object' || Array.isArray(s)) return null
+  return {
+    maxWords: int(s, 'max_words', 'screen.'),
+    act: list(s, 'act', 'screen.'),
+    carry: list(s, 'carry', 'screen.'),
+    number: list(s, 'number', 'screen.'),
+    named: list(s, 'named', 'screen.'),
   }
 }
 

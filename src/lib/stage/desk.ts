@@ -20,7 +20,7 @@
 // ═══════════════════════════════════════════════════════════
 
 import { BACK_S, closesAt, decide, isBeside, isBig, isSmall, numbersAfter, ruleOf, waitsForSpeech } from './rules.ts'
-import type { Act, CardNow, Closed, Happened, State, Why } from './rules.ts'
+import type { Act, CardNow, Closed, Happened, Side, Size, State, Why } from './rules.ts'
 
 /** A card you were holding (the mouse on it, moved by hand, full) stays at least this long after you let go. */
 export const GRACE_S = 10
@@ -62,7 +62,8 @@ export interface Fact {
   item?: unknown
 }
 
-export interface Seat { n: number, state: State, locked: boolean }
+/** Where a card stands. size and side: his wishes for the layout. */
+export interface Seat { n: number, state: State, locked: boolean, size?: Size, side?: Side }
 
 /** What the page draws from. A new object after every change. */
 export interface View {
@@ -78,6 +79,8 @@ export interface View {
   small: number
   /** two or more cards have a number: numbers show */
   numbered: boolean
+  /** how often he had them put in order: what he moved by hand goes back into the layout */
+  arranged: number
 }
 
 export interface Told { do: Happened, id: string, kind: string, title: string, n: number }
@@ -110,11 +113,13 @@ interface Card extends CardNow { fact: Fact }
 /** He made it small: it waits for him, and its time stands still. */
 const isPut = (p: Place): boolean => p.state === 'min' && !p.put
 
-const EMPTY: View = { seats: new Map(), order: [], closing: new Map(), front: '', open: 0, small: 0, numbered: false }
+const EMPTY: View = { seats: new Map(), order: [], closing: new Map(), front: '', open: 0, small: 0, numbered: false, arranged: 0 }
 
 export class Desk {
   onClosed: (facts: Fact[]) => void = () => {}
   onBack: (facts: Fact[]) => void = () => {}
+  /** One card at a time is seen here (the narrow list): "larger" is full, and nothing stands left or right. */
+  one = false
 
   #places = new Map<string, Place>()
   #order: string[] = []
@@ -123,6 +128,7 @@ export class Desk {
   #view: View = EMPTY
   #listeners = new Set<() => void>()
   #room = Infinity
+  #arranged = 0
 
   // ── for React (useSyncExternalStore) and the reporter ──────────────────
   subscribe = (fn: () => void): (() => void) => {
@@ -141,13 +147,13 @@ export class Desk {
     for (const id of this.#order) {
       const p = this.#places.get(id)!
       p.n = numbers.get(id) ?? 0
-      seats.set(id, { n: p.n, state: p.state, locked: p.locked })
+      seats.set(id, { n: p.n, state: p.state, locked: p.locked, size: p.size, side: p.side })
       if (isBeside(p.fact)) continue
       if (isSmall(p)) small++
       else { open++; front = id }
     }
     const closing = new Map([...this.#closing].map(([id, c]) => [id, c.seat]))
-    this.#view = { seats, order: [...this.#order], closing, front, open, small, numbered: numbers.size > 1 }
+    this.#view = { seats, order: [...this.#order], closing, front, open, small, numbered: numbers.size > 1, arranged: this.#arranged }
     for (const fn of [...this.#listeners]) fn()
   }
 
@@ -239,12 +245,12 @@ export class Desk {
     const p = this.#places.get(id)!
     const f = p.fact
     return { id, kind: f.kind, title: f.title, n: p.n, state: p.state, locked: p.locked, waiting: f.waiting, at: f.at,
-      smallAt: p.smallAt, media: f.media, file: f.file, own: f.own, fact: f }
+      smallAt: p.smallAt, media: f.media, file: f.file, own: f.own, size: p.size, side: p.side, fact: f }
   }
 
   #one(a: Act, now: number, out: Outcome, closed: Fact[], back: Fact[]): void {
     const before = this.#order.map(id => this.#card(id))
-    const got = decide(before, this.#closed, a, now)
+    const got = decide(before, this.#closed, a, now, this.one)
     const after = new Map(got.cards.map(c => [c.id, c]))
     for (const c of before) {
       if (after.has(c.id)) continue
@@ -268,6 +274,8 @@ export class Desk {
       if (c.state !== p.state) p.put = false
       p.state = c.state
       p.smallAt = c.smallAt ?? 0
+      p.size = c.size
+      p.side = c.side
       if (c.locked !== p.locked) {
         p.locked = c.locked
         p.expired = false
@@ -276,6 +284,7 @@ export class Desk {
       }
     }
     this.#order = got.cards.map(c => c.id)
+    if (a.do === 'arrange') this.#arranged++
     // What may come back keeps what the page needs for it; a card with a secret leaves only its name.
     this.#closed = got.closed.map(g => ({ at: g.at, cards: g.cards.map(c => (ruleOf(c.kind).secret && c.fact.item !== undefined
       ? { ...c, fact: { id: c.id, kind: c.kind, title: c.fact.title, at: c.fact.at } } : c)) }))

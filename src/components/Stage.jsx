@@ -70,8 +70,8 @@ const waits = (item) => ruleOf(item.rule).waits && item.waiting
  * act(acts)       do this with the cards (lib/stage/rules.ts Act); onRaise(id): he touched it
  * corner          { w, h } the Nandi box takes at the top right, or null
  * onUnder(yes)    cards stand under it (true), only beside it (false); null: there is no card
- * onRoom(n)       so many cards have room here
- * onArrangedChange(bool)  true while a card is moved/resized by hand or maximised (so Auto-arrange is
+ * onRoom(n, one)  so many cards have room here; one: it is the narrow list
+ * onArrangedChange(bool)  true while a card is moved/resized by hand, by a wish or maximised (so Auto-arrange is
  *                         worth offering)
  * ref             held(id) → he has his hand on it: hovered, moved by hand, focus inside, a clip playing
  *                 autoArrange(), reveal(id): scroll to it (the narrow list)
@@ -135,9 +135,22 @@ const Stage = forwardRef(function Stage({
 
   const manualKey = Object.keys(manual).sort().join('\n')
 
+  // ── What he asked for ("the camera larger, to the left"): the layout does it, also with a card he had moved by hand ──
+  const wishKey = ordered.map(i => `${seatOf(i.id).size || ''} ${seatOf(i.id).side || ''}`).join('\n')
+  const wishes = useRef(new Map())
+  useLayoutEffect(() => {
+    const now = new Map(ordered.map(i => [i.id, `${seatOf(i.id).size || ''} ${seatOf(i.id).side || ''}`]))
+    const asked = [...now].filter(([id, wish]) => wish !== ' ' && wish !== wishes.current.get(id)).map(([id]) => id)
+    wishes.current = now
+    if (asked.length) setManual(was => (asked.some(id => was[id]) ? Object.fromEntries(Object.entries(was).filter(([id]) => !asked.includes(id))) : was))
+  }, [idsKey, wishKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { if (view.arranged) setManual({}) }, [view.arranged])
+
   // ── The layout ──
-  const tiles = useMemo(() => new Map(narrow ? [] : ordered.map(i => [i.id,
-    tileOf(i, measured[i.id], ruleOf(i.rule).weight, { words: i.words })])), [narrow, ordered, measured])
+  const tiles = useMemo(() => new Map(narrow ? [] : ordered.map((i) => {
+    const { size: large, side } = seatOf(i.id)
+    return [i.id, tileOf(i, measured[i.id], ruleOf(i.rule).weight, { words: i.words, size: large, side })]
+  })), [narrow, ordered, measured, wishKey]) // eslint-disable-line react-hooks/exhaustive-deps
   // Small cards take no place; while there are any, their row at the bottom is kept free.
   const open = ordered.filter(i => !isSmall(seatOf(i.id)))
   const room = { w: size.w, h: open.length < ordered.length ? Math.max(0, size.h - TRAY_H) : size.h, corner }
@@ -164,7 +177,7 @@ const Stage = forwardRef(function Stage({
   const under = auto.length ? !!plan?.under : null
   useLayoutEffect(() => { onUnder?.(under) }, [under, onUnder])
   useEffect(() => {
-    if (!fullwinId && size.w > 0) onRoom?.(narrow ? Infinity : cardsFor(size.w, size.h))
+    if (!fullwinId && size.w > 0) onRoom?.(narrow ? Infinity : cardsFor(size.w, size.h), !!narrow)
   }, [narrow, size, fullwinId, onRoom])
   useEffect(() => {
     if (!pressed) return undefined
@@ -245,11 +258,7 @@ const Stage = forwardRef(function Stage({
     fsWasFull.current = fsIsFull
   }, [fsId, fsIsFull])
 
-  const autoArrange = useCallback(() => {
-    setManual({})
-    const big = [...live.current.view.seats].find(([, s]) => s.state === 'max')
-    if (big) api.say('restore', big[0])
-  }, [api])
+  const autoArrange = useCallback(() => { live.current.act([{ do: 'arrange' }]) }, [])
 
   useImperativeHandle(ref, () => ({
     held: (id) => {
@@ -264,7 +273,7 @@ const Stage = forwardRef(function Stage({
     reveal: (id) => api.el(id)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }),
   }), [api, autoArrange])
 
-  const arranged = !!maxId || manualKey !== ''
+  const arranged = !!maxId || manualKey !== '' || wishKey.trim() !== ''
   useEffect(() => { onArrangedChange?.(arranged) }, [arranged, onArrangedChange])
 
   // A window's rect: the whole window (full by voice), all beside the Nandi box (maximised), by hand (scaled

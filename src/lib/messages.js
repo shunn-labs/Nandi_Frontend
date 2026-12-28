@@ -26,6 +26,31 @@ export const findPending = (list, requestId) =>
   list.findIndex(m => m.thinking && m.requestId === requestId)
 
 /**
+ * His line turned out to be about the cards on the screen (the answer's `screen`: the brain's client control,
+ * spec L-025). It is marked `cards`, so it stays in the transcript and never opens the conversation box. Its
+ * placeholder goes, or becomes the one line Nandi had to say about it (`said`: "There is no card 5.").
+ */
+export function aboutCards(list, requestId, said = '') {
+  const at = findPending(list, requestId)
+  const out = []
+  list.forEach((m, i) => {
+    if (m.role === 'user' && m.requestId === requestId) out.push({ ...m, held: false, cards: true })
+    else if (i !== at) out.push(m)
+    else if (said) {
+      out.push({ role: 'ai', id: `answer-${requestId}`, text: said, ts: Date.now(), fromServer: true, errors: [],
+        spoken: said, cards: true })
+    }
+  })
+  return out
+}
+
+/** A line that was held back (`held`: it may be about the cards) counts as part of the conversation after all. */
+export function letGo(list, requestId) {
+  const held = m => m.held && m.requestId === requestId
+  return list.some(held) ? list.map(m => (held(m) ? { ...m, held: false } : m)) : list
+}
+
+/**
  * Adds a card before a pending "Thinking…" placeholder, so the reply still
  * replaces the placeholder and lands under the card.
  */

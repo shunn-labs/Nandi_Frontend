@@ -145,6 +145,11 @@ export class Verdict {
      * the brain only on "all" or ''.
      */
     this.covers = covers
+    /**
+     * spec L-025: the brain, which runs the judge for us, says that his words are about the cards on his screen and that
+     * it knows what to do with them. Not from the judge's JSON: web/judge.js sets it from the answer around it.
+     */
+    this.screen = false
   }
 
   /** The judge's JSON (agent: judge.py), or null when it isn't a JSON object. */

@@ -1,7 +1,9 @@
 // When the Nandi box is up (lib/talkBox.js).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { HUSH_MS, TALK_LINGER_MS, hush, onlyHushed, talkActivity, talkFoldsAt, talkIsUp } from './talkBox.js'
+import { HUSH_MS, initialLiveLog, liveLogStep } from './liveLog.js'
+import { aboutCards, letGo } from './messages.js'
+import { TALK_LINGER_MS, hush, onlyHushed, talkActivity, talkFoldsAt, talkIsUp } from './talkBox.js'
 
 const T = 1_700_000_000_000
 
@@ -180,4 +182,45 @@ test('a task out of sight, a quiet question and a question that waits as a chip 
   const chip = talkActivity({ messages: [ask()], small: new Set(['p1']) })
   assert.deepEqual([chip.at, chip.ongoing], [T, false])
   assert.equal(talkActivity({ messages: [ask()], small: new Set() }).ongoing, true)
+})
+
+// ── A command the brain's client control did at once (spec L-025) ──────────────
+const typed = (id, held) => [
+  { role: 'user', text: 'close the second one', requestId: id, held, ts: T },
+  { role: 'ai', thinking: true, requestId: id, held, ts: T },
+]
+
+test('a typed line about the cards never brings the box up, with or without a word from Nandi', () => {
+  const up = (messages, now) => talkIsUp(talkActivity({ messages }), now)
+  const line = typed('r1', true)
+  assert.equal(up(line, T + 50), false, 'held back until the brain has said what it is')
+  assert.equal(up(aboutCards(line, 'r1'), T + 300), false)
+  assert.equal(up(aboutCards(line, 'r1', 'There is no card 5.'), T + 300), false)
+})
+
+test('a line that was held back and is something else brings the box up after all', () => {
+  const up = (messages, cards, now) => talkIsUp(talkActivity({ messages, cards }), now)
+  const line = typed('r1', true)
+  assert.equal(up(line, [{ id: 'r1', state: 'running', changedAt: T + 900, doneAt: 0, steps: [] }], T + 950), true, 'its first step')
+  assert.equal(up(letGo(line, 'r1'), [], T + 3001), true, 'the brain kept him waiting')
+  const answered = [line[0], { role: 'ai', id: 'answer-r1', text: 'It is five.', ts: T + 1200 }]
+  assert.equal(up(answered, [], T + 1250), true, 'its answer')
+})
+
+test('it takes nothing away from a box that is up for something else', () => {
+  const other = { id: 'r0', state: 'running', changedAt: T - 5000, doneAt: 0, steps: [] }
+  assert.equal(talkIsUp(talkActivity({ messages: aboutCards(typed('r1', true), 'r1'), cards: [other] }), T + 300), true)
+})
+
+test('Live: neither his line about the cards nor what she says about it is a move; his next line is', () => {
+  const steps = [
+    [{ lines: [{ id: 'a', text: 'close card 5', to: 'nandi', what: 'screen' }] }, T],
+    [{ said: 'There is no card 5.' }, T + 700],
+  ]
+  let log = initialLiveLog()
+  for (const [s, now] of steps) log = liveLogStep(log, s, now)
+  assert.equal(talkActivity({ liveLines: log.entries }).at, 0)
+  log = liveLogStep(log, { lines: [{ id: 'b', text: 'what time is it', to: 'nandi' }] }, T + 3000)
+  log = liveLogStep(log, { said: 'It is five.' }, T + 3500)
+  assert.equal(talkActivity({ liveLines: log.entries }).at, T + 3500)
 })

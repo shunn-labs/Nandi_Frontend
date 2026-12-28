@@ -92,6 +92,14 @@ function cases() {
   for (const size of ['large', 'small']) {
     add(`his wish: the answer ${size}`, [step(BIG, five.slice(0, 3)), step(BIG, change(five.slice(0, 3), 'answer2', { size }))])
   }
+  for (const id of ['cam1', 'answer2']) {
+    add(`his wish, of two cards: ${id} large, then to the right`, [step(BIG, five.slice(0, 2)), step(BIG, change(five.slice(0, 2), id, { size: 'large' })),
+      step(BIG, change(five.slice(0, 2), id, { size: 'large', side: 'right' }))])
+  }
+  add('his wish, of two cameras: one large, then small', [step(BIG, some('cam', 'cam')), step(BIG, change(some('cam', 'cam'), 'cam1', { size: 'large' })),
+    step(BIG, change(some('cam', 'cam'), 'cam1', { size: 'small' }))])
+  add('his wish on a tablet: the sheet large', [step(SIDEWAYS, oneColumn(some('cam', 'answer', 'sheet'))),
+    step(SIDEWAYS, change(oneColumn(some('cam', 'answer', 'sheet')), 'sheet3', { size: 'large' }))], TABLET)
   add('too small for the smallest boxes', [step({ w: 500, h: 380 }, five)])
   const roll = dice(3)
   for (let i = 1; i <= 8; i++) {

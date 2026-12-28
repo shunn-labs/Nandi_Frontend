@@ -115,6 +115,53 @@ test('the box shows the recent turns newest first, anything still moving, and Li
   assert.deepEqual(boxTurns(turns, T - 1000).map(t => t.id), ['req:r2', 'l1', 'req:r1'])
 })
 
+test('a command about the cards is in the Transcript and not in the box', () => {
+  const turns = buildTurns({
+    messages: [
+      { role: 'user', text: 'close the second one', requestId: 'r1', cards: true, ts: T },           // done: no word
+      { role: 'user', text: 'close card 5', requestId: 'r2', cards: true, ts: T + 1000 },
+      { role: 'ai', id: 'answer-r2', text: 'There is no card 5.', cards: true, ts: T + 1100 },
+    ],
+    liveLines: [
+      { id: 'l1', role: 'live', who: 'you', text: 'lock it', to: 'nandi', what: 'screen', ts: T + 2000 },
+      { id: 'l2', role: 'live', who: 'nandi', text: 'It is locked already.', to: '', what: 'screen', ts: T + 2500 },
+    ],
+    liveTasks: [{ id: 'live-1', text: 'Make the camera bigger', words: 'make the camera bigger', status: 'done', answer: '', screen: 'ok' }],
+  }, T + 3000)
+  const byId = Object.fromEntries(turns.map(t => [t.id, t]))
+  assert.equal(byId['req:r1'].you.text, 'close the second one')
+  assert.equal(byId['req:r1'].nandi, null)
+  assert.equal(byId['req:r2'].nandi.text, 'There is no card 5.')
+  assert.equal(byId['req:live-1'].you.cards, true)
+  assert.equal(turns.length, 5)
+  assert.deepEqual(boxTurns(turns, T - 1000), [])
+})
+
+test('a line without a reply does not take the next command’s', () => {
+  // Typed: "close the second one" (done, no word). Then a Live answer's card, which has no line of his before it.
+  const turns = buildTurns({
+    messages: [
+      { role: 'user', text: 'close the second one', requestId: 'r1', cards: true, ts: T },
+      { role: 'ai', id: 'live-answer-live-9', text: 'a long list', ts: T + 5000 },
+    ],
+  }, T + 6000)
+  const byId = Object.fromEntries(turns.map(t => [t.id, t]))
+  assert.equal(byId['req:r1'].nandi, null)
+  assert.equal(byId['req:live-9'].you, null)
+  assert.equal(byId['req:live-9'].shown.text, 'a long list')
+})
+
+test('a line held back shows in the box with its first step or its answer; one answered after the box came up too', () => {
+  const mine = { role: 'user', text: 'show the second mail', requestId: 'r1', held: true, ts: T }
+  const waiting = { role: 'ai', thinking: true, requestId: 'r1', held: true, ts: T }
+  const box = (state, since) => boxTurns(buildTurns(state, T + 5000), since).map(t => t.id)
+  assert.deepEqual(box({ messages: [mine, waiting] }, T - 1000), [])
+  assert.deepEqual(box({ messages: [mine, waiting], cards: [card('r1', { source: 'chat', seenAt: T + 900 })] }, T - 1000), ['req:r1'])
+  const answer = { role: 'ai', id: 'answer-r1', text: 'Here it is.', ts: T + 2500 }
+  assert.deepEqual(box({ messages: [mine, answer] }, T + 500), ['req:r1'])          // the box came up with the answer
+  assert.deepEqual(box({ messages: [mine, answer] }, T + 2600), [])
+})
+
 test('Live: the command Nandi took from his words shows when it differs from them', () => {
   const liveTasks = [
     { id: 'r1', text: 'Turn the lights off', words: 'lights off please', status: 'done', answer: 'Done.' },
