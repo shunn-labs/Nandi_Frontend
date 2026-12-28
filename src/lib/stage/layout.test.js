@@ -206,6 +206,32 @@ test('his wishes: a side, and a size', () => {
   }
 })
 
+test('his wishes are always to be seen, whatever stands on the stage: "to the left", "smaller", "larger"', () => {
+  const roll = dice(23)
+  const rooms = [[BIG, LARGE], [SMALL, LARGE], [{ ...BIG, corner: CORNER }, LARGE], [{ w: 1160, h: 660 }, TABLET], [{ w: 780, h: 1000 }, TABLET]]
+  let larger = 0, asked = 0
+  for (let round = 0; round < 40; round++) {
+    const [room, sizes] = rooms[round % rooms.length]
+    const n = 2 + roll(4)
+    const cards = Array.from({ length: n }, (_, i) => randomTile(roll, `c${i}`)).map(t => (sizes === TABLET ? { ...t, cols: undefined } : t))
+    const was = arrange(cards, room, sizes)
+    const all = room.w * room.h - (room.corner ? room.corner.w * room.corner.h : 0)
+    const wish = (t, more) => arrange(cards.map(o => (o.id === t.id ? { ...o, ...more } : o)), room, sizes, was).boxes.get(t.id)
+    for (const t of cards) {
+      const what = `round ${round}, ${t.id} of ${n} on ${room.w} × ${room.h}`
+      const left = wish(t, { side: 'left' }), right = wish(t, { side: 'right' })
+      assert.ok(left.x + left.w / 2 < room.w / 2, `${what}: to the left ${JSON.stringify(left)}`)
+      assert.ok(right.x + right.w / 2 > room.w / 2, `${what}: to the right ${JSON.stringify(right)}`)
+      // From a box that has more than a quarter of the stage there is always a way down.
+      const had = area(was.boxes.get(t.id)) / all
+      if (had > 0.3) assert.ok(area(wish(t, { size: 'small' })) < 0.9 * had * all, `${what}: smaller, from ${Math.round(had * 100)} %`)
+      // Larger: not where a picture fills the height already, or the others have no smaller boxes left.
+      if (had < 0.45) { asked++; if (area(wish(t, { size: 'large' })) > 1.12 * had * all) larger++ }
+    }
+  }
+  assert.ok(larger >= 0.95 * asked, `larger: ${larger} of ${asked}`)
+})
+
 test('his wish, of two cards: the large one has clearly more than half', () => {
   const total = BIG.w * BIG.h
   for (const names of [['cam', 'answer'], ['sheet', 'answer'], ['cam', 'cam'], ['pdf', 'sheet']]) {

@@ -43,10 +43,12 @@ await label('Daily tasks.xlsx', 'Leave full screen').catch(e => w.check(false, '
 v = await look(c)
 w.check(before.cards.every(b => same(b, card(v, b.title))), 'and back again', [before.cards, v.cards])
 
-// drag a card by its title bar
+// drag a card by its title bar: towards the middle, so that its corner stays in the window
 const head = async (title) => { const x = await c.win(title); return { x: x.x + 60, y: x.y + 18 } }
 let at = await head('Your day')
-await c.page.mouse.move(at.x, at.y); await c.page.mouse.down(); await c.page.mouse.move(at.x + 40, at.y + 20, { steps: 3 }); await c.page.mouse.move(at.x - 200, at.y + 160, { steps: 6 }); await c.page.mouse.up()
+const box = await c.win('Your day')
+const by = [box.x + box.w / 2 > 960 ? -200 : 200, box.y + box.h / 2 > 540 ? -160 : 160]
+await c.page.mouse.move(at.x, at.y); await c.page.mouse.down(); await c.page.mouse.move(at.x + by[0] / 5, at.y + by[1] / 5, { steps: 3 }); await c.page.mouse.move(at.x + by[0], at.y + by[1], { steps: 6 }); await c.page.mouse.up()
 await sleep(600)
 v = await look(c)
 const moved = card(v, 'Your day'), old = card(before, 'Your day')

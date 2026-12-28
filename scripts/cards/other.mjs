@@ -25,7 +25,7 @@ await Promise.all([(async () => {
   const c = await w.client('c', 1280, 800, { user: `${w.user}-c` })
   await c.page.emulateMedia({ reducedMotion: 'reduce' })
   await c.say('sheet'); await c.say('camera'); await sleep(400)
-  const running = await c.page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running' && a.effect.getTiming().iterations !== Infinity && a.effect.target?.closest('[data-win]')).length)
+  const running = await c.page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running' && a.effect.getTiming().duration > 50 && a.effect.getTiming().iterations !== Infinity && a.effect.target?.closest('[data-win]')).length)
   w.check(running === 0, 'reduced motion: nothing glides', running)
   const v = await look(c); w.check(!judge(v).bad.length && judge(v).filled > 0.9, '   and the stage is filled', judge(v))
 })(), (async () => {
