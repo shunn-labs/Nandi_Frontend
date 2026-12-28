@@ -315,8 +315,9 @@ const FAIR = 0.35                      // each card about its share
 const EVEN = 0.2                       // the white around a card the same on all sides
 const EQUAL = 0.3                      // pictures of one shape: one size
 const CALM = 0.5, HELD = 4             // cards stay where they are; the one he has his hand on much more so
-const SIDE = 0.5                       // his wish: where
-const SIZE = 1                         // and how large (largePart, SMALL_PART)
+const SIDE = 0.5, WRONG = 3            // his wish: where; a card that is not on that side at all
+const MIDDLE = 0.05                    // so near to the middle is on no side
+const SIZE = 2                         // and how large (largePart, SMALL_PART)
 const SCROLLED = 0.2, HIDDEN = 0.6     // a short text that does not show whole; a question whose buttons do not show
 const SQUEEZED = 0.5                   // a table as far as it is narrower than it likes, a long text in a low box, a picture in a strip
 const KEEP = 0.08                      // the same cards change their boxes only for one that is better by this
@@ -389,10 +390,14 @@ class Table {
       const away = Math.abs(cx - (old.x + old.w / 2) / then.w) + Math.abs(cy - (old.y + old.h / 2) / then.h)
       m -= CALM * part * away * (t.held ? HELD : 1)
     }
-    if (t.side) m -= SIDE * (t.side === 'left' ? cx : t.side === 'right' ? 1 - cx : t.side === 'top' ? cy : 1 - cy)
+    if (t.side) {
+      const off = t.side === 'left' ? cx : t.side === 'right' ? 1 - cx : t.side === 'top' ? cy : 1 - cy      // 0.5 = the middle
+      m -= SIDE * off + (off > 0.5 - MIDDLE ? WRONG : 0)
+    }
     const has = b.w * b.h / this.area
     if (t.size === 'large') m -= SIZE * Math.max(0, 1 - has / largePart(this.tiles.length))
-    else if (t.size === 'small') m -= SIZE * Math.max(0, 1 - SMALL_PART / has)
+    // From a very large box the way down counts too, or "smaller" would change nothing there.
+    else if (t.size === 'small') m -= SIZE * (Math.max(0, 1 - SMALL_PART / has) + Math.max(0, has - 2 * SMALL_PART))
     return m
   }
 
@@ -551,6 +556,8 @@ function ordersOf(tiles: readonly Tile[], was: Arrangement | null): number[][] {
   }
   // With so many cards every order takes its time, and there is one they stand in.
   if (!here.length || tiles.length <= SLOTS + 1) lists.push(all, [...all].sort((a, b) => kind(a) - kind(b) || tiles[b].weight - tiles[a].weight || a - b))
+  // To bring one card to a side the others may have to change places.
+  if (tiles.length <= SLOTS && tiles.some(t => t.side)) lists.push(...lists.slice(0, here.length ? 2 : 1).map(l => [...l].reverse()))
   // "To the left" and "on top" come first in every order, "to the right" and "below" last.
   const side = (i: number) => (!tiles[i].side ? 1 : tiles[i].side === 'left' || tiles[i].side === 'top' ? 0 : 2)
   const out: number[][] = []

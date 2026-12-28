@@ -3,8 +3,10 @@ import { PAGE, world, sleep } from './lib.mjs'
 const w = await world('reload')
 const pc = await w.client('pc', 1600, 900)
 pc.say('question', false); await sleep(300)
-await pc.say('job'); await pc.say('sheet'); await pc.say('lock 2'); await sleep(400)
+await pc.say('job'); await pc.until(() => pc.win('Job'))
+const said = await pc.say('sheet+lock 2'); await sleep(400)
 w.check((await pc.wins()).length === 3, 'a question, a job, a sheet', await pc.wins())
+w.check((await pc.wins()).some(c => c.locked), 'the sheet and its lock in one breath: it is locked', said.response)
 // a short loss of the network: nothing doubles, nothing is lost, the lock stays
 await pc.context.setOffline(true); await sleep(2500); await pc.context.setOffline(false)
 await pc.until(async () => (await pc.screen())?.cards?.length >= 3, 8000)

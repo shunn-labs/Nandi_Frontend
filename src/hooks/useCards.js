@@ -119,7 +119,7 @@ export default function useCards(desk, page) {
     return copied !== 'blocked'
   }, [])
 
-  const fromBrain = useCallback(async (frame) => {
+  const carryOut = useCallback(async (frame) => {
     const out = act(actsIn(frame), typeof frame.request_id === 'string' ? frame.request_id : '')
     const done = [], left = [...out.left]
     for (const d of out.done) {
@@ -128,6 +128,15 @@ export default function useCards(desk, page) {
     }
     if (typeof frame.command_id === 'string' && frame.command_id) sendDisplay(doneFrame(frame.command_id, { done, left }))
   }, [act, copyKey])
+  // What the brain asks comes after what it showed: "open the sheet and lock it" is one breath, and the desk knows
+  // the sheet only once it is drawn (useDesk).
+  const [asked, setAsked] = useState([])
+  const fromBrain = useCallback((frame) => setAsked(prev => [...prev, frame]), [])
+  useEffect(() => {
+    if (!asked.length) return
+    setAsked(prev => prev.slice(asked.length))
+    asked.forEach(carryOut)
+  }, [asked, carryOut])
 
   const show = useCallback((id) => {
     desk.shown(id, now())

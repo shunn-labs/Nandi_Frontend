@@ -134,6 +134,7 @@ const Stage = forwardRef(function Stage({
   }, [idsKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const manualKey = Object.keys(manual).sort().join('\n')
+  const seenRef = useRef(null)                          // the arrangement he sees: the next one starts from it
 
   // ── What he asked for ("the camera larger, to the left"): the layout does it, also with a card he had moved by hand ──
   const wishKey = ordered.map(i => `${seatOf(i.id).size || ''} ${seatOf(i.id).side || ''}`).join('\n')
@@ -144,7 +145,11 @@ const Stage = forwardRef(function Stage({
     wishes.current = now
     if (asked.length) setManual(was => (asked.some(id => was[id]) ? Object.fromEntries(Object.entries(was).filter(([id]) => !asked.includes(id))) : was))
   }, [idsKey, wishKey]) // eslint-disable-line react-hooks/exhaustive-deps
-  useLayoutEffect(() => { if (view.arranged) setManual({}) }, [view.arranged])
+  useLayoutEffect(() => {
+    if (!view.arranged) return
+    setManual({})
+    seenRef.current = null
+  }, [view.arranged])
 
   // ── The layout ──
   const tiles = useMemo(() => new Map(narrow ? [] : ordered.map((i) => {
@@ -155,17 +160,18 @@ const Stage = forwardRef(function Stage({
   const open = ordered.filter(i => !isSmall(seatOf(i.id)))
   const room = { w: size.w, h: open.length < ordered.length ? Math.max(0, size.h - TRAY_H) : size.h, corner }
   const besideW = corner ? Math.max(MIN_W, size.w - corner.w - LARGE.gap) : size.w      // what the Nandi box leaves beside it
-  const planRef = useRef({ key: '', plan: null })       // the one in use
-  const seenRef = useRef(null)                          // the one he sees: the next one starts from it
+  const planRef = useRef({ key: '', plan: null, arranged: view.arranged })     // the one in use
   const still = pressed || !!fullwinId                  // nothing moves now (or nothing of it shows)
   const auto = open.filter(i => !manual[i.id]).map(i => tiles.get(i.id)).filter(Boolean)
-  const key = narrow || size.w <= 0 ? '' : JSON.stringify([auto, room])
+  const key = narrow || size.w <= 0 ? '' : JSON.stringify([auto, room, view.arranged])
   const plan = useMemo(() => {
     const had = planRef.current
     if (!key || key === had.key || (still && had.plan)) return key ? had.plan : null
+    // "Arrange": as if they had all just come
+    const was = view.arranged === had.arranged ? seenRef.current : null
     const since = Date.now() - TOUCHED_MS
-    const now = arrange(auto.map(t => (touched.current.get(t.id) > since ? { ...t, held: true } : t)), room, LARGE, seenRef.current)
-    planRef.current = { key, plan: now }
+    const now = arrange(auto.map(t => (was && touched.current.get(t.id) > since ? { ...t, held: true } : t)), room, LARGE, was)
+    planRef.current = { key, plan: now, arranged: view.arranged }
     return now
   }, [key, still]) // eslint-disable-line react-hooks/exhaustive-deps
   // A new text is measured, and laid out again by that, before anything of it is painted.
