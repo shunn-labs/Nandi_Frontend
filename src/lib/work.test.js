@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {
   FOLD_FAILED_MS, FOLD_OK_MS, KEEP_DONE, LEAVE_MS, MAX_SHOWN, anyRunning, cardEnd, cardPhase, cardTone,
   duration, foldWithBox, historyCards, initialWork, markAsked, nextChangeAt, progressLine, runningCards,
-  shownCards, stepStopping, waitingPrompt, workLine, workReduce,
+  shownCards, stepStopping, tuckAway, waitingPrompt, workLine, workReduce,
 } from './work.js'
 
 const T = 1_700_000_000_000
@@ -235,4 +235,28 @@ test('the Nandi box takes the finished cards it showed along when it folds; runn
   // nothing to take: the same state back
   const same = run([frame('x', 1)], T)
   assert.equal(foldWithBox(same, fold), same)
+})
+
+test('clear the screen: every task card goes out of sight, the work goes on', () => {
+  let s = run([frame('a', 1), frame('b', 1)], T)
+  s = workReduce(s, frame('a', 2, { state: 'done', status: 'ok', ended_at: T }), T)
+  s = tuckAway(s, T + 1000)
+  assert.deepEqual(shownCards(s, T + 1000).cards, [])
+  assert.equal(anyRunning(s), true)
+  assert.deepEqual(runningCards(s).map(c => c.id), ['b'], 'the Activity tab still shows it')
+  // neither its next step nor its end brings the card back, and no timer waits for one
+  s = workReduce(s, frame('b', 2, { steps: [step('x')] }), T + 2000)
+  assert.deepEqual(shownCards(s, T + 2000).cards, [])
+  s = workReduce(s, frame('b', 3, { state: 'done', status: 'ok', ended_at: T + 3000 }), T + 3000)
+  assert.deepEqual(shownCards(s, T + 3000).cards, [])
+  assert.equal(nextChangeAt(s, T + 3000), 0)
+  assert.deepEqual(historyCards(s).map(c => c.id), ['b', 'a'])
+  // a new task shows as usual
+  s = workReduce(s, frame('c', 1, { started_at: T + 4000 }), T + 4000)
+  assert.deepEqual(shownCards(s, T + 4000).cards.map(c => c.id), ['c'])
+  // one card closed by itself; nothing to put away: the same state back
+  s = workReduce(s, frame('d', 1, { started_at: T + 4001 }), T + 4001)
+  s = tuckAway(s, T + 5000, ['c'])
+  assert.deepEqual(shownCards(s, T + 5000).cards.map(c => c.id), ['d'])
+  assert.equal(tuckAway(s, T + 5000, ['c', 'nobody']), s)
 })

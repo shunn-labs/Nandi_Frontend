@@ -7,6 +7,7 @@ test('a card frame keeps the task it was asked for (its task card waits on it)',
   const m = promptMessage({ id: 'p1', kind: 'confirm', title: 'Place a call?', request_id: 'live-1700000000-1' })
   assert.equal(m.requestId, 'live-1700000000-1')
   assert.equal(promptMessage({ id: 'p2' }).requestId, '')
+  assert.deepEqual([promptMessage({ id: 'p2' }).quiet, promptMessage({ id: 'p2', quiet: true }).quiet], [false, true])
 })
 
 test('the voice hint follows the brain: allow / deny, yes / no, an option, the steps, a typed answer, or tap', () => {

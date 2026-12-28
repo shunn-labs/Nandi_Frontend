@@ -22,8 +22,10 @@
 //    routines_changed         a routine was saved, run, switched off or deleted
 //    navigate / ui_set        the brain opens a part of the app or changes a setting
 //                             (screen__control, or POST /api/clients/{id}/control)
-//    window                   minimise / maximise / full screen / restore windows on the
-//                             stage: {what, do} (screen__control op=window; lib/stageWindows.js)
+//    card_do                  what to do with the cards on this screen: close, lock, minimise, bring back…
+//                             {command_id, request_id, acts}; answered with card_done, by the rule book
+//                             (lib/stage/, Brain: manager/client_control and its docs/client-control.md)
+//    close_cards, window      the same from a brain before card_do
 //  Subscribe with onUiFrame(); answer with sendDisplay(). A frame is routed by its
 //  `action`; the few the brain sends with `type` instead are read the same way.
 //
@@ -33,6 +35,7 @@
 //    presence    is this screen visible, in use, able to speak (lib/presence.js
 //                decides what and when; it goes out after `registered`, with
 //                every ping, and on a change)
+//    screen_state  which cards are open here (lib/stage/report.ts; hooks/useDesk.js)
 //
 //  Talk mode (Brain: manager/talk.py). The register frame offers "talk" and
 //  "wake_claim"; `registered` answers with what the brain switched on for this
@@ -55,6 +58,7 @@
 import { getClientId, getDeviceName } from './clientId.js'
 import { CLIENT_CONTROL_WS } from './endpoints.js'
 import { modelReady, registerFields, sendPresence, setPresenceSender, setServerFeatures } from './presence.js'
+import { takeRules } from './stage/rules.ts'
 
 
 // Close codes meaning "your token is not acceptable". Retrying is pointless.
@@ -79,6 +83,7 @@ let lastError = ''
 // a brain that sent no such key, which then gets exactly the old behaviour.
 let serverFeatures = null
 const featureListeners = new Set()
+const registeredListeners = new Set()
 // Wake claims waiting for the brain's wake_result: id → resolve(go).
 const claims = new Map()
 // How long a wake claim holds the beep and the turn at most before going ahead.
@@ -91,8 +96,8 @@ const UI_ACTIONS = new Set([
   'work', 'work_stop_ack',   // task cards: the brain's work as it happens (lib/work.js)
   'devices', 'event', 'ui_snapshot', 'notification', 'notifications', 'tasks_changed',
   'routines_changed',
-  'close_cards',   // "remove this image" — the brain's screen__close tool (ChatView resolves it)
-  'window',        // "make the video full screen", "minimise it" — screen__control op=window (Stage.windowDo)
+  'card_do',       // the brain acts on this screen's cards: "remove this image", "close card 2", "clear the screen"
+  'close_cards', 'window',   // the same from an older brain
   'navigate', 'ui_set',   // the brain driving this app (ChatView applies them)
   'talk_say', 'talk_cancel', 'talk_closed',   // talk mode (ChatView → lib/talk.js)
   'dak_state', 'dak_offer',   // the owner's Dak: the bell's count, and an offer for Live (lib/dak.js)
@@ -149,6 +154,12 @@ export function getServerFeatures() {
 export function onServerFeatures(cb) {
   featureListeners.add(cb)
   return () => featureListeners.delete(cb)
+}
+
+/** Calls cb() after every registration: the brain knows nothing of this screen yet. Returns unsubscribe. */
+export function onRegistered(cb) {
+  registeredListeners.add(cb)
+  return () => registeredListeners.delete(cb)
 }
 
 export function serverHas(feature) {
@@ -304,7 +315,11 @@ function connect() {
       lastError = ''
       // Before the first presence frame: with talk on it carries the Speak / Listen switches.
       setFeatures(msg.features)
+      if (msg.rules) takeRules(msg.rules)      // the brain's rule book for the cards; without one, this page's own
       sendPresence()        // the whole frame first, so the brain knows this socket from the start
+      for (const cb of registeredListeners) {
+        try { cb() } catch (err) { console.error('[client-ctrl] registered listener failed', err) }
+      }
       startPing(sock)
       console.log(`[client-ctrl] registered as ${msg.client_id}`)
       return

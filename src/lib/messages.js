@@ -62,6 +62,9 @@ export function promptMessage(f) {
     ref: asText(f.ref),
     // A key card this brain also opens by voice, when voice ID is sure it is him (Brain: manager/munshi).
     byVoice: f.by_voice === true,
+    // It waited 20 seconds on the screen he asked from, so now it waits here too: it opens behind what he
+    // has open and moves nothing (Brain: manager/client_control/router.py).
+    quiet: f.quiet === true,
   }
 }
 

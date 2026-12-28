@@ -23,9 +23,10 @@ import ActivityCard, { applyActivity } from './ActivityCard.jsx'
 import WorkStack from './WorkStack.jsx'
 import TalkWindow from './TalkWindow.jsx'
 import LivePopup from './desktop/LivePopup.jsx'
+import SecretCard from './SecretCard.jsx'
 import useVisionBoxes from '../hooks/useVisionBoxes.js'
-import useStageItems, { isLiveBox } from '../hooks/useStageItems.js'
-import { WINDOW_DO, pickWindows } from '../lib/stageWindows.js'
+import useCards from '../hooks/useCards.js'
+import { Desk } from '../lib/stage/desk.ts'
 import { loadRecentConversation, loadRecentLines } from '../lib/conversationApi.js'
 import {
   getAmbientDelay, setAmbientDelay, getTalkLinger, setTalkLinger, getAskCards, setAskCards, getSpaceMode, normalizeUiControl,
@@ -51,15 +52,15 @@ import { watchPermission } from '../lib/mediaPermission.js'
 import { createStore } from '../lib/store.js'
 import { createLiveClient } from '../lib/live.js'
 import { liveVoice, setPresence } from '../lib/presence.js'
-import { anyRunning, foldWithBox, historyCards, initialWork, markAsked, runningCards, workLine, workReduce } from '../lib/work.js'
+import { anyRunning, foldWithBox, historyCards, initialWork, markAsked, runningCards, tuckAway, workLine, workReduce } from '../lib/work.js'
 import { globeTapAction, liveLight } from '../lib/globe.js'
 import { initialLiveLog, liveLogStep, noticeToShow } from '../lib/liveLog.js'
 import { boxTurns, buildTurns } from '../lib/turns.js'
-import { talkActivity, talkFoldsAt, talkIsUp } from '../lib/talkBox.js'
+import { HUSH_MS, talkActivity, talkFoldsAt, talkIsUp } from '../lib/talkBox.js'
 import { liveKeysMissing } from '../lib/live/web/keys.js'
 import { dakDone, dakSeen, fetchDak, markNotificationsRead } from '../lib/filesApi.js'
 import { showFileHere } from '../lib/showFile.js'
-import { boxSource, dakChime, dakDoneHere, dakFromList, dakFromState, dakInitial } from '../lib/dak.js'
+import { dakChime, dakDoneHere, dakFromList, dakFromState, dakInitial } from '../lib/dak.js'
 import { scheduleText, waitingText } from '../lib/taskText.js'
 import { THEMES, SCHEMES, applyTheme, applyScheme, loadTheme, loadScheme } from '../lib/themes.js'
 import {
@@ -75,17 +76,12 @@ import {
   canPopup,
 } from '../lib/desktop.js'
 import { filesOf, namePasted } from './Attachment.jsx'
-import SecretCards, { secretItem } from './SecretCard.jsx'
 
 // How long a "Thinking…" placeholder may go without hearing anything before it
 // is called a failure. Every progress frame (the server sends a heartbeat at
 // least every ~15 s) restarts it, so a long vision job that keeps reporting in
 // is never cut off — only silence is.
 const REPLY_TIMEOUT_MS = 90000
-
-// Answered prompts (4 s) and finished jobs (60 s) leave the stage by
-// themselves, like answers, notifications, snapshots and files: useStageItems
-// says when, Stage closes them (with the fade, never while you hold them).
 
 // Two presses of Esc within this window clear the whole screen.
 const DOUBLE_ESC_MS = 600
@@ -97,9 +93,9 @@ const TALK_TOP_QUERY = '(max-width: 719px)'
 // The room his live words take above the typing box (App.css .live-words): the core keeps clear of it.
 const LIVE_WORDS_ROOM = 84
 
-// After the last window closes the dock layout stays this long, so windows
-// that leave one after another (an answered prompt, then a finished job) do
-// not swing the core back and forth.
+// After the last card closes the dock layout stays this long, so cards that
+// leave one after another (an answered prompt, then a finished job) do not
+// swing the core back and forth.
 const DOCK_HOLD_MS = 1500
 
 const NARROW_QUERY = '(max-width: 820px)'
@@ -160,11 +156,12 @@ const isTyping = (el) => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAR
 /**
  * The main screen. With nothing to show: the dotted core in the middle, the
  * captions under it and the compact bar bottom-left. Once Nandi shows anything
- * (a photo, a PDF, a stream, a plan) it goes on the stage as a window, the
- * windows share the screen, and the core shrinks into a dock along the bottom:
- * [chat bar] [core] [last command → reply] [job · windows]. A folded console
+ * (a photo, a PDF, a stream, a plan) it goes on the stage as a card, the cards
+ * share the screen, and the core shrinks into a dock along the bottom:
+ * [chat bar] [core] [last command → reply] [job · cards]. A folded console
  * runs along the bottom. This component owns the conversation (the chat
- * socket, the brain's display channel) and decides what goes where.
+ * socket, the brain's display channel) and decides what goes where; the cards
+ * themselves are hooks/useCards.js.
  */
 export default function ChatView({ onLogout }) {
   // ── Conversation ───────────────────────────────────────
@@ -183,17 +180,23 @@ export default function ChatView({ onLogout }) {
   const [scheme, setSchemeState] = useState(loadScheme)
 
   // ── Screen ─────────────────────────────────────────────
-  // Prompt and answer cards the user dismissed (or that finished). They stay in
-  // the transcript; only their card goes.
-  const [hidden, setHidden] = useState(() => new Set())
-  // The Nandi box closed by hand (its ✕, or Clear): it stays down until the conversation moves again.
+  // Every card on this screen, and where it stands (lib/stage/desk.ts; joined to this page further down).
+  const [desk] = useState(() => new Desk())
+  // The Nandi box (further down): is it up, and from which moment on it shows the conversation.
+  const [talkUp, setTalkUp] = useState(false)
+  const talkUpRef = useRef(false)
+  const [talkSince, setTalkSince] = useState(0)
+  // Closed by hand (its ✕, or Clear): it stays down until the conversation moves again. What the command that
+  // cleared the screen still says is no such move (lib/talkBox.js).
   const [talkDismissedAt, setTalkDismissedAt] = useState(0)
+  const [hush, setHush] = useState(null)
   // The owner's Dak (lib/dak.js): the bell's count, and the box's items once it was opened.
   const [dak, setDak] = useState(dakInitial)
-  // When the Dak box was opened (0 = closed): it is a window on the stage until he closes it.
+  // When the Dak box was opened (0 = closed): it is a card on the stage until he closes it.
   const [dakOpenAt, setDakOpenAt] = useState(0)
   const dakOpenRef = useRef(0)
   dakOpenRef.current = dakOpenAt
+  const openDakRef = useRef(null)
   // The brain's offer handed to Live and not answered yet (its id): told back once, whatever happens.
   const dakOfferRef = useRef('')
   // What the box shows, for TalkWindow to read (lib/talkBox.js; filled in further down).
@@ -213,10 +216,6 @@ export default function ChatView({ onLogout }) {
   // A window was moved, resized or maximised by hand: offer Auto-arrange.
   const [arranged, setArranged] = useState(false)
   const [toasts, setToasts] = useState([])
-  // Key cards (show_secret): their own state, never `messages`, so a value is in no
-  // transcript, stage window, console list or saved state.
-  const [secrets, setSecrets] = useState([])
-  const hideSecret = useCallback((id) => setSecrets(prev => prev.filter(s => s.id !== id)), [])
   const [caption, setCaption] = useState(null)
   const [isDragging, setIsDragging] = useState(false)
   // Each vision panel's picture shape (width / height), once its media loads.
@@ -256,7 +255,7 @@ export default function ChatView({ onLogout }) {
   const [micShare, setMicShare] = useState({ on: false, busy: false, error: '' })
   const micShareRef = useRef(null)
 
-  const vision = useVisionBoxes()
+  const vision = useVisionBoxes(desk)
   // The brain driving this screen's own UI (navigate / ui_set frames on the
   // control channel). A ref: the channel listener below is subscribed once and
   // must always run the current setters; the function is assigned further down,
@@ -566,6 +565,32 @@ export default function ChatView({ onLogout }) {
     return () => { cancelAnimationFrame(raf); voiceLevelRef.current = 0 }
   }, [clipSpeaking, ttsSpeaking])
 
+  // ── The cards on this screen (hooks/useCards.js) ───────
+  // Everything Nandi shows is a card, and one rule book says how long it stays, what a lock is and what "clear
+  // the screen" does (lib/stage/rules.ts). Buttons, keys, the clock and the brain all act on them through this.
+  const {
+    items, view, chips, act, clear: clearStage, back: bringBack, fromBrain: cardsFromBrain, show: showCard,
+    reopen: reopenAnswer, newTurn, replied, addKey, copyKey, leaveFull, closeTop,
+  } = useCards(desk, {
+    vision, aspects, messages, setMessages, dak, dakOpenAt, work, stageRef,
+    speaking: speaking || liveUi.speaking,
+    talk: { up: talkUp, at: talkSince },
+    openDak: () => openDakRef.current(),
+    closeDak: () => setDakOpenAt(0),
+    foldTalk: () => {
+      talkUpRef.current = false
+      setTalkUp(false)
+      setTalkDismissedAt(Date.now())
+    },
+    foldTasks: ids => setWork(w => tuckAway(w, Date.now(), ids)),
+    cleared: () => {
+      setCaption(null)
+      setTalkDismissedAt(Date.now())
+      setWork(w => tuckAway(w, Date.now()))
+    },
+    hush: id => setHush({ id, from: Date.now(), until: Date.now() + HUSH_MS }),
+  })
+
   // ── Chat socket ────────────────────────────────────────
   useEffect(() => {
     onConnectionChange((val) => setConnected(val))
@@ -649,7 +674,10 @@ export default function ChatView({ onLogout }) {
       const errors = Array.isArray(data.errors) ? data.errors.map(toProblem) : []
       const replyText = text || asText(data.error) ||
         (errors.length ? 'Something went wrong — details below.' : 'The server sent an empty reply.')
-      const panel = needsPanel(replyText, errors)
+      // A long answer gets a card, except when the command opened one that says the same (a sheet with the same
+      // table): `show_card: false`. Both ways what is said and written under the core is its short line.
+      const long = needsPanel(replyText, errors)
+      const panel = long && data.show_card !== false
       const reply = {
         role: 'ai',
         id: `answer-${requestId || Date.now()}`,
@@ -661,6 +689,7 @@ export default function ChatView({ onLogout }) {
         fromServer: true,
         errors,
         panel,
+        elsewhere: long && !panel,
         spoken: speech,       // the short line Nandi says for a long answer (the Nandi box shows it)
       }
 
@@ -671,12 +700,13 @@ export default function ChatView({ onLogout }) {
         next[i] = reply
         return next
       })
-      // The subtitles carry what Nandi says. A long answer is in its window,
-      // so for it they show the spoken line (or, from an older brain, the
-      // answer's first sentence); a short one is shown whole.
+      replied(requestId)
+      // The subtitles carry what Nandi says. A long answer is in its card, so
+      // for it they show the spoken line (or, from an older brain, the answer's
+      // first sentence); a short one is shown whole.
       setCaption(c => ({
         key: Date.now(), echo: c?.echo, isError: reply.isError,
-        text: panel ? (speech || firstSentence(replyText)) : replyText, short: panel,
+        text: long ? (speech || firstSentence(replyText)) : replyText, short: long,
       }))
 
       // Read out when it answers a message from the bar (typed or dictated) or the core; a
@@ -690,50 +720,7 @@ export default function ChatView({ onLogout }) {
     })
 
     ensureConnection()
-  }, [onLogout, armReplyTimer, clearReplyTimer, say])
-
-  // ── Windows that leave by themselves, or on request ─────
-  // A new turn (typed or spoken) retires the answer and notification cards
-  // still up from before: the new answer takes their
-  // place. Snapshots and files stay for that turn — a follow-up ("what does
-  // this bill say?") still needs them — and go when a newer turn brings
-  // pictures or files of its own, when their own time runs out, or on request.
-  // Windows the user is holding (hovered, moved, maximised) stay until let go.
-  const turnStartRef = useRef(0)
-  const newTurn = useCallback(() => {
-    turnStartRef.current = Date.now()
-    const ids = itemsRef.current.filter(i => i.type === 'answer' || i.type === 'notification').map(i => i.id)
-    if (ids.length) stageRef.current?.expire(ids)
-  }, [])
-
-  // "Remove this image", "close that card": the brain's screen__close tool (lib/stageWindows.js
-  // says which windows it means; "front" and "all" never take a live camera or mic view).
-  const closeCards = useCallback((what, fileIds = []) => {
-    const ids = pickWindows(itemsRef.current, what, { fileIds, order: stageRef.current?.order() || [] })
-    if (ids.length) stageRef.current?.close(ids)
-  }, [])
-
-  // "Make the video full screen", "minimise it", "exit full screen": screen__control op=window.
-  // Live views count here ("make the camera full screen").
-  const windowCards = useCallback((what, act, fileIds = []) => {
-    if (!WINDOW_DO.includes(act)) return
-    const ids = pickWindows(itemsRef.current, what || 'front', { fileIds, order: stageRef.current?.order() || [], live: true })
-    stageRef.current?.windowDo(ids, act)
-  }, [])
-
-  // "Open" in the transcript: the answer's (or notification's) card comes back with a fresh time.
-  const reopenAnswer = useCallback((m) => {
-    if (!m?.id) return
-    setHidden(prev => {
-      if (!prev.has(m.id)) return prev
-      const next = new Set(prev)
-      next.delete(m.id)
-      return next
-    })
-    setMessages(prev => prev.map(x => (x.id === m.id ? { ...x, reopenedAt: Date.now() } : x)))
-    stageRef.current?.touch(m.id)
-    setTimeout(() => stageRef.current?.focus(m.id), 60)
-  }, [])
+  }, [onLogout, armReplyTimer, clearReplyTimer, say, replied])
 
   // The recent conversation the brain keeps (Postgres), so answers that left
   // the screen — or are from an earlier visit — can be read and opened again.
@@ -793,7 +780,8 @@ export default function ChatView({ onLogout }) {
         }
         break
       case 'prompt_ask':
-        // The brain wants this device, and no other, to ask about a card and hear the answer.
+        // The brain wants this device, and no other, to ask about a card and hear the answer: he sees it too.
+        showCard(asText(f.id))
         if (liveOnRef.current) {
           const id = asText(f.id)
           const known = liveCardsRef.current.get(id)
@@ -801,11 +789,9 @@ export default function ChatView({ onLogout }) {
             { id, requestId: known?.requestId || '', say: asText(f.say), lang: asText(f.lang), listen_s: Number(f.listen_s) || 0 })
         } else munshiRef.current.ask(f)
         break
-      case 'show_secret': {
-        const it = secretItem(f)
-        if (it) setSecrets(prev => [...prev.filter(s => s.id !== it.id), it].slice(-3))
+      case 'show_secret':
+        addKey(f)
         break
-      }
       case 'prompt_closed':
         // by: 'voice' | 'typed' — answered by his words (the brain's card door), not a tap.
         // outcome 'changed': his words redo it (a new card comes) or his new request replaced it.
@@ -865,7 +851,7 @@ export default function ChatView({ onLogout }) {
         else if (isDesktop && !appInFront() && typeof Notification !== 'undefined') {
           try {
             const n = new Notification('Nandi', { body: 'Nandi has something for you', icon: '/logo.png', silent: true })
-            n.onclick = () => { desktop.showMain(); dakOpenRef2.current?.() }
+            n.onclick = () => { desktop.showMain(); openDakRef.current?.() }
           } catch { /* notifications unavailable */ }
         }
         break
@@ -902,11 +888,10 @@ export default function ChatView({ onLogout }) {
         // user is already reading says what happened.
         setRoutinesVersion(v => v + 1)
         break
+      case 'card_do':
       case 'close_cards':
-        closeCards(asText(f.what), Array.isArray(f.file_ids) ? f.file_ids.map(asText).filter(Boolean) : [])
-        break
       case 'window':
-        windowCards(asText(f.what), asText(f.do), Array.isArray(f.file_ids) ? f.file_ids.map(asText).filter(Boolean) : [])
+        cardsFromBrain(f)
         break
       case 'navigate':
       case 'ui_set': {
@@ -943,7 +928,7 @@ export default function ChatView({ onLogout }) {
       }
       default:
     }
-  }), [armReplyTimer, toast, closeCards])
+  }), [armReplyTimer, toast, showCard, addKey, cardsFromBrain])
 
   const handlePromptAnswer = useCallback((id, action, content) => {
     if (munshiRef.current.current()?.id === id) munshiRef.current.stop()       // he tapped it: nothing more to ask
@@ -1011,11 +996,12 @@ export default function ChatView({ onLogout }) {
     handleSend(`Change the memory plan: ${text}`, [])
   }, [handleSend])
 
+  // The transcript goes. A question that still waits, and a card he has locked, stay.
   const clearConversation = useCallback(() => {
-    setMessages([])
+    setMessages(prev => prev.filter(m => isOpenPrompt(m) || desk.isLocked(m.id)))
     setCaption(null)
     clearAllReplyTimers()
-  }, [clearAllReplyTimers])
+  }, [clearAllReplyTimers, desk])
 
   // A frame from a vision panel goes through the normal upload pipeline, so it
   // appears as an attachment chip above the bar exactly like a dropped file.
@@ -1152,16 +1138,15 @@ export default function ChatView({ onLogout }) {
   const dakLoadRef = useRef(null)
   dakLoadRef.current = loadDak
   const openDak = useCallback(async () => {
-    if (!dakOpenRef.current) setDakOpenAt(Date.now())
-    setTimeout(() => stageRef.current?.focus('dak'), 60)
+    if (dakOpenRef.current) showCard('dak')
+    else setDakOpenAt(Date.now())
     await loadDak(true)
-  }, [loadDak])
-  const dakOpenRef2 = useRef(null)
-  dakOpenRef2.current = openDak
+  }, [loadDak, showCard])
+  openDakRef.current = openDak
   const toggleDak = useCallback(() => {
-    if (dakOpenRef.current) setDakOpenAt(0)
+    if (desk.has('dak')) act([{ do: 'close', what: 'dak' }])
     else openDak()
-  }, [openDak])
+  }, [desk, act, openDak])
   const clearDak = useCallback((ids) => {
     setDak(s => dakDoneHere(s, ids))
     dakDone(ids).catch(err => {
@@ -1192,14 +1177,6 @@ export default function ChatView({ onLogout }) {
     if (e.outcome === 'shown') openDak().finally(tell)
     else tell()
   }), [openDak, clearDak])
-  const dakExtra = useMemo(() => (dakOpenAt ? [{
-    id: 'dak', at: dakOpenAt, type: 'dak', kind: 'doc', title: 'Dak', source: boxSource(dak), alert: false,
-    aspect: undefined, data: dak, closeMs: undefined, closeFrom: undefined, closeAfterSpeech: false,
-  }] : []), [dakOpenAt, dak])
-
-  // Everything on the stage, as window descriptors. An unchanged window keeps
-  // the same descriptor object, so only windows that changed re-render.
-  const items = useStageItems({ boxes: vision.boxes, aspects, messages, hidden, extra: dakExtra })
 
   // "Got it" on a card Nandi says (or said) out loud: the brain closes the talk
   // everywhere, and a line still playing or listening here stops at once.
@@ -1210,9 +1187,9 @@ export default function ChatView({ onLogout }) {
     setMessages(prev => prev.map(m => (m.id === msg.id ? { ...m, talkAck: sent ? 'sent' : 'failed' } : m)))
   }, [])
 
-  // A window's body. Every handler here is stable, so this function is too,
-  // and a window's body is rebuilt only when its own item changes.
-  const renderBody = useCallback((item) => {
+  // A card's body. Every handler here is stable, so this function is too, and
+  // a card's body is rebuilt only when its own item changes.
+  const renderContent = useCallback((item) => {
     const m = item.data
     switch (item.type) {
       case 'vision': return <VisionBox box={m} onCapture={handleVisionCapture} onAspect={setAspect} />
@@ -1224,44 +1201,13 @@ export default function ChatView({ onLogout }) {
       case 'notification': return <NotificationCard msg={m} onTalkAck={handleTalkAck} />
       case 'answer': return <AnswerCard msg={m} />
       case 'dak': return <DakBox dak={m} onShowFile={showFileHere} onAnswer={answerDak} onClear={clearDak} onRetry={retryDak} />
+      case 'key': return <SecretCard item={m} desk={desk} onCopy={copyKey} />
       default: return null
     }
   }, [handleVisionCapture, handlePromptAnswer, handlePlanChange, handleMemoryPlanChange, handleStopTask, setAspect,
-    handleTalkAck, liveAwake, liveUi.door, answerDak, clearDak, retryDak])
+    handleTalkAck, liveAwake, liveUi.door, answerDak, clearDak, retryDak, desk, copyKey])
 
-  // On the stage.
-  const renderContent = renderBody
-
-  // Closing a window: a vision box goes from the boxes, a card from the stage
-  // (it stays in the transcript). Read through a ref so the function is stable.
-  const boxesRef = useRef(vision.boxes)
-  boxesRef.current = vision.boxes
-  const itemsRef = useRef(items)
-  itemsRef.current = items
-  const visionClose = vision.close
-  const visionCloseAll = vision.closeAll
-  const closeCard = useCallback((id) => {
-    if (id === 'dak') { setDakOpenAt(0); return }                      // the Dak box: until the bell or Live opens it
-    if (boxesRef.current.some(b => b.id === id)) visionClose(id)
-    else setHidden(prev => new Set(prev).add(id))
-  }, [visionClose])
-
-  const clearStage = useCallback(() => {
-    visionCloseAll()
-    setHidden(prev => new Set([...prev, ...itemsRef.current.map(c => c.id)]))
-    setTalkDismissedAt(Date.now())
-    setDakOpenAt(0)
-  }, [visionCloseAll])
-
-  // A newer turn's pictures, files or clips replace the ones from before it.
-  useEffect(() => {
-    const since = turnStartRef.current
-    if (!since) return
-    const media = vision.boxes.filter(b => !isLiveBox(b))
-    if (!media.some(b => b.at >= since)) return
-    const older = media.filter(b => b.at < since).map(b => b.id)
-    if (older.length) stageRef.current?.expire(older)
-  }, [vision.boxes])
+  const raiseCard = useCallback(id => desk.raise(id), [desk])
 
   // ── The desktop app ────────────────────────────────────
   // One spoken turn (the globe; an older app's `wake`): the mic listens until a
@@ -1344,23 +1290,22 @@ export default function ChatView({ onLogout }) {
 
   const hasItems = items.length > 0
   const narrow = useNarrow()
-  const stageMode = useHeld(hasItems, DOCK_HOLD_MS)
+  // Small cards (pills, chips) leave the core its place in the middle.
+  const stageMode = useHeld(view.open > 0, DOCK_HOLD_MS)
 
-  // Opening a stream that is already on screen brings its window to the front.
-  const visionOpenStream = vision.openStream
+  // Opening a stream that is already on screen brings its card to the front.
+  const { boxes, openStream: openNewStream, focusRequest } = vision
   const openStream = useCallback((streamId, label) => {
-    const existing = boxesRef.current.find(b => b.streamId === streamId && b.type !== 'audio_stream')
-    if (existing) stageRef.current?.focus(existing.id)
-    else visionOpenStream(streamId, label)
-  }, [visionOpenStream])
+    const open = boxes.find(b => b.streamId === streamId && b.type !== 'audio_stream')
+    if (open) showCard(open.id)
+    else openNewStream(streamId, label)
+  }, [boxes, openNewStream, showCard])
   const consoleVision = useMemo(() => ({ ...vision, openStream }), [vision, openStream])
 
-  // The brain showed again a live mic or stream that is already open: bring
-  // its window to the front, as opening it from the console does.
-  const focusRequest = vision.focusRequest
+  // The brain showed again a file, a live mic or a stream that is already open: the same.
   useEffect(() => {
-    if (focusRequest?.id) stageRef.current?.focus(focusRequest.id)
-  }, [focusRequest])
+    if (focusRequest?.id) showCard(focusRequest.id)
+  }, [focusRequest, showCard])
 
   // The dock's height, for the stage's bottom edge. Written straight to a CSS
   // variable: it changes with the bar (attachments, a notice), and a React
@@ -1414,9 +1359,9 @@ export default function ChatView({ onLogout }) {
   // newest first too, in a panel pinned to the top right. The box opens when the conversation moves
   // (a command sent, a reply, a step) and folds after the owner's quiet time (Settings; 12 s by
   // default): a task running, a reply pending, an open card or someone talking — Nandi, or he — keeps
-  // it, and the quiet time counts from when the talking ended. After its ✕ it stays down until
-  // something newer happens. The globe stays where it is; the windows on the stage make room for
-  // the box (the owner's choice); his words while he speaks show above the typing box.
+  // it, and the quiet time counts from when the talking ended. After its ✕, or "clear the screen", it
+  // stays down until something newer happens. The globe stays where it is; the cards on the stage make
+  // room for the box (the owner's choice); his words while he speaks show above the typing box.
   const cardList = useMemo(() => Object.values(work.cards), [work])
   const turns = useMemo(() => buildTurns({ messages, liveLines: liveLog.entries, cards: cardList, liveTasks }),
     [messages, liveLog.entries, cardList, liveTasks])
@@ -1429,11 +1374,9 @@ export default function ChatView({ onLogout }) {
     busySeenRef.current = true
     setBusyAt(Date.now())
   }, [busy])
-  const talkAct = useMemo(() => talkActivity({ cards: cardList, messages, liveLines: liveLog.entries, busy, busyAt }),
-    [cardList, messages, liveLog.entries, busy, busyAt])
-  const [talkUp, setTalkUp] = useState(false)
-  const talkUpRef = useRef(false)
-  const [talkSince, setTalkSince] = useState(0)       // the box shows the conversation from here on
+  const talkAct = useMemo(
+    () => talkActivity({ cards: cardList, messages, liveLines: liveLog.entries, busy, busyAt, hush, small: chips }),
+    [cardList, messages, liveLog.entries, busy, busyAt, hush, chips])
   useEffect(() => {
     const now = Date.now()
     const linger = talkLinger * 1000
@@ -1459,7 +1402,7 @@ export default function ChatView({ onLogout }) {
   }, [talkUp, talkHeld])
 
   // The box at the top right takes room: the core centres itself in what is left (beside it; under
-  // it on a phone), and the stage's windows make room for it, through two CSS variables on the main
+  // it on a phone), and the stage's cards make room for it, through two CSS variables on the main
   // area that App.css's .stage reads (--talk-right, --talk-top). Back to nothing when it folds.
   const talkDockRef = useRef(null)
   const sideTakenRef = useRef({ right: 0, top: 0 })
@@ -1491,7 +1434,7 @@ export default function ChatView({ onLogout }) {
     return () => { ro.disconnect(); clear() }
   }, [talkHeld])
   const talkTurns = useMemo(() => (talkHeld ? boxTurns(turns, talkSince) : []), [turns, talkHeld, talkSince])
-  const dismissTalk = useCallback(() => setTalkDismissedAt(Date.now()), [])
+  const dismissTalk = useCallback(() => act([{ do: 'close', what: 'talk' }]), [act])
 
   const stopAllJobs = useCallback(() => {
     activities.filter(a => a.state !== 'done' && a.can_stop).forEach(handleStopTask)
@@ -1601,8 +1544,9 @@ export default function ChatView({ onLogout }) {
     { label: 'Live audio', onSelect: openStreams },
     { label: vision.cameraOn ? 'Stop sharing camera' : 'Share camera', onSelect: vision.toggleCamera },
     null,
-    { label: 'Auto-arrange windows', hint: 'O', onSelect: autoArrange },
+    { label: 'Auto-arrange the cards', hint: 'O', onSelect: autoArrange },
     { label: 'Clear the screen', hint: 'Esc Esc', onSelect: clearStage },
+    { label: 'Bring back what closed', hint: 'U', onSelect: bringBack },
     { label: 'Ambient mode', onSelect: () => setAmbient(true) },
     { label: 'All commands', hint: 'Ctrl K', onSelect: () => setPaletteOpen(true) },
   ]
@@ -1624,8 +1568,9 @@ export default function ChatView({ onLogout }) {
     { label: consoleOpen ? 'Close console' : 'Open console', hint: 'Ctrl `', onSelect: () => setConsoleOpen(o => !o) },
     { label: vision.cameraOn ? 'Stop sharing camera' : 'Share camera', onSelect: vision.toggleCamera },
     { label: cameraSound ? 'Camera: microphone off' : 'Share camera with sound', onSelect: () => vision.setCameraSound(!cameraSound) },
-    { label: 'Auto-arrange windows', hint: 'O', onSelect: autoArrange },
+    { label: 'Auto-arrange the cards', hint: 'O', onSelect: autoArrange },
     { label: 'Clear the screen', hint: 'Esc Esc', onSelect: clearStage },
+    { label: 'Bring back what closed', hint: 'U', onSelect: bringBack },
     { label: 'Clear the conversation', hint: 'Ctrl L', onSelect: clearConversation },
     { label: 'Stop what is running', hint: 'Shift Esc', onSelect: stopAllJobs },
     { label: 'Ambient mode', onSelect: () => setAmbient(true) },
@@ -1641,8 +1586,8 @@ export default function ChatView({ onLogout }) {
   // ── Keyboard ───────────────────────────────────────────
   // Read through a ref so the listener is attached once.
   const keysRef = useRef(null)
-  keysRef.current = { ambient, paletteOpen, settingsOpen, speaking, clearStage, stopAllJobs, cycleTheme, clearConversation,
-                      consoleOpen, consoleTab }
+  keysRef.current = { ambient, paletteOpen, settingsOpen, speaking, clearStage, bringBack, leaveFull, closeTop, stopAllJobs,
+                      cycleTheme, clearConversation, consoleOpen, consoleTab }
 
   useEffect(() => {
     // Hold Space to talk: key-down starts, key-up (or leaving the window with
@@ -1667,8 +1612,8 @@ export default function ChatView({ onLogout }) {
         if (document.fullscreenElement) return
         // Esc while dictating throws the recording away.
         if (micPhaseRef.current === 'recording') { spaceHeldRef.current = false; chatInputRef.current?.cancelMic(); return }
-        // A window full screen by voice: Esc leaves that first.
-        if (stageRef.current?.leaveFull()) return
+        // A card full screen by voice: Esc leaves that first.
+        if (k.leaveFull()) return
         if (e.shiftKey) { k.stopAllJobs(); return }
         // A card is being asked aloud: neither said to its end nor listened for (the card stays).
         if (munshiRef.current.current()) { munshiRef.current.stop(); return }
@@ -1676,7 +1621,7 @@ export default function ChatView({ onLogout }) {
         const now = performance.now()
         if (now - lastEscRef.current < DOUBLE_ESC_MS) { k.clearStage(); lastEscRef.current = 0; return }
         lastEscRef.current = now
-        stageRef.current?.closeTop()
+        k.closeTop()
         return
       }
       // He starts typing while the page listens for his answer to a card: he answers that way.
@@ -1685,6 +1630,7 @@ export default function ChatView({ onLogout }) {
       if (isTyping(document.activeElement) || mod || e.altKey) return
       if (e.key === '/') { e.preventDefault(); chatInputRef.current?.focus(); return }
       if (e.key === 'o' || e.key === 'O') { stageRef.current?.autoArrange(); return }
+      if (e.key === 'u' || e.key === 'U') { k.bringBack(); return }
       if (e.key === 't' || e.key === 'T') { k.cycleTheme(); return }
       // L: straight to the recent logs (again: close them).
       if (e.key === 'l' || e.key === 'L') {
@@ -1830,8 +1776,7 @@ export default function ChatView({ onLogout }) {
     coreState, onStop: handleWorkStop, onDismiss: dismissTalk,
   }), [talkTurns, openPrompts, activities, liveAwake, liveUi.door, coreState, handleWorkStop, dismissTalk])
   useLayoutEffect(() => { talkStoreRef.current.set(talkData) }, [talkData])
-  // The box is not a window on the stage: it has its own place at the top right.
-  const stageItems = items
+  const cardCount = view.open + view.small
 
   return (
     <div className={`screen${stageMode ? ' screen--stage' : ''}${ambient ? ' screen--ambient' : ''}${liveUi.on ? ' screen--live' : ''}${talkHeld ? ' screen--talk' : ''}`}
@@ -1848,11 +1793,10 @@ export default function ChatView({ onLogout }) {
 
         {!stageMode && work.known && !talkHeld && workStack('middle')}
 
-        <Stage ref={stageRef} items={stageItems} renderContent={renderContent} onClose={closeCard}
-          onClear={clearStage} narrow={narrow} onArrangedChange={setArranged}
-          speaking={speaking} />
+        <Stage ref={stageRef} items={items} view={view} renderContent={renderContent} act={act}
+          onRaise={raiseCard} narrow={narrow} onArrangedChange={setArranged} />
 
-        {/* The Nandi box: pinned to the top right, the newest exchange on top (the windows make room). */}
+        {/* The Nandi box: pinned to the top right, the newest exchange on top (the cards make room). */}
         {talkHeld && (
           <div className="talk-dock" ref={talkDockRef}>
             <TalkWindow store={talkStoreRef.current} leaving={!talkUp} />
@@ -1889,7 +1833,7 @@ export default function ChatView({ onLogout }) {
               </div>
             </div>
 
-            {/* Where the core sits while windows are on the stage. */}
+            {/* Where the core sits while cards are on the stage. */}
             <button className="dock__globe" ref={globeRef} onClick={dockGlobeClick} tabIndex={stageMode ? 0 : -1}
               aria-hidden={!stageMode}
               aria-label={liveUi.on && liveUi.listening ? (liveUi.asleep ? 'Wake Nandi Live' : 'Put Nandi Live to sleep')
@@ -1905,11 +1849,12 @@ export default function ChatView({ onLogout }) {
               {stageMode && (
                 <div className="dock__end">
                   {work.known ? (talkHeld ? null : workStack('dock')) : jobStrip}
-                  <span className="dock__count">{stageItems.length === 1 ? '1 window' : `${stageItems.length} windows`}</span>
+                  <span className="dock__count">{cardCount === 1 ? '1 card' : `${cardCount} cards`}</span>
                   {arranged && (
-                    <button className="dock__btn" onClick={autoArrange} title="Put every window back in place (O)">Auto-arrange</button>
+                    <button className="dock__btn" onClick={autoArrange} title="Put every card back in place (O)">Auto-arrange</button>
                   )}
-                  <button className="dock__btn" onClick={clearStage} disabled={!hasItems} title="Close every window (Esc Esc)">Clear</button>
+                  <button className="dock__btn" onClick={clearStage} disabled={!hasItems}
+                    title="Close every card (Esc Esc). A live camera and what you locked stay; U brings the rest back">Clear</button>
                 </div>
               )}
             </div>
@@ -1917,7 +1862,6 @@ export default function ChatView({ onLogout }) {
         </section>
 
         <Toasts toasts={toasts} onDismiss={dismissToast} />
-        <SecretCards items={secrets} onHide={hideSecret} />
         {canPopup && <LivePopup ref={popupRef} client={liveRef.current} items={items} workLine={workLine(work)} />}
         {ambient && <AmbientClock />}
       </main>

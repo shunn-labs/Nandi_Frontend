@@ -1,5 +1,5 @@
-# Runs the tests (npm test: no browser, network or keys needed) on every pull request and on pushes to
-# development and main. Vercel builds and deploys separately.
+# Runs the tests (npm test: no browser, network or keys needed) and the type check of the card system
+# (src/lib/stage) on every pull request and on pushes to development and main. Vercel builds and deploys separately.
 name: test
 
 on:
@@ -22,4 +22,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: npm run types
       - run: node scripts/live-pack-stamp.mjs --check

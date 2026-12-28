@@ -6,6 +6,10 @@
 //  the app runs in "desktop mode". The shell's contract number says what it
 //  can do:
 //
+//    contract 4 (desktop app 0.4): contract 3, plus copySecret(text): the app
+//      itself copies a key, also while another window is in front, and wipes
+//      the clipboard five minutes later if the key is still in it
+//      (lib/clipboard.js; the key card).
 //    contract 3 (desktop app 0.3): contract 2, plus the talk key and Live's
 //      pop-up card. Ctrl+Alt+N (the tray's Talk to Nandi, `nandi --wake`)
 //      sends { command: 'wake' }, and this page answers it itself (it says so
@@ -48,6 +52,11 @@ export function hasSettingsWindow(b) {
   return contractOf(b) >= 2 && typeof b.openSettings === 'function'
 }
 export const canOpenDesktopSettings = hasSettingsWindow(bridge)
+
+/** Can this shell copy a key by itself, and wipe it later (contract 4)? */
+export function canCopySecret(b) {
+  return contractOf(b) >= 4 && typeof b.copySecret === 'function'
+}
 
 /**
  * Opens the desktop app's own Settings window at a section ('general' | 'backend', the PC tools

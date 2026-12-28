@@ -166,11 +166,12 @@ export function levelOf(db) {
 /**
  * A stage item (hooks/useStageItems.js) the card can't show, so the app opens on it: an Allow or
  * a question still waiting for an answer, a plan (a job's or a memory's) to approve, a picture, a file or a live view, a
- * notification that carries files, an answer's text (a list, a table: more than Nandi says).
+ * notification that carries files, an answer's text (a list, a table: more than Nandi says), a key. Not a question
+ * that only waits here too because he has not answered it on the screen he asked from (`quiet`).
  */
 export function needsApp(item) {
-  if (!item) return false
-  if (item.type === 'vision') return true
+  if (!item || item.quiet) return false
+  if (item.type === 'vision' || item.type === 'key') return true
   if (item.type === 'answer') return true          // a list or a table the brain wrote: too long for the card
   if (item.type === 'prompt' || item.type === 'plan' || item.type === 'memoryPlan' || item.type === 'jobPlan') return !!item.alert
   if (item.type === 'notification') return Array.isArray(item.data?.fileIds) && item.data.fileIds.length > 0
