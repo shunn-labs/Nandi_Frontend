@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import {
-  deleteFile, deliverFile, downloadFile, fileLink, humanSize, listClients, listFiles,
-  updateFile, SOURCE_LABEL,
+  deleteFile, deleteForGood, deliverFile, downloadFile, fileLink, humanSize, listClients, listDeleted, listFiles,
+  restoreFile, updateFile, SOURCE_LABEL,
 } from '../lib/filesApi.js'
 import { getClientId } from '../lib/clientId.js'
 
@@ -23,7 +23,8 @@ const when = (iso) => {
  * phone/PC screenshots, recordings, a job's results), newest first. Each can
  * be shown on this or another of your screens, downloaded, shared as a link,
  * sent on WhatsApp or by email or to the PC, phone or tablet, kept (automatic
- * captures are deleted after 7 days otherwise) or deleted.
+ * captures are deleted after 7 days otherwise) or deleted. A deleted file waits
+ * a week in "Recently deleted", where it can be put back or removed for good.
  *
  * active  the tab is visible: (re)load then, not while folded.
  */
@@ -35,24 +36,27 @@ export default function FilesPanel({ active }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [sending, setSending] = useState(null)   // file being sent (the inline form)
+  const [bin, setBin] = useState(false)          // "Recently deleted" is open
+  const [undo, setUndo] = useState(null)         // the file just deleted: Put back beside the notice
 
   const load = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const data = await listFiles({ q: q.trim(), kind, limit: 100 })
+      const data = await (bin ? listDeleted() : listFiles({ q: q.trim(), kind, limit: 100 }))
       setFiles(Array.isArray(data?.files) ? data.files : [])
     } catch (err) {
       setError(err.message)
     } finally {
       setLoading(false)
     }
-  }, [q, kind])
+  }, [q, kind, bin])
 
-  useEffect(() => { if (active) load() }, [active, kind])   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (active) load() }, [active, kind, bin])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = async (label, fn) => {
     setNotice('')
+    setUndo(null)
     try {
       const out = await fn()
       if (out) setNotice(out)
@@ -61,6 +65,7 @@ export default function FilesPanel({ active }) {
     }
   }
 
+  const drop = (f) => setFiles(list => list.filter(x => x.file_id !== f.file_id))
   const show = (f) => run('Show', async () => {
     const res = await deliverFile(f.file_id, { type: 'client', client_id: getClientId() })
     return `${f.filename}: ${res.message}`
@@ -81,27 +86,65 @@ export default function FilesPanel({ active }) {
     return `${f.filename} will be kept.`
   })
   const remove = (f) => run('Delete', async () => {
-    if (!window.confirm(`Delete ${f.filename}? This cannot be undone.`)) return ''
     await deleteFile(f.file_id)
-    setFiles(list => list.filter(x => x.file_id !== f.file_id))
-    return `${f.filename} deleted.`
+    drop(f)
+    setUndo(f)
+    return `${f.filename} deleted. It waits a week in Recently deleted.`
+  })
+  const putBack = (f) => run('Put back', async () => {
+    const back = await restoreFile(f.file_id)
+    if (bin) drop(f)
+    else await load()
+    return `${back.filename} is back${back.records?.length ? `, also in ${back.records.join(', ')}` : ''}.`
+  })
+  const forGood = (f) => run('Delete', async () => {
+    if (!window.confirm(`Delete ${f.filename} for good? This cannot be undone.`)) return ''
+    await deleteForGood(f.file_id)
+    drop(f)
+    return `${f.filename} is gone.`
   })
 
   const submit = (e) => { e.preventDefault(); load() }
+  // The rows of one view never show under the buttons of the other while it loads.
+  const openBin = (on) => { setFiles([]); setNotice(''); setUndo(null); setSending(null); setBin(on) }
 
   return (
     <div className="console__pane files">
       <form className="devices__stream files__bar" onSubmit={submit}>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, caption, camera, device…" aria-label="Search files" />
-        <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Kind">
-          {KINDS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-        </select>
-        <button className="devices__btn" type="submit" disabled={loading}>{loading ? 'Loading…' : 'Search'}</button>
+        {bin ? <span className="files__title">Recently deleted</span> : <>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search name, caption, camera, device…" aria-label="Search files" />
+          <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label="Kind">
+            {KINDS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select>
+          <button className="devices__btn" type="submit" disabled={loading}>{loading ? 'Loading…' : 'Search'}</button>
+        </>}
+        <button className="devices__btn" type="button" onClick={() => openBin(!bin)}>{bin ? '← All files' : 'Recently deleted'}</button>
       </form>
       {error && <div className="cams__error">{error}</div>}
-      {notice && <div className="files__notice">{notice}</div>}
-      {!error && !loading && files.length === 0 && <div className="console__empty">No files{q || kind ? ' match' : ' yet'}.</div>}
-      {files.length > 0 && (
+      {notice && <div className="files__notice">{notice}{' '}
+        {undo && <button className="devices__btn" onClick={() => putBack(undo)}>Put back</button>}</div>}
+      {!error && !loading && files.length === 0 && (
+        <div className="console__empty">{bin ? 'Nothing was deleted in the last week.' : `No files${q || kind ? ' match' : ' yet'}.`}</div>
+      )}
+      {bin && files.length > 0 && (
+        <table className="devices files__table">
+          <tbody>
+            {files.map(f => (
+              <tr key={f.file_id}>
+                <td className="files__name" title={f.caption || f.filename}>{f.filename}</td>
+                <td>{[f.kind, humanSize(f.size)].join(' · ')}</td>
+                <td>deleted {when(f.deleted_at)}</td>
+                <td className="devices__off" title={new Date(f.restore_until).toLocaleString()}>gone after {when(f.restore_until)}</td>
+                <td className="files__actions">
+                  <button className="devices__btn" onClick={() => putBack(f)}>Put back</button>
+                  <button className="devices__btn" onClick={() => forGood(f)}>Delete for good</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {!bin && files.length > 0 && (
         <table className="devices files__table">
           <tbody>
             {files.map(f => (

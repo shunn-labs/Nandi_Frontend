@@ -1690,6 +1690,7 @@ kbd {
 
 /* ── Files tab (console) ── */
 .files__bar { max-width: 640px; margin-bottom: 8px; }
+.files__title { flex: 1; font-weight: 600; }
 .files__bar select, .files__send select {
   height: 24px; padding: 0 6px; border: 1px solid var(--border-light); border-radius: 4px;
   background: var(--bg-base); color: var(--text-primary); font: inherit;

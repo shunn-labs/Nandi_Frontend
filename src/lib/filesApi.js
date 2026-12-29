@@ -50,7 +50,13 @@ export function listFiles({ q = '', kind = '', source = '', limit = 50, before =
 }
 
 export const updateFile = (id, patch) => request(`/api/files/${id}`, { method: 'PATCH', body: patch })
+/** Into "Recently deleted" for a week: { restore_until }. */
 export const deleteFile = (id) => request(`/api/files/${id}`, { method: 'DELETE' })
+export const deleteForGood = (id) => request(`/api/files/${id}?forever=1`, { method: 'DELETE' })
+/** What waits there: { days, files: [{ …, deleted_at, restore_until }] } */
+export const listDeleted = () => request('/api/files/deleted')
+/** Back in his files, and in the records it was in: { …, records: [title] } */
+export const restoreFile = (id) => request(`/api/files/${id}/restore`, { method: 'POST', body: {} })
 
 /** A signed download URL, usable without a login, for a limited time. */
 export async function fileLink(id, ttlSeconds) {
