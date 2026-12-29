@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import * as desktopMod from './desktop.js'
 import {
   canOpenDesktopSettings, canPopup, contractOf, desktopContract, desktopLoginRequest, desktopLoginUrl, desktopPopup, hasPopup,
-  hasSettingsWindow, isDesktop, openDesktopSettings, readySender, stateReporter, talkShortcut,
+  desktopPc, hasSettingsWindow, isDesktop, openDesktopSettings, pcOf, readySender, stateReporter, talkShortcut,
 } from './desktop.js'
 
 /** The slim shell's bridge (Nandi_Desktop_Assistant 0.2, src/preload.js), as far as these helpers use it. */
@@ -189,4 +189,14 @@ test('the sign-in hand-back: only a numeric loopback port and a well-formed stat
   assert.equal(url.pathname, '/done')
   assert.equal(url.searchParams.get('state'), state)
   assert.equal(url.searchParams.get('token'), 'tok en')
+})
+
+test('which of his PCs the app is on: only a PC id, and nothing in a browser or an older app', () => {
+  assert.equal(pcOf({ contract: 4, pc: 'pc2' }), 'pc2')
+  assert.equal(pcOf({ contract: 4, pc: 'pc' }), 'pc')
+  assert.equal(pcOf({ contract: 4 }), '')
+  assert.equal(pcOf({ pc: 'tablet' }), '')
+  assert.equal(pcOf({ pc: 2 }), '')
+  assert.equal(pcOf(null), '')
+  assert.equal(desktopPc, '')
 })

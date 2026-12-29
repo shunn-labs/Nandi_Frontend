@@ -397,7 +397,7 @@ test('the PC agent mode on the wire (spec L-024): half sentences ahead, the sent
   assert.equal(await l.prepare(''), true)
   assert.equal(await l.prepare('open the'), true)
   await until(() => b.of('pc_prepare').length === 2)
-  assert.deepEqual(b.of('pc_prepare').map(x => x.o), [{ type: 'pc_prepare', words: '' }, { type: 'pc_prepare', words: 'open the' }])
+  assert.deepEqual(b.of('pc_prepare').map(x => x.o), [{ type: 'pc_prepare', words: '', client_id: l.clientId }, { type: 'pc_prepare', words: 'open the', client_id: l.clientId }])
 
   const t = new LiveTask('live-1-1', 'send it to Rahul', 'send it to Rahul', 'en')
   t.pc = true

@@ -45,7 +45,7 @@
 //  Nothing here may throw into the socket: a failure is logged once, then skipped.
 // ═══════════════════════════════════════════════════════════
 
-import { isDesktop, windowState, onWindowState } from './desktop.js'
+import { desktopPc, isDesktop, windowState, onWindowState } from './desktop.js'
 import { layoutOf } from './stage/report.ts'
 
 // This page never speaks first (the owner's choice): Nandi's voices here are
@@ -127,11 +127,13 @@ function bundleName() {
   return src.split(/[?#]/)[0].split('/').pop() || ''
 }
 
-/** The optional fields of the register frame: kind, platform, model, app_version, features, and the screen: layout, w, h. */
+/** The optional fields of the register frame: kind, platform, model, app_version, features, the screen (layout, w, h), and
+ *  in the desktop app `pc`: which of his PCs this is, so that "open the calculator" opens it here. */
 export function registerFields() {
   const w = window.innerWidth, h = window.innerHeight
   const fields = { kind: isDesktop ? 'desktop' : 'web', platform, features: [...FEATURES], layout: layoutOf(w), w, h }
   if (model) fields.model = model
+  if (desktopPc) fields.pc = desktopPc
   const version = bundleName()
   if (version) fields.app_version = version
   return fields
