@@ -1518,7 +1518,7 @@ kbd {
   color: var(--text-muted); font: inherit; cursor: pointer;
 }
 .logs__clear:hover { color: var(--text-primary); }
-/* The Logs tab (LogPanel): a card per command, a row for what Nandi does by herself. */
+/* The Logs tab (LogPanel): the stream of everything (LogStream), or a card per command and rows of one part. */
 .journal { padding: 0 16px 10px; font: 400 13px/1.5 var(--font-body); }
 .journal__bar {
   position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px;
@@ -1535,10 +1535,30 @@ kbd {
   flex: 1 1 130px; max-width: 240px; min-width: 90px; height: 24px; margin-left: auto; padding: 0 8px;
   border: 1px solid var(--border-light); border-radius: 4px; background: var(--bg-base); color: var(--text-primary); font: inherit; font-size: 12px;
 }
-.journal__switch { display: flex; align-items: center; gap: 5px; margin-left: auto; font-size: 12px; cursor: pointer; }
-.journal__search + .journal__switch { margin-left: 0; }
 .journal__day { padding: 12px 0 4px; color: var(--text-muted); font-size: 12px; font-weight: 500; }
 .journal__raw { font: 400 12px/1.7 var(--font-mono); }
+.srow {
+  display: flex; align-items: baseline; gap: 8px; width: 100%; box-sizing: border-box; padding: 1px 8px; border: none; background: none;
+  color: var(--text-primary); font: 400 12.5px/1.6 var(--font-body); text-align: left;
+}
+.srow--more { cursor: pointer; }
+.srow--more:hover { background: var(--hover); }
+.srow__time, .srow__facts { color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.srow__time { flex-shrink: 0; }
+.srow__tag { flex: 0 0 86px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-style: normal; font-size: 12px; }
+.srow__text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.srow__facts { margin-left: 10px; }
+.srow__peek { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font: 400 12px/1.6 var(--font-mono); }
+.srow--line .srow__tag { color: var(--text-muted); }
+.srow--line .srow__text { color: var(--log-green); font: 400 12px/1.6 var(--font-mono); }
+.srow--line.srow--partial .srow__text { color: var(--amber); }
+.srow--line.srow--failed .srow__text { color: var(--red); }
+/* His command stands out between its steps. */
+.srow--command { margin: 3px 0; padding-block: 3px; border-radius: 4px; background: var(--bg-raised); }
+.srow--command .srow__text { font-weight: 500; }
+.srow--command .srow__facts, .srow--command .srow__peek { font-weight: 400; }
+.sopen { background: var(--bg-surface); }
+.sopen .jdetail { grid-template-columns: 86px 1fr; gap: 3px 8px; padding: 2px 8px 8px 90px; }
 .jcard { border-bottom: 1px solid var(--border); }
 .jcard--open { background: var(--bg-surface); }
 .jrow {
@@ -1573,6 +1593,8 @@ kbd {
   .journal__bar { flex-wrap: wrap; }
   .jrow__facts { max-width: 34%; }
   .jcard__body { padding-left: 8px; }
+  .srow__tag { flex-basis: 64px; }
+  .sopen .jdetail { grid-template-columns: 1fr; padding-left: 28px; }
   .jdetail { grid-template-columns: 1fr; gap: 0 0; }
   .jdetail dd { margin-bottom: 6px; }
 }

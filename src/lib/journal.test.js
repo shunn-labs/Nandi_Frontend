@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import CASES from './journal/cases.json' with { type: 'json' }
-import { append, CARDS_MAX, facts, FILTERS, headline, merge, readEntry, renew, rows, took, under } from './journal.js'
+import {
+  append, CARDS_MAX, facts, FILTERS, flow, flowBack, flowEnd, flowRenew, headline, hits, merge, peek, readEntry, renew, rows, STREAM_MAX,
+  told, took, under, when,
+} from './journal.js'
 
 const fed = (frames) => frames.map(readEntry).filter(Boolean).reduce(merge, [])
 
@@ -13,6 +16,34 @@ test('the cases both apps share', () => {
     assert.deepEqual(got, list.rows, `${list.filter} ${list.words || ''}`)
   }
   for (const [ms, text] of CASES.took) assert.equal(took(ms), text)
+})
+
+test('the stream both apps share: everything on its own, newest first', () => {
+  const list = CASES.stream.frames.map(readEntry).reduce(flow, [])
+  assert.deepEqual(list.map(e => ({ id: e.id, at: when(e), state: e.state, ...{ tag: told(e).tag, text: told(e).text }, peek: peek(e) })), CASES.stream.rows)
+  for (const [words, ids] of CASES.stream.words) assert.deepEqual(list.filter(e => hits(e, 'all', words)).map(e => e.id), ids, words)
+})
+
+const line = (id, at, title = id) => ({ id, part: 'line', state: 'info', title, at })
+
+test('the stream: the past goes below, a page read again leaves no hole', () => {
+  const list = [line('a', 50), line('b', 60)].map(readEntry).reduce(flow, [])
+  const more = flowBack(list, [line('a', 50, 'again'), line('z', 40), null, line('y', 30)])
+  assert.deepEqual(more.map(e => e.title), ['b', 'a', 'z', 'y'])
+  assert.equal(flowEnd(more), '1970-01-01T00:00:00.031Z')
+  assert.equal(flowEnd([]), '')
+  assert.deepEqual(flowRenew(more, [line('c', 70), line('b', 60, 'b2')], [readEntry(line('d', 80)), readEntry(line('c', 70, 'c2'))]).map(e => e.title),
+    ['d', 'c2', 'b2', 'a', 'z', 'y'], 'the page is newer than the list, what arrived is newer than the page')
+  assert.deepEqual(flowRenew(more, [line('q', 900), line('p', 800)]).map(e => e.title), ['q', 'p'], 'a long break: the old part would not join')
+})
+
+test('the stream stays bounded, but what he loaded with Earlier stays', () => {
+  let list = []
+  for (let i = 0; i < STREAM_MAX + 5; i++) list = flow(list, readEntry(line(`n${i}`, i)))
+  assert.equal(list.length, STREAM_MAX)
+  assert.equal(list[0].id, `n${STREAM_MAX + 4}`)
+  const long = flowBack(list, [line('o1', -2), line('o2', -3)])
+  assert.equal(flow(long, readEntry(line('new', 1e6))).length, STREAM_MAX + 2)
 })
 
 test('the order frames come in does not matter for a finished card', () => {

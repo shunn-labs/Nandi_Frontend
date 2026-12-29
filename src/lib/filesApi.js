@@ -224,6 +224,16 @@ export async function readJournal({ before = '', parts = [], failed = false, q =
   return { cards: Array.isArray(data?.cards) ? data.cards : [], next: typeof data?.next === 'string' ? data.next : '' }
 }
 
+/** Everything in the order it happened (Brain: GET /api/journal/stream), newest first: { entries, next }. null: a brain without it. */
+export async function readStream({ before = '', q = '' } = {}) {
+  const params = new URLSearchParams({ ...(before && { before }), ...(q && { q }) })
+  const res = await fetch(`${API_BASE}/api/journal/stream?${params}`, { headers: authHeaders(), signal: AbortSignal.timeout(20000) })
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = await res.json()
+  return { entries: Array.isArray(data?.entries) ? data.entries : [], next: typeof data?.next === 'string' ? data.next : '' }
+}
+
 export function humanSize(n) {
   const size = Number(n) || 0
   if (size < 1024) return `${size} B`
