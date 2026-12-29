@@ -5,6 +5,7 @@
 //  and so does a task card that waits on one (WorkStack.jsx). Plain logic, tests in munshiView.test.js.
 // ═══════════════════════════════════════════════════════════
 
+import { roman } from './roman.js'
 import { createStore } from './store.js'
 import { answerKind, voiceHint } from './messages.js'
 
@@ -32,7 +33,7 @@ export function answerRow(msg, view = NOTHING) {
   const phase = mine ? view.phase : ''
   const spoken = view.on && view.canListen && (answerKind(msg) !== 'tap' || !!msg.byVoice)
   const mic = !spoken || phase === 'waiting' || phase === 'speaking' ? '' : phase ? 'stop' : 'start'
-  return { phase, mic, text: rowText(msg, view, phase, mine), said: phase ? view.say : '' }
+  return { phase, mic, text: rowText(msg, view, phase, mine), said: phase ? roman(view.say) : '' }
 }
 
 function rowText(msg, view, phase, mine) {

@@ -23,6 +23,8 @@
 //    closed      by the window manager: hidden until Live next wakes
 // ═══════════════════════════════════════════════════════════
 
+import { roman } from './roman.js'
+
 /** After Live falls asleep the card stays this long: the goodnight is heard. */
 export const CLOSE_DELAY_MS = 2500
 /** The mouse on the card keeps it this long after it leaves. */
@@ -184,13 +186,13 @@ export function popupStatus(s) {
  */
 export function popupLines(s) {
   const text = (v) => (typeof v === 'string' ? v.trim() : '')
-  const partial = text(s && s.partial)
-  const heard = text(s && s.lastHeard)
+  const partial = roman(text(s && s.partial))
+  const heard = roman(text(s && s.lastHeard))
   return {
     heard: partial ? { kind: 'partial', text: `“${partial}”` }
       : heard ? { kind: 'you', text: `You: ${heard}` }
         : { kind: 'hint', text: s && s.asleep ? 'Asleep' : s && s.pcMode ? 'Say what to do on the PC' : 'Say “Nandi …”' },
-    said: text(s && s.said) ? `Nandi: ${text(s.said)}` : '',
+    said: text(s && s.said) ? `Nandi: ${roman(text(s.said))}` : '',
     error: text(s && s.error),
   }
 }

@@ -5,6 +5,7 @@ import { Mark } from './WorkStack.jsx'
 import { cardLabel, activityLine } from '../lib/messages.js'
 import { cardEnd, duration, sourceLabel } from '../lib/work.js'
 import { downloadFile } from '../lib/filesApi.js'
+import { roman } from '../lib/roman.js'
 
 const time = (ts) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
@@ -43,7 +44,7 @@ const CardsTag = () => <span className="tr__via" title="About the cards on the s
 function YouRow({ m, ts }) {
   return (
     <Row ts={ts} who="You" whoClass="tr__who--user" textClass="tr__text--user">
-      {m.text}
+      {roman(m.text)}
       {m.live && <span className="tr__via" title="Said to Nandi Live">live</span>}
       {m.voice && <span className="tr__via" title="Said in voice mode">voice</span>}
       {m.cards && <CardsTag />}
@@ -66,7 +67,7 @@ function NandiRow({ m, ts, onOpen, note = '' }) {
           title="Show this answer on the screen again">Open</button>
       )}
       {m.thinking ? <i className="msg__thinking">{m.progress || 'Thinking…'}</i>
-        : m.live ? m.text
+        : m.live ? roman(m.text)
         : m.isError && !m.fromServer ? <span className="msg__error-text">{m.text}</span>
         : <div className={m.isError ? 'msg__error-text' : undefined}><Markdown>{m.text}</Markdown></div>}
       {m.errors?.length > 0 && <ProblemList errors={m.errors} />}
@@ -115,7 +116,7 @@ function Turn({ t, onOpen }) {
       {you && <YouRow m={you} ts={you.ts || t.ts} />}
       {t.command && (
         <Row who="Command" whoClass="tr__who--cmd" textClass="tr__text--cmd">
-          <span title="What Nandi Live took from your words and sent to the brain">{t.command}</span>
+          <span title="What Nandi Live took from your words and sent to the brain">{roman(t.command)}</span>
         </Row>
       )}
       {t.card && <Steps card={t.card} />}
@@ -127,7 +128,7 @@ function Turn({ t, onOpen }) {
       {t.jobs.map(a => <Row key={a.id} who={cardLabel(a)} whoClass="tr__who--card">{activityLine(a)}</Row>)}
       {(t.lines || []).map((l, i) => (
         <Row key={`line-${i}`} ts={l.ts} who="Nandi" textClass="tr__text--aside">
-          {l.text}<span className="tr__via" title="Said through Nandi Live while it worked">live</span>
+          {roman(l.text)}<span className="tr__via" title="Said through Nandi Live while it worked">live</span>
         </Row>
       ))}
       {t.pending && !t.card && !you && <Row who="You">…</Row>}
@@ -149,7 +150,7 @@ function Single({ m, ts, onOpen }) {
     return (
       <Row ts={ts} who={m.who === 'you' ? 'You' : 'Nandi'} whoClass={m.who === 'you' ? 'tr__who--user' : ''}
         textClass={`${m.who === 'you' ? 'tr__text--user' : ''}${taken ? ' tr__text--aside' : ''}`}>
-        {m.text}
+        {roman(m.text)}
         <span className="tr__via" title="Heard or said through Nandi Live">live</span>
         {m.who === 'you' && m.what === 'screen' && <CardsTag />}
         {taken && <span className="tr__via">{taken}</span>}

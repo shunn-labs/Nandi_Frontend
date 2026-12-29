@@ -4,6 +4,7 @@ import Markdown from './Markdown.jsx'
 import { WorkCard } from './WorkStack.jsx'
 import { progressLine, waitingPrompt } from '../lib/work.js'
 import { cardLabel, firstSentence } from '../lib/messages.js'
+import { roman } from '../lib/roman.js'
 import './TalkWindow.css'
 
 // While the box is up it redraws this often (the cards' clocks).
@@ -88,8 +89,8 @@ function TalkTurn({ t, d, now, newest }) {
     return (
       <div className={`talk__turn talk__turn--single${newest ? ' talk__turn--newest' : ''}`}>
         {l.who === 'nandi'
-          ? <p className="talk__nandi talk__nandi--short">{l.text}</p>
-          : <p className="talk__you talk__you--aside">{l.text}</p>}
+          ? <p className="talk__nandi talk__nandi--short">{roman(l.text)}</p>
+          : <p className="talk__you talk__you--aside">{roman(l.text)}</p>}
       </div>
     )
   }
@@ -103,8 +104,8 @@ function TalkTurn({ t, d, now, newest }) {
       {command && (
         <div className="talk__ask">
           <span className="talk__tag talk__tag--cmd" title="What Nandi sent to the brain">Command</span>
-          <p className="talk__cmd">{command}</p>
-          {heard && <p className="talk__heard" title="What you said">“{heard}”</p>}
+          <p className="talk__cmd">{roman(command)}</p>
+          {heard && <p className="talk__heard" title="What you said">“{roman(heard)}”</p>}
         </div>
       )}
       {t.card && (
@@ -120,12 +121,12 @@ function TalkTurn({ t, d, now, newest }) {
       {(nandi || lines.length > 0) && (
         <div className="talk__reply">
           <span className="talk__tag talk__tag--nandi">Nandi</span>
-          {lines.map((l, i) => <p key={i} className="talk__aside">{l.text}</p>)}
+          {lines.map((l, i) => <p key={i} className="talk__aside">{roman(l.text)}</p>)}
           {nandi && (
             <div className={`talk__nandi${nandi.isError ? ' talk__nandi--error' : ''}`}>
               {nandi.thinking ? <i className="msg__thinking">{nandi.progress || 'Thinking…'}</i>
-                : long ? <>{nandi.spoken || firstSentence(plain(nandi.text), 200)} <span className="talk__note">{nandi.elsewhere ? 'the rest is on the card it opened' : 'the whole answer is on its card'}</span></>
-                : nandi.live ? nandi.text
+                : long ? <>{roman(nandi.spoken) || firstSentence(plain(nandi.text), 200)} <span className="talk__note">{nandi.elsewhere ? 'the rest is on the card it opened' : 'the whole answer is on its card'}</span></>
+                : nandi.live ? roman(nandi.text)
                 : <Markdown>{nandi.text}</Markdown>}
             </div>
           )}
