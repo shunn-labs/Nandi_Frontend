@@ -6,6 +6,11 @@
 //  the app runs in "desktop mode". The shell's contract number says what it
 //  can do:
 //
+//    contract 5 (desktop app 0.7): contract 4, plus the caption: a second
+//      window on top, at the bottom right, that this page draws Nandi's small
+//      globe and one line of text into while the PC agent mode is on
+//      (components/desktop/PcCaption.jsx); clicks go through it.
+//      desktopCaption() shows and hides it.
 //    contract 4 (desktop app 0.4): contract 3, plus copySecret(text): the app
 //      itself copies a key, also while another window is in front, and wipes
 //      the clipboard five minutes later if the key is still in it
@@ -194,6 +199,27 @@ export function desktopPopup(b = bridge) {
       try { return (p && typeof p.onState === 'function' && p.onState(fn)) || (() => {}) } catch { return () => {} }
     },
   }
+}
+
+// ── the caption (contract 5) ────────────────────────────────
+
+/** Does this shell keep a window for the small globe with its line (contract 5)? */
+export function hasCaption(b) {
+  return contractOf(b) >= 5 && !!b.caption && typeof b.caption.show === 'function' && typeof b.caption.hide === 'function'
+}
+export const canCaption = hasCaption(bridge)
+
+/**
+ * The caption's window, safe on any shell: below contract 5 both calls do nothing.
+ *   show()   at the bottom right of the screen the mouse is on, above every app; again = move it there now
+ *   hide()   off the screen (the window stays for the next time)
+ */
+export function desktopCaption(b = bridge) {
+  const call = (name) => {
+    if (!hasCaption(b)) return
+    try { b.caption[name]() } catch { /* the app is going away */ }
+  }
+  return { show: () => call('show'), hide: () => call('hide') }
 }
 
 // ── sign-in handoff (in the system browser) ─────────────────

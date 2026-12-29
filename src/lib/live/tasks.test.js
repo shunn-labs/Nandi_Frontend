@@ -135,17 +135,21 @@ test('a PC agent sentence (spec L-024): on the screen only once the brain said i
     'mummy is coming': new BrainAnswer('ok', '', '', [], 'ignored'),
     'send it to Rahul': new BrainAnswer('ok', 'Sent to Rahul.', 'Sent to Rahul.', [], 'nandi'),
     'open the page': new BrainAnswer('error', '', '', ['it broke'], 'nandi'),
+    'fan on': new BrainAnswer('ok', 'Done.', 'Done.', []),
   }
   brain.run = async (task, onProgress) => {
     brain.queries.push([task.query(), task.pc])
+    onProgress('', 'doing', `Line: ${task.words}`)
     if (task.words === 'send it to Rahul') onProgress('', 'nandi')
+    onProgress('', task.words === 'send it to Rahul' ? 'doing' : '', 'too late')          // handed over: no line any more
     return answers[task.words]
   }
   const r = rig(s)
   const seen = []
   const cards = []
   r.bus.subscribe((e) => { if (e.kind === 'answer') cards.push(e.text) })
-  r.tl.onPc = (t, outcome) => { seen.push([t.words, outcome, t.status]) }
+  const doing = []
+  r.tl.onPc = (t, outcome, line) => { if (outcome === 'doing') doing.push(line); else seen.push([t.words, outcome, t.status]) }
   r.tl.setLink(brain)
   r.start()
   const hear = async (text) => { r.tl.add(text, text, 'en', { holdS: 0, pc: true }); await s.advanceUntilIdle() }
@@ -162,7 +166,11 @@ test('a PC agent sentence (spec L-024): on the screen only once the brain said i
     ['mummy is coming', 'ignored', 'cancelled'], ['send it to Rahul', 'handed', 'running'], ['send it to Rahul', 'nandi', 'done'],
     ['open the page', 'nandi', 'error'],
   ])
-  assert.deepEqual(r.finished.map(t => t.words), ['send it to Rahul', 'open the page'], 'only what Nandi did herself is reported')
+  assert.deepEqual(doing, ['next tab', 'next tab', 'delete it', 'what is open', 'mummy is coming', 'send it to Rahul', 'open the page'].map(w => `Line: ${w}`),
+    'what the brain understood, before it acts (spec L-027)')
+  await (async () => { r.tl.add('fan on', 'fan on', 'en', { holdS: 0 }); await s.advanceUntilIdle() })()
+  assert.equal(doing.length, 7, 'never for an ordinary task')
+  assert.deepEqual(r.finished.slice(0, 2).map(t => t.words), ['send it to Rahul', 'open the page'], 'only what Nandi did herself is reported')
   assert.ok(r.tl.tasks.every(t => t.words !== 'mummy is coming'))
   const shown = r.bus.history.filter(e => e.kind === 'task')
   assert.ok(shown.every(e => e.words !== 'mummy is coming'))

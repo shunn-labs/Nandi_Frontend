@@ -1444,10 +1444,15 @@ export class Conductor {
     this.tasks.prepare(text)
   }
 
-  /** What became of a sentence of the mode (the task list's onPc): a sound, the brain's line, or nothing. */
-  pcOutcome(task, outcome) {
+  /**
+   * What became of a sentence of the mode (the task list's onPc): a sound, the brain's line, or nothing. The screen gets
+   * each step as pc_line { id, state, line } (spec L-027): "doing" with the short line first, then its end.
+   */
+  pcOutcome(task, outcome, line = '') {
     const pc = this.pc
     if (pc == null) return
+    this.bus.emit('pc_line', { id: task.id, state: outcome, line: cpTake(line, 80) })
+    if (outcome === 'doing') return
     if (outcome !== 'ignored') pc.usedAt = this.clock()
     if (outcome === 'handed') return this.pcSound('work')
     const rec = pc.take(task.id)

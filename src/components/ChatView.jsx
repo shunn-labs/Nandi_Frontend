@@ -23,6 +23,7 @@ import ActivityCard, { applyActivity } from './ActivityCard.jsx'
 import WorkStack from './WorkStack.jsx'
 import TalkWindow from './TalkWindow.jsx'
 import LivePopup from './desktop/LivePopup.jsx'
+import PcCaption from './desktop/PcCaption.jsx'
 import SecretCard from './SecretCard.jsx'
 import useVisionBoxes from '../hooks/useVisionBoxes.js'
 import useCards from '../hooks/useCards.js'
@@ -76,7 +77,7 @@ import { getClientId, getDeviceName } from '../lib/clientId.js'
 import { API_BASE, CHAT_WS } from '../lib/endpoints.js'
 import {
   isDesktop, desktop, desktopContract, appInFront, onDesktopCommand, reportDesktopState, canOpenDesktopSettings, openDesktopSettings,
-  canPopup,
+  canCaption, canPopup,
 } from '../lib/desktop.js'
 import { filesOf, namePasted } from './Attachment.jsx'
 
@@ -1959,6 +1960,7 @@ export default function ChatView({ onLogout }) {
 
         <Toasts toasts={toasts} onDismiss={dismissToast} />
         {canPopup && <LivePopup ref={popupRef} client={liveRef.current} items={items} workLine={workLine(work)} />}
+        {canCaption && <PcCaption client={liveRef.current} items={items} />}
         {ambient && <AmbientClock />}
       </main>
 

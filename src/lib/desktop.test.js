@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as desktopMod from './desktop.js'
 import {
-  canOpenDesktopSettings, canPopup, contractOf, desktopContract, desktopLoginRequest, desktopLoginUrl, desktopPopup, hasPopup,
+  canOpenDesktopSettings, canCaption, canPopup, contractOf, desktopCaption, desktopContract, desktopLoginRequest, desktopLoginUrl, desktopPopup, hasCaption, hasPopup,
   desktopPc, hasSettingsWindow, isDesktop, openDesktopSettings, pcOf, readySender, stateReporter, talkShortcut,
 } from './desktop.js'
 
@@ -168,6 +168,24 @@ test('the pop-up card: only a contract-3 shell moves it; the heights are whole p
   b.hide()
   assert.deepEqual(b.state(), { open: false, visible: false }, 'a failing call is swallowed')
   assert.equal(typeof b.onState(() => {}), 'function')
+})
+
+test('the caption, the small globe with its line: contract 5 only, and safe anywhere', () => {
+  const calls = []
+  const bridge = { contract: 5, caption: { show: () => calls.push('show'), hide: () => calls.push('hide') } }
+  assert.equal(hasCaption(bridge), true)
+  assert.equal(hasCaption({ ...bridge, contract: 4 }), false)
+  assert.equal(hasCaption({ contract: 5 }), false, 'no caption object: nothing to call')
+  assert.equal(hasCaption(null), false)
+  assert.equal(canCaption, false, 'none in a browser')
+  const c = desktopCaption(bridge)
+  c.show()
+  c.hide()
+  assert.deepEqual(calls, ['show', 'hide'])
+  desktopCaption({ ...bridge, contract: 4 }).show()
+  desktopCaption(null).hide()
+  assert.equal(calls.length, 2, 'an older app gets no calls')
+  desktopCaption({ contract: 5, caption: { show: () => { throw new Error('gone') }, hide: () => {} } }).show()
 })
 
 test('the old voice, pop-up and desktop-settings calls are gone from the page', () => {

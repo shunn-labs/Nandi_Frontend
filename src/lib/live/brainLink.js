@@ -168,7 +168,7 @@ export const ChatProtocol = {
       case 'progress':
         return { type: 'progress', requestId: str(o, 'request_id'), message: str(o, 'message') }
       case 'pc':
-        return { type: 'pc', requestId: str(o, 'request_id'), status: str(o, 'status') }
+        return { type: 'pc', requestId: str(o, 'request_id'), status: str(o, 'status'), line: str(o, 'line') }
       case 'delta':
       case 'speech_delta':
         return { type: 'delta', requestId: str(o, 'request_id'), messageId: str(o, 'message_id'), text: str(o, 'text'),
@@ -608,7 +608,7 @@ export class BrainLink {
         if (ev.type === 'failed') throw new LinkLost(`the link broke while the brain worked (${ev.why})`)
         const f = ChatProtocol.parse(ev.text)                    // its own request's frames only (connect() sorts them)
         if (f.type === 'progress') onProgress(f.message)
-        else if (f.type === 'pc') onProgress('', f.status)
+        else if (f.type === 'pc') onProgress('', f.status, f.line)
         else if (f.type === 'response') return new BrainAnswer(f.status, f.speech, f.response, f.errors, f.pc || '', f.screen || '')
       }
     } catch (e) {

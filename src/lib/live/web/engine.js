@@ -177,7 +177,7 @@ export class LiveEngine {
       bus: this.bus, store: this.store, timing: pack.brain.timing, defaultHoldS: pack.timing.holdS,
       onFinished: t => this.reporter.add(t), onNotice: t => this.notice(t), clock, scheduler: this.sched, wallMs,
       onEnded: t => this.timed(t), onError,
-      onPc: (t, outcome) => { if (this.session && this.session.conductor) this.session.conductor.pcOutcome(t, outcome) },
+      onPc: (t, outcome, line) => { if (this.session && this.session.conductor) this.session.conductor.pcOutcome(t, outcome, line) },
       onScreen: (t) => { if (this.session && this.session.conductor) this.session.conductor.screenDone(t.answer, t.screen) },
     })
     this.reporter = new Reporter({

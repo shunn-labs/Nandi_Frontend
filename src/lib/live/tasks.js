@@ -186,8 +186,10 @@ export class TaskList {
     this.onEnded = onEnded
     this.onNotice = onNotice
     /**
-     * (task, outcome) for a PC agent sentence (spec L-024): "handed" while it still runs (Nandi's normal road took it
-     * over), then once its end: done | no | answer | ignored | nandi, or "failed" (stopped, no answer, no brain).
+     * (task, outcome, line) for a PC agent sentence (spec L-024): "doing" with the short line of what the brain
+     * understood, before its first button (spec L-027; again when a second look changed it), "handed" while it still
+     * runs (Nandi's normal road took it over), then once its end: done | no | answer | ignored | nandi, or "failed"
+     * (stopped, no answer, no brain).
      */
     this.onPc = onPc
     /** (task) for a command the brain found to be about the cards on his screen, and did there (spec L-025). */
@@ -510,7 +512,8 @@ export class TaskList {
     task.status = 'running'
     task.step = ''
     this.changed(task)
-    const progress = (message, pc = '') => {
+    const progress = (message, pc = '', line = '') => {
+      if (pc === 'doing' && task.pc && !task.outcome && RUNNING.has(task.status)) this.onPc(task, 'doing', line)
       if (pc === 'nandi' && task.pc && !task.outcome && RUNNING.has(task.status)) {   // spec L-024: a normal task from here
         task.seen = true
         task.outcome = 'handed'

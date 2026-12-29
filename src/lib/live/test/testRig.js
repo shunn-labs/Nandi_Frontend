@@ -343,7 +343,7 @@ export function pcMode(s, m, clock, { canPc = true, answers } = {}) {
   b.link.prepared = []
   b.link.prepare = async (words) => { b.link.prepared.push(words); return true }
   b.tl.setLink(b.link)
-  b.tl.onPc = (t, outcome) => m.c.pcOutcome(t, outcome)
+  b.tl.onPc = (t, outcome, line) => m.c.pcOutcome(t, outcome, line)
   b.sounds = []
   m.c.sound = async (kind) => { b.sounds.push(kind) }
   b.modes = () => m.c.bus.history.filter(e => e.kind === 'pc_mode').map(e => [e.on, e.why])
