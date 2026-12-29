@@ -1518,6 +1518,64 @@ kbd {
   color: var(--text-muted); font: inherit; cursor: pointer;
 }
 .logs__clear:hover { color: var(--text-primary); }
+/* The Logs tab (LogPanel): a card per command, a row for what Nandi does by herself. */
+.journal { padding: 0 16px 10px; font: 400 13px/1.5 var(--font-body); }
+.journal__bar {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px;
+  padding: 7px 0; background: var(--bg-deep); color: var(--text-muted);
+}
+.journal__filters { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.journal__filter {
+  flex-shrink: 0; padding: 2px 9px; border: 1px solid transparent; border-radius: 11px; background: none;
+  color: var(--text-secondary); font: 400 12px/18px var(--font-body); cursor: pointer;
+}
+.journal__filter:hover { color: var(--text-primary); }
+.journal__filter--on { border-color: var(--border-light); background: var(--bg-raised); color: var(--text-primary); }
+.journal__search {
+  flex: 1 1 130px; max-width: 240px; min-width: 90px; height: 24px; margin-left: auto; padding: 0 8px;
+  border: 1px solid var(--border-light); border-radius: 4px; background: var(--bg-base); color: var(--text-primary); font: inherit; font-size: 12px;
+}
+.journal__switch { display: flex; align-items: center; gap: 5px; margin-left: auto; font-size: 12px; cursor: pointer; }
+.journal__search + .journal__switch { margin-left: 0; }
+.journal__day { padding: 12px 0 4px; color: var(--text-muted); font-size: 12px; font-weight: 500; }
+.journal__raw { font: 400 12px/1.7 var(--font-mono); }
+.jcard { border-bottom: 1px solid var(--border); }
+.jcard--open { background: var(--bg-surface); }
+.jrow {
+  display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 6px 8px; border: none; background: none;
+  color: var(--text-primary); font: inherit; text-align: left; cursor: pointer;
+}
+.jrow:hover:not(:disabled) { background: var(--hover); }
+.jrow:disabled { cursor: default; }
+.jrow__time, .jrow__facts { flex-shrink: 0; color: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.jrow__facts { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jrow__main { flex: 1; min-width: 0; }
+.jrow__title, .jrow__small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jcard--steps > .jrow .jrow__title { font-weight: 500; }
+.jcard--open > .jrow .jrow__title, .jcard--open > .jrow .jrow__small { white-space: normal; overflow-wrap: anywhere; }
+.jrow__small { color: var(--text-secondary); font-size: 12.5px; }
+.jmark { flex-shrink: 0; width: 12px; text-align: center; font-weight: 600; color: var(--text-muted); }
+.jmark--ok { color: var(--green); }
+.jmark--failed { color: var(--red); }
+.jmark--waiting, .jmark--partial { color: var(--needs); }
+.jpart { flex-shrink: 0; margin-right: 8px; color: var(--text-secondary); font-style: normal; font-size: 12px; font-weight: 400; }
+.jstep .jpart { width: 74px; margin: 0; }
+.jpart--problem { color: var(--red); }
+.jcard__body { padding: 0 8px 8px 74px; }
+.jstep { border-top: 1px solid var(--border); }
+.jrow--step { padding: 4px 6px; }
+.jdetail { display: grid; grid-template-columns: 118px 1fr; gap: 3px 12px; margin: 0; padding: 4px 6px 10px; }
+.jstep .jdetail { padding-left: 28px; }
+.jdetail dt { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.jdetail dd { margin: 0; min-width: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-secondary); }
+.jdetail__mono { font: 400 12px/1.55 var(--font-mono); }
+@media (max-width: 720px) {
+  .journal__bar { flex-wrap: wrap; }
+  .jrow__facts { max-width: 34%; }
+  .jcard__body { padding-left: 8px; }
+  .jdetail { grid-template-columns: 1fr; gap: 0 0; }
+  .jdetail dd { margin-bottom: 6px; }
+}
 .log-entry { display: flex; gap: 10px; }
 .log-entry__ts { flex-shrink: 0; color: var(--text-muted); }
 .log-entry__msg { min-width: 0; color: var(--log-green); word-break: break-word; }

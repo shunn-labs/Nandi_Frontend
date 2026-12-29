@@ -207,6 +207,23 @@ export async function searchLogs({ source = 'brain-log', limit = 200, until = ''
     .map(l => ({ ts: typeof l.ts === 'string' ? l.ts : '', level: typeof l.level === 'string' ? l.level : '', msg: l.msg }))
 }
 
+/**
+ * What Nandi did (Brain: GET /api/journal), a page of whole cards, newest first: { cards, next }; before = the last
+ * page's `next`. null: a brain without the journal.
+ */
+export async function readJournal({ before = '', parts = [], failed = false, q = '', limit = 0 } = {}) {
+  const params = new URLSearchParams(parts.map(p => ['part', p]))
+  if (limit) params.set('limit', limit)
+  if (before) params.set('before', before)
+  if (failed) params.set('failed', '1')
+  if (q) params.set('q', q)
+  const res = await fetch(`${API_BASE}/api/journal?${params}`, { headers: authHeaders(), signal: AbortSignal.timeout(20000) })
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = await res.json()
+  return { cards: Array.isArray(data?.cards) ? data.cards : [], next: typeof data?.next === 'string' ? data.next : '' }
+}
+
 export function humanSize(n) {
   const size = Number(n) || 0
   if (size < 1024) return `${size} B`
