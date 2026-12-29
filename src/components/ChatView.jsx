@@ -58,7 +58,6 @@ import { globeTapAction, liveLight } from '../lib/globe.js'
 import { initialLiveLog, liveLogStep, noticeToShow } from '../lib/liveLog.js'
 import { boxTurns, buildTurns } from '../lib/turns.js'
 import { hush, onlyHushed, talkActivity, talkFoldsAt, talkIsUp } from '../lib/talkBox.js'
-import { liveKeysMissing } from '../lib/live/web/keys.js'
 import { dakBack, dakDone, dakLock, dakSeen, fetchDak, markNotificationsRead } from '../lib/filesApi.js'
 import { showFileHere } from '../lib/showFile.js'
 import {
@@ -381,7 +380,11 @@ export default function ChatView({ onLogout }) {
       }
       // Live could not start, or stopped by itself: say why once (a missing key opens its settings).
       if (!st.on && st.error && st.error !== lastError) {
-        if (st.needKeys) { setSettingsFocus('live'); setSettingsOpen(true) }
+        if (st.needKeys) {
+          if (wakeWhenReadyRef.current) desktop?.showMain()        // asked with the talk key: the app comes forward for it
+          setSettingsFocus('live')
+          setSettingsOpen(true)
+        }
         toast('Live', st.error, 'alert')
       }
       lastError = st.error
@@ -1079,11 +1082,8 @@ export default function ChatView({ onLogout }) {
     const client = liveRef.current
     if (!on) { client.stop(); return }
     if (client.getState().on && !client.getState().tap) return
-    if (liveKeysMissing().length) {
-      setSettingsFocus('live')
-      setSettingsOpen(true)
-      return
-    }
+    // No check for keys here: on the voice server Live needs none in this browser. Where it does (Live in
+    // this page), the start says needKeys and the settings open (the subscription above).
     liveOnRef.current = true
     stopSpeech()
     try { sessionStorage.setItem(LIVE_KEY, '1') } catch { /* storage blocked */ }
@@ -1311,28 +1311,25 @@ export default function ChatView({ onLogout }) {
   // The talk key of a contract-3 app (Ctrl+Alt+N, the tray's Talk to Nandi,
   // `nandi --wake`), which this page answers itself: Live wakes (awake already,
   // it stays awake) and its card comes up over the other apps. Live off: it
-  // starts, and wakes as soon as it listens. A key missing: the app comes
-  // forward on Settings › Live conversation.
+  // starts, and wakes as soon as it listens; the card is there at once and says
+  // so, and why when it takes long or can't start. A key missing: the app
+  // comes forward on Settings › Live conversation.
   const talkKey = useCallback(() => {
     const client = liveRef.current
     const st = client.getState()
     if (st.on && !st.tap) {
       if (st.conn !== 'open' || !st.listening) {       // still starting: woken as soon as it listens
         wakeWhenReadyRef.current = Date.now() + 30000
+        popupRef.current?.summon({ starting: true })
         return
       }
       client.wake('shortcut')
       popupRef.current?.summon()
       return
     }
-    if (liveKeysMissing().length) {
-      desktop?.showMain()
-      setSettingsFocus('live')
-      setSettingsOpen(true)
-      return
-    }
     wakeWhenReadyRef.current = Date.now() + 30000
     setLive(true)
+    popupRef.current?.summon({ starting: true })
   }, [setLive])
 
   // Its commands: Live on/off (the tray, Ctrl+Alt+L, `nandi --live`); `wake`

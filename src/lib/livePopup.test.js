@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   CLOSE_DELAY_MS, HOVER_HOLD_MS, MAX_HOLD_MS, badgeOf, initialPopup, levelOf, lightOf, liveAwake, needsApp, popupLines,
-  popupStatus, popupStep,
+  popupStatus, popupStep, FAILED_HOLD_MS, SLOW_START_MS, START_LIMIT_MS, startingCard,
 } from './livePopup.js'
 
 /** Steps through events; → { p, actions } */
@@ -192,4 +192,43 @@ test('the light by the badge: green awake, red asleep, amber while it connects, 
   assert.equal(lightOf({ ...on, conn: 'closed' }), 'connecting', 'the socket is being reopened')
   assert.equal(lightOf({ ...on, asleep: true }), 'asleep')
   assert.equal(lightOf(on), 'awake')
+})
+
+test('the talk key while Live is off: the card is up at once and waits; awake, it is an ordinary card', () => {
+  const summon = { type: 'summon', front: false, now: T, starting: true }
+  const { p, actions } = run([{ type: 'live', on: true, awake: false, front: false, now: T }, summon])
+  assert.deepEqual(actions, [null, 'show'])
+  assert.equal(p.startedAt, T)
+  assert.equal(popupStep(p, { type: 'tick', now: T + START_LIMIT_MS })[1], null, 'it stays while Live starts')
+  const up = run([live(true, { now: T + 4000 }), { type: 'summon', front: false, now: T + 4001 }], p)
+  assert.equal(up.actions[0], null, 'up already')
+  assert.equal(up.p.startedAt, 0)
+  const slept = run([live(false, { now: T + 9000 }), { type: 'tick', now: T + 9000 + CLOSE_DELAY_MS }], up.p)
+  assert.deepEqual(slept.actions, [null, 'leave'], 'and goes after a sleep as ever')
+  assert.deepEqual(run([{ ...summon, front: true }]).actions, [null], 'the app in front shows it itself')
+})
+
+test('Live could not start: the card stays with the reason, then goes; switched off by hand, it goes at once', () => {
+  const { p } = run([{ type: 'summon', front: false, now: T, starting: true }])
+  const failed = run([{ type: 'live', on: false, awake: false, front: false, now: T + 2000, failed: true }], p)
+  assert.deepEqual(failed.actions, [null])
+  assert.equal(popupStep(failed.p, { type: 'tick', now: T + 2000 + FAILED_HOLD_MS - 1 })[1], null)
+  assert.equal(popupStep(failed.p, { type: 'tick', now: T + 2000 + FAILED_HOLD_MS })[1], 'leave')
+  assert.equal(popupStep(failed.p, { type: 'tick', now: T + 2000 + FAILED_HOLD_MS, hovering: true })[1], null, 'he is reading it')
+  const again = popupStep(failed.p, { type: 'summon', front: false, now: T + 5000, starting: true })
+  assert.deepEqual([again[1], again[0].failedAt, again[0].startedAt], ['show', 0, T + 5000], 'the key again: another try')
+  assert.deepEqual(run([{ type: 'live', on: false, awake: false, front: false, now: T + 2000 }], p).actions, ['hide'])
+  assert.equal(popupStep(p, { type: 'tick', now: T + START_LIMIT_MS + FAILED_HOLD_MS })[1], 'leave', 'never for ever')
+  assert.deepEqual(popupStep(p, { type: 'dismiss' })[1], 'leave')
+})
+
+test('what the card says while the key waits for Live', () => {
+  const s = { on: true, conn: 'connecting', listening: false }
+  assert.equal(startingCard(s, { waited: 1000 }).status, 'Starting…')
+  assert.equal(startingCard(s, { waited: SLOW_START_MS }).hint, 'Waiting for the voice server.')
+  assert.equal(startingCard({ ...s, conn: 'open' }, { waited: SLOW_START_MS }).hint, 'Waiting for the microphone.')
+  assert.equal(startingCard(s, { waited: SLOW_START_MS, online: false }).hint, 'No internet connection.')
+  assert.equal(startingCard(s, { waited: START_LIMIT_MS }).status, 'Live did not start')
+  const f = startingCard({ on: false, error: 'The microphone is blocked.' }, { waited: 3000, failed: true })
+  assert.deepEqual([f.status, f.hint, f.badge], ['Live could not start', 'The microphone is blocked.', 'off'])
 })

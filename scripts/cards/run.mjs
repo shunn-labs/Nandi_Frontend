@@ -26,7 +26,7 @@ import { BRAIN, PAGE, SHOTS, sleep } from './lib.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const WEB = path.join(HERE, '..', '..')
-const ALL = ['rules', 'fill', 'hand', 'two', 'spread', 'key', 'talk', 'lines', 'reload', 'other', 'looks', 'dak']
+const ALL = ['rules', 'fill', 'hand', 'two', 'spread', 'key', 'talk', 'lines', 'reload', 'other', 'looks', 'dak', 'popup']
 const AT_ONCE = 5                    // more pages than this at a time slow each other down
 const LIMIT_MS = 90_000
 
