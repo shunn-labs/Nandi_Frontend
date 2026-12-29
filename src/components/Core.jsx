@@ -250,7 +250,7 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
       }
       sim.level += (level - sim.level) * (1 - Math.exp(-dt * 16))
 
-      const R = draw(ctx, dpr, w, h, sim, st, colours.glow)
+      const R = drawCore(ctx, dpr, w, h, sim, st, colours.glow)
 
       // Keep the hint and job pill just under the core while it is in the
       // middle. Compared with the element's own value, so one that was just
@@ -291,8 +291,8 @@ export default function Core({ state, mode = 'center', dockRef, amplitudeRef, an
   )
 }
 
-/** Draws one frame; returns the radius actually drawn (it breathes and pulses). */
-function draw(ctx, dpr, w, h, sim, st, glow) {
+/** Draws one frame; returns the radius actually drawn (it breathes and pulses). Also the desktop app's small globe (PcCaption.jsx). */
+export function drawCore(ctx, dpr, w, h, sim, st, glow) {
   const { x, y, level } = sim
   let R = sim.r
   const [r, g, b] = sim.col.map(Math.round)

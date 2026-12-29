@@ -406,10 +406,11 @@ test('the PC agent mode on the wire (spec L-024): half sentences ahead, the sent
   await until(() => b.held.length === 1)
   const [q, ws] = b.held.pop()
   assert.deepEqual([q.query, q.pc, q.mode, q.source], ['send it to Rahul', true, 'voice', 'live'])
+  ws.send(JSON.stringify({ type: 'pc', request_id: 'live-1-1', status: 'doing', line: 'Send it to Rahul' }))      // spec L-027
   ws.send(JSON.stringify({ type: 'pc', request_id: 'live-1-1', status: 'nandi' }))
   ws.send(JSON.stringify({ type: 'response', request_id: 'live-1-1', status: 'ok', response: 'Sent.', speech: 'Sent.', pc: 'nandi' }))
   assert.equal((await run).pc, 'nandi')
-  assert.deepEqual(steps, [['', 'nandi']])
+  assert.deepEqual(steps, [['', 'doing', 'Send it to Rahul'], ['', 'nandi', '']])
 
   b.hold = false                                                  // an ordinary task: no key, and no outcome
   const plain = await l.run(new LiveTask('live-1-2', 'fan on', 'fan on', 'en'), () => {})

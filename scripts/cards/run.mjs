@@ -26,7 +26,7 @@ import { BRAIN, PAGE, SHOTS, sleep } from './lib.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const WEB = path.join(HERE, '..', '..')
-const ALL = ['rules', 'fill', 'hand', 'two', 'spread', 'key', 'talk', 'lines', 'reload', 'other', 'looks', 'dak', 'popup']
+const ALL = ['rules', 'fill', 'hand', 'two', 'spread', 'key', 'talk', 'lines', 'reload', 'other', 'looks', 'dak', 'popup', 'caption']
 const AT_ONCE = 5                    // more pages than this at a time slow each other down
 const LIMIT_MS = 90_000
 
@@ -75,6 +75,10 @@ try {
     const dir = brainDir()
     await serve('the stand-in brain', `${BRAIN}/api/screens`, process.env.BRAIN_PYTHON || path.join(dir, '.venv', 'bin', 'python'),
       ['-m', 'test.card_bench', new URL(BRAIN).port], { cwd: dir })
+  }
+  // Something is up there already: it must be this folder's page, or another copy's code would be tried unnoticed.
+  if (await up(PAGE) && !await fetch(`${PAGE}@fs${path.join(WEB, 'index.html')}`).then(r => r.ok, () => false)) {
+    throw new Error(`${PAGE} serves another working copy. Take other ports: CARDS_PAGE=http://127.0.0.1:5299/ CARDS_BRAIN=http://127.0.0.1:8219`)
   }
   await serve('the page', PAGE, 'npx', ['vite', '--host', '127.0.0.1', '--port', new URL(PAGE).port, '--strictPort'], {
     cwd: WEB, env: { ...process.env, VITE_API_BASE: BRAIN, VITE_AUDIO_BASE: BRAIN, VITE_VISION_SIGNAL_URL: `${BRAIN.replace('http', 'ws')}/ws/signal` },

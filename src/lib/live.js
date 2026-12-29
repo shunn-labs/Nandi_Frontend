@@ -70,9 +70,11 @@ export function initialLive() {
     lastWake: '',         // why it last woke
     speed: null,          // {start, brain, speak, n}: medians (ms) of the last commands' timing marks
     lastHeard: '',        // the last line meant for Nandi
+    lastEcho: '',         // the id of the last line that was Nandi's own voice (its words were on the screen while heard)
     link: 'none',         // Live ↔ Nandi's brain: none | ok | down | refused
     linkWhy: '',
     pcMode: false,        // the PC agent mode: his sentences go to the brain's PC buttons (spec L-024)
+    pcLine: null,         // {id, state, line}: his last sentence in that mode, and what it came to (spec L-027)
     door: false,          // he can answer cards by voice: the brain's voice door, with voice ID (spec L-013)
     mode: 'idle',         // Live's own mode: idle | talking | dictation | busy
     speaking: false,      // Nandi is talking through Live
@@ -135,7 +137,9 @@ export function liveReduce(s, msg) {
     case 'door':
       return { ...s, door: !!msg.on }
     case 'pc_mode':
-      return { ...s, pcMode: !!msg.on }
+      return { ...s, pcMode: !!msg.on, pcLine: null }
+    case 'pc_line':
+      return { ...s, pcLine: { id: asText(msg.id), state: asText(msg.state), line: asText(msg.line) } }
     case 'state':
       return { ...s, mode: asText(msg.mode) || s.mode, speaking: !!msg.speaking }
     case 'partial':
@@ -143,7 +147,7 @@ export function liveReduce(s, msg) {
     case 'said':
       return msg.how === 'error' ? s : { ...s, said: asText(msg.text) }
     case 'line': {
-      if (msg.to === 'echo') return s.partial ? { ...s, partial: '' } : s      // Nandi's own voice
+      if (msg.to === 'echo') return s.partial ? { ...s, partial: '', lastEcho: asText(msg.id) } : s      // Nandi's own voice
       const line = { id: asText(msg.id), text: asText(msg.text), to: asText(msg.to), what: asText(msg.what) }
       return { ...s, partial: '', lines: [...s.lines.filter(l => l.id !== line.id), line].slice(-KEEP_LINES),
         lastHeard: line.to === 'nandi' ? line.text : s.lastHeard }

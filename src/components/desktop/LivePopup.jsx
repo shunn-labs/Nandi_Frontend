@@ -1,10 +1,11 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { appInFront, desktop, desktopPopup, onWindowState } from '../../lib/desktop.js'
+import { appInFront, canCaption, desktop, desktopPopup, onWindowState } from '../../lib/desktop.js'
 import {
   ENTER_MS, LEAVE_MS, badgeOf, initialPopup, levelOf, lightOf, liveAwake, needsApp, popupLines, popupStatus, popupStep,
   startingCard,
 } from '../../lib/livePopup.js'
+import { captionOn } from '../../lib/pcCaption.js'
 import { popupRoot } from './popupWindow.js'
 import './LivePopup.css'
 
@@ -17,6 +18,7 @@ const TICK_MS = 300
  * up at the bottom of the screen without taking the keyboard: Live's state, the mic level, what is
  * being heard, what you said and Nandi's last words, then Sleep and Open Nandi. It slides away a
  * moment after Live falls asleep. When it comes and goes is lib/livePopup.js; this draws it.
+ * In the PC agent mode the small globe with its one line takes its place (PcCaption.jsx, contract 5).
  *
  * Props:
  *   client   the Live client (lib/live.js)
@@ -43,6 +45,7 @@ const LivePopup = forwardRef(function LivePopup({ client, items, workLine = '' }
   const seen = useRef(new Set())
   const itemsRef = useRef(items)
   itemsRef.current = items
+  const captionRef = useRef(false)                   // the PC agent's caption is up: no card
 
   const show = useCallback(() => {
     clearTimeout(leaveTimer.current)
@@ -92,7 +95,7 @@ const LivePopup = forwardRef(function LivePopup({ client, items, workLine = '' }
 
   useImperativeHandle(ref, () => ({
     summon: ({ starting = false } = {}) => {
-      dispatch({ type: 'summon', front: appInFront(), now: Date.now(), starting })
+      dispatch({ type: 'summon', front: captionRef.current || appInFront(), now: Date.now(), starting })
       setWait(waitOf(machine.current))
     },
   }), [dispatch])
@@ -101,7 +104,11 @@ const LivePopup = forwardRef(function LivePopup({ client, items, workLine = '' }
   useEffect(() => {
     const onLive = (st) => {
       if (viewRef.current.open) setS(st)
-      dispatch({ type: 'live', on: !!st.on, awake: liveAwake(st), front: appInFront(), now: Date.now(), failed: !st.on && !!st.error })
+      const had = captionRef.current
+      captionRef.current = canCaption && captionOn(st)
+      if (captionRef.current && !had) dispatch({ type: 'away' })
+      dispatch({ type: 'live', on: !!st.on, awake: liveAwake(st), front: captionRef.current || appInFront(), now: Date.now(), failed: !st.on && !!st.error })
+      if (had && !captionRef.current && liveAwake(st)) dispatch({ type: 'summon', front: appInFront(), now: Date.now() })     // the mode ended, Live goes on
       setWait(waitOf(machine.current))
     }
     onLive(client.getState())

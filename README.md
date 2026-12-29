@@ -270,6 +270,16 @@ From desktop app 0.3 (contract 3), Live has a card over the other apps, like the
   `npm test`), `src/components/desktop/LivePopup.jsx` and `popupWindow.js` (the window the card is drawn
   into; this page draws it, the app places it), and the contract-3 calls in `src/lib/desktop.js`.
 
+From desktop app 0.7 (contract 5), the **PC agent mode** shows Nandi's small globe with one line of text at the
+bottom right of the screen the mouse is on, instead of the card:
+- **What the line says:** your last words while you speak, then what Nandi understood in at most 8 words ("Open
+  YouTube in Brave"), green when it is done. "Nandi is working on it" when it went to the normal road, "Waiting
+  for your OK" when a card waits (the app opens on it, as from Live's card).
+- There is no box, and clicks go through it to the app underneath. The mode ends by voice or in Nandi's window; if
+  Live is still awake then, its card is back.
+- Where the code is: `src/lib/pcCaption.js` (what the line says and for how long), `src/components/desktop/PcCaption.jsx`
+  (the drawing), `drawnWindow.js` (a window this page draws and the app places; the card uses it too).
+
 An older desktop app keeps its behaviour: no card; a `wake` from it wakes Live when Live is on, and is one
 spoken turn when it is off.
 
