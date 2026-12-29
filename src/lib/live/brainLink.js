@@ -68,7 +68,7 @@ import { arr, asText, bool, jsonObj, str } from './types.js'
 //     allow"), answered at once, also while a task runs; only when the features list "control")
 //   → a query with "pc": true                 ← {"type":"pc","request_id","status":"nandi"}  (sometimes), and
 //                                                "pc": done | no | answer | ignored | nandi in the response
-//   → {"type":"pc_prepare","words"}           no answer
+//   → {"type":"pc_prepare","words",client_id}  no answer
 //     (spec L-024, the PC agent mode: his sentence as heard, for the brain's small AI with PC buttons; the
 //     early frame says Nandi's normal road took it over; pc_prepare lets it start on half a sentence, and
 //     with no words tells it the mode was just switched on; only when the features list "pc_mode")
@@ -111,9 +111,12 @@ export const ChatProtocol = {
     })
   },
 
-  /** Half a sentence said in the PC agent mode (spec L-024); '' = the mode was just switched on. */
-  pcPrepare(words) {
-    return JSON.stringify({ type: 'pc_prepare', words: String(words ?? '').slice(0, 1000) })
+  /**
+   * Half a sentence said in the PC agent mode (spec L-024); '' = the mode was just switched on. clientId: he
+   * has two PCs, and the brain gets ready on the one he is speaking from.
+   */
+  pcPrepare(words, clientId = '') {
+    return JSON.stringify({ type: 'pc_prepare', words: String(words ?? '').slice(0, 1000), ...(clientId ? { client_id: clientId } : {}) })
   },
 
   cancel(requestId) {
@@ -697,7 +700,7 @@ export class BrainLink {
       return false
     }
     try {
-      return s.send(ChatProtocol.pcPrepare(words), this.clock())
+      return s.send(ChatProtocol.pcPrepare(words, this.clientId), this.clock())
     } finally {
       this.done()
     }

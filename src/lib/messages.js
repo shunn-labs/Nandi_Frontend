@@ -166,7 +166,7 @@ export function skipped(steps, kept) {
 
 // Where a plan step runs (contract C4). Anything else is shown as "other".
 const PLAN_DEVICES = new Set(['pc', 'phone', 'tablet', 'nandi', 'web', 'home', 'other'])
-const PLAN_DEVICE_ALIAS = { tab: 'tablet', android: 'phone', ubuntu: 'pc', ubuntu_control: 'pc' }
+const PLAN_DEVICE_ALIAS = { tab: 'tablet', android: 'phone', ubuntu: 'pc', ubuntu_control: 'pc', pc2: 'pc' }
 
 const textList = (v) => (Array.isArray(v) ? v.map(asText).map(s => s.trim()).filter(Boolean) : [])
 
@@ -302,7 +302,7 @@ function answersOf(msg) {
 /** A prompt still waiting for the user (or for the device to take the answer). */
 export const isOpenPrompt = (m) => m.role === 'prompt' && ['open', 'sent', 'invalid'].includes(m.status)
 
-const DEVICE_NAME = { tab: 'Tablet', tablet: 'Tablet', pc: 'PC' }
+const DEVICE_NAME = { tab: 'Tablet', tablet: 'Tablet', pc: 'PC', pc2: 'Lab PC' }
 const SOURCE_LABEL = { android: 'Phone', ubuntu_control: 'PC', scheduler: 'Scheduled', system: 'Nandi' }
 const capitalise = (s) => s.replace(/^./, c => c.toUpperCase())
 
