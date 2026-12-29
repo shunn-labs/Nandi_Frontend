@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { LOGS_WS } from '../lib/endpoints.js'
 
 // The target comes from the build mode like every other connection (endpoints.js): a dev build must never
@@ -17,30 +17,18 @@ const getToken = () => localStorage.getItem('user_token')
 /**
  * The brain's log socket (/ws/logs), open while the page is: it comes back by itself after a break.
  *
- * raw          the brain's printed lines are wanted too
- * onEntry(e)   a new or changed entry of the journal (lib/journal.js)
- * onLine(msg)  a printed line (always, from a brain without a journal)
+ * onEntry(e)   a new or changed entry of the journal, printed lines among them (lib/journal.js)
+ * onLine(msg)  a printed line of a brain without a journal
  * onOpen()     connected, also after a break: what came meanwhile has to be read again
  * → { connected, refused }   refused: this login may not read the logs
  */
-export default function useLogStream({ raw = false, onEntry, onLine, onOpen }) {
+export default function useLogStream({ onEntry, onLine, onOpen }) {
   const [connected, setConnected] = useState(false)
   const [refused, setRefused] = useState('')
   const wsRef = useRef(null)
-  const rawRef = useRef(raw)
   // Read through a ref: the socket's handlers are set up once.
   const on = useRef({})
   useEffect(() => { on.current = { onEntry, onLine, onOpen } })
-
-  const send = useCallback((frame) => {
-    const ws = wsRef.current
-    if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame))
-  }, [])
-  useEffect(() => {
-    if (rawRef.current === raw) return
-    rawRef.current = raw
-    send({ type: 'raw', on: raw })
-  }, [raw, send])
 
   useEffect(() => {
     let cancelled = false
@@ -59,7 +47,7 @@ export default function useLogStream({ raw = false, onEntry, onLine, onOpen }) {
         if (isStale()) return
         const token = getToken()
         if (!token) { ws.close(); return }             // signed out between connect() and onopen
-        ws.send(JSON.stringify({ type: 'auth', token, journal: true, raw: rawRef.current }))
+        ws.send(JSON.stringify({ type: 'auth', token, journal: true, lines: true }))
       }
       ws.onmessage = (event) => {
         if (isStale()) return

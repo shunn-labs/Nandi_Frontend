@@ -15,7 +15,7 @@ function classifyLog(msg) {
   return 'info'
 }
 
-export const clockTime = (d) => d.toLocaleTimeString('en-GB', { hour12: false })
+const clockTime = (d) => d.toLocaleTimeString('en-GB', { hour12: false })
 
 /** A line from the brain's log store as a row here; its time is the brain's, with the day when that is not today. */
 function storedRow(line, id) {
@@ -34,8 +34,7 @@ export const liveRow = (msg) => {
 }
 
 /**
- * The brain's printed lines, as a developer reads them: the Logs tab's "Raw" view. Newest on top
- * (lib/logOrder.js); "Earlier" brings what was printed before that from the brain's log store, 200 at a time.
+ * The Logs tab with a brain that has no journal: its printed lines. Newest on top (lib/logOrder.js); "Earlier" brings what was printed before that from the brain's log store, 200 at a time.
  *
  * lines   the live ones, oldest first (liveRow)
  */
