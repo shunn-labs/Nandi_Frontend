@@ -17,6 +17,9 @@
 //                something the card can't show (an Allow or a question, a plan,
 //                a picture, a file), which opens the app instead. X, Sleep,
 //                Close and Esc slide it away now and put Live to sleep.
+//    starting    the talk key while Live is off or still starting: the card is there
+//                at once ("Starting…"), says why after 10 s, and when Live can't
+//                start it stays 12 s with the reason
 //    closed      by the window manager: hidden until Live next wakes
 // ═══════════════════════════════════════════════════════════
 
@@ -26,6 +29,12 @@ export const CLOSE_DELAY_MS = 2500
 export const HOVER_HOLD_MS = 10000
 /** …but speaking or the mouse never keep it more than this after the delay. */
 export const MAX_HOLD_MS = 60000
+/** The talk key while Live starts: after this long the card says what it waits for… */
+export const SLOW_START_MS = 10000
+/** …it gives up after this… */
+export const START_LIMIT_MS = 30000
+/** …and a Live that could not start leaves its reason up this long. */
+export const FAILED_HOLD_MS = 12000
 /** The slide in and the slide away (LivePopup.css). */
 export const ENTER_MS = 320
 export const LEAVE_MS = 250
@@ -37,6 +46,8 @@ export function initialPopup() {
     leaving: false,    // it is sliding away
     awake: false,      // Live is awake, as last told
     sleptAt: 0,        // when Live fell asleep while the card was up (0: awake, or nothing to wait for)
+    startedAt: 0,      // the talk key is waiting for Live to start, since then (0: it isn't)
+    failedAt: 0,       // Live went off again while the key waited: it could not start
   }
 }
 
@@ -52,8 +63,10 @@ export function liveAwake(s) {
  *   'hide'   off the screen now (popup.hide)
  *   null     nothing
  * Events:
- *   { type: 'live', on, awake, front, now }   Live's state changed (front: the app's window is in front)
- *   { type: 'summon', front, now }            the talk key: Live is awake, or is being woken
+ *   { type: 'live', on, awake, front, now, failed }   Live's state changed (front: the app's window is in
+ *                                             front; failed: it is off with a reason)
+ *   { type: 'summon', front, now, starting }  the talk key: Live is awake, or is being woken; starting:
+ *                                             it was off, or is still starting
  *   { type: 'tick', now, speaking, hovering, hoverAt }   every moment the card is up
  *   { type: 'left' }                          the slide away is over
  *   { type: 'dismiss' }                       X, Sleep, Close, Esc
@@ -64,12 +77,15 @@ export function liveAwake(s) {
 export function popupStep(p, ev) {
   switch (ev && ev.type) {
     case 'live': {
+      if (!ev.on && ev.failed && p.startedAt && p.open) {        // the key waited for it and it could not start: the card says why
+        return [p.failedAt ? p : { ...p, awake: false, failedAt: ev.now }, null]
+      }
       if (!ev.on) {                                              // Live off: nothing to show
-        const next = { ...p, open: false, leaving: false, awake: false, sleptAt: 0 }
+        const next = { ...p, open: false, leaving: false, awake: false, sleptAt: 0, startedAt: 0, failedAt: 0 }
         return [next, p.open ? 'hide' : null]
       }
       if (ev.awake && !p.awake) {                                // woke
-        const next = { ...p, awake: true, sleptAt: 0 }
+        const next = { ...p, awake: true, sleptAt: 0, startedAt: 0, failedAt: 0 }
         if (p.open && !p.leaving) return [next, null]            // up already: it stays
         if (!p.open && ev.front) return [next, null]             // the app is in front: its own Live panel shows it
         return [{ ...next, open: true, leaving: false }, 'show']
@@ -79,10 +95,15 @@ export function popupStep(p, ev) {
     }
     case 'summon': {
       if (ev.front) return [p, null]
+      if (ev.starting) return [{ ...p, open: true, leaving: false, sleptAt: 0, startedAt: ev.now, failedAt: 0 }, 'show']
       // Not awake yet (the key is waking it): if it doesn't wake, the card goes as after a sleep.
-      return [{ ...p, open: true, leaving: false, sleptAt: p.awake ? 0 : ev.now }, 'show']
+      return [{ ...p, open: true, leaving: false, sleptAt: p.awake ? 0 : ev.now, startedAt: 0, failedAt: 0 }, 'show']
     }
     case 'tick': {
+      if (p.open && !p.leaving && p.startedAt) {
+        const over = p.failedAt ? ev.now - p.failedAt >= FAILED_HOLD_MS && !ev.hovering : ev.now - p.startedAt >= START_LIMIT_MS + FAILED_HOLD_MS
+        return over ? [{ ...p, leaving: true, startedAt: 0, failedAt: 0 }, 'leave'] : [p, null]
+      }
       if (!p.open || p.leaving || p.awake || !p.sleptAt) return [p, null]
       const since = ev.now - p.sleptAt
       if (since < CLOSE_DELAY_MS) return [p, null]
@@ -94,14 +115,32 @@ export function popupStep(p, ev) {
     case 'left':
       return p.open && p.leaving ? [{ ...p, open: false, leaving: false, sleptAt: 0 }, 'hide'] : [p, null]
     case 'dismiss':
-      return p.open && !p.leaving ? [{ ...p, leaving: true }, 'leave'] : [p, null]
+      return p.open && !p.leaving ? [{ ...p, leaving: true, startedAt: 0, failedAt: 0 }, 'leave'] : [p, null]
     case 'away':
-      return p.open ? [{ ...p, open: false, leaving: false, sleptAt: 0 }, 'hide'] : [p, null]
+      return p.open ? [{ ...p, open: false, leaving: false, sleptAt: 0, startedAt: 0, failedAt: 0 }, 'hide'] : [p, null]
     case 'closed':
-      return p.open ? [{ ...p, open: false, leaving: false, sleptAt: 0 }, null] : [p, null]
+      return p.open ? [{ ...p, open: false, leaving: false, sleptAt: 0, startedAt: 0, failedAt: 0 }, null] : [p, null]
     default:
       return [p, null]
   }
+}
+
+/**
+ * What the card says while the talk key waits for Live, or null (it isn't waiting): → { badge, light, status, hint }.
+ *   s        Live's state
+ *   waited   how long the key has been waiting, ms
+ *   failed   Live went off again: it could not start
+ *   online   the browser has a network
+ */
+export function startingCard(s, { waited = 0, failed = false, online = true } = {}) {
+  const why = s && typeof s.error === 'string' ? s.error.trim() : ''
+  if (failed) return { badge: 'off', light: 'asleep', status: 'Live could not start', hint: why || 'Press Ctrl+Alt+N to try again.' }
+  const base = { badge: 'starting', light: 'connecting', status: 'Starting…', hint: 'One moment, then speak.' }
+  if (waited < SLOW_START_MS) return base
+  const reason = !online ? 'No internet connection.'
+    : s && s.on && s.conn === 'open' ? 'Waiting for the microphone.'
+      : 'Waiting for the voice server.'
+  return { ...base, status: waited < START_LIMIT_MS ? 'Still starting…' : 'Live did not start', hint: reason }
 }
 
 /** The badge: off, starting, asleep, "PC agent" (that mode is on: spec L-024), or Live's mode (talking, dictation, busy; idle shows as "awake"). */
