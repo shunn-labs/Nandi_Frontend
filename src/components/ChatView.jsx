@@ -70,6 +70,7 @@ import {
   isOpenPrompt, cardLabel, needsPanel, firstSentence, splitSpeak, aboutCards, letGo,
 } from '../lib/messages.js'
 import { stripEmotionTag } from '../lib/emotionTag.js'
+import { roman } from '../lib/roman.js'
 import { micStreamId, publishMic } from '../lib/audioStreams.js'
 import { getClientId, getDeviceName } from '../lib/clientId.js'
 import { API_BASE, CHAT_WS } from '../lib/endpoints.js'
@@ -666,7 +667,7 @@ export default function ChatView({ onLogout }) {
           })
           if (got?.used) {
             setMessages(prev => [...prev, { role: 'user', text: got.text, ts: Date.now(), voice: true },
-              { role: 'ai', id: `answer-${requestId}`, text: line, ts: Date.now(), fromServer: true, errors: [], spoken: line }])
+              { role: 'ai', id: `answer-${requestId}`, text: roman(line), ts: Date.now(), fromServer: true, errors: [], spoken: line }])
             setCaption({ key: Date.now(), echo: got.text, text: line, short: true })
           }
           return
@@ -725,7 +726,9 @@ export default function ChatView({ onLogout }) {
       // A reply may open with an emotion tag ("[calm] ") meant for the speech
       // voice. It is never shown; speak() turns it into the voice's emotion.
       const spoken = speech || display
-      const text = stripEmotionTag(display).trim() || speech
+      // A line that was only said shows in English letters; a screen part is as the brain wrote it.
+      const shown = stripEmotionTag(display).trim()
+      const text = !shown || shown === speech ? roman(speech) : shown
       if (!data.type && !text && !data.error) return
 
       clearReplyTimer(requestId)

@@ -31,6 +31,8 @@
 //  components/WorkStack.jsx draws the cards.
 // ═══════════════════════════════════════════════════════════
 
+import { roman } from './roman.js'
+
 // How long a finished card stays on the screen (the owner's parameters: about ten seconds, longer
 // after a failure so the reason can be read). The Nandi box has its own time (lib/talkBox.js).
 export const FOLD_OK_MS = 10000         // a card that went well folds this long after it ended
@@ -85,7 +87,9 @@ function cardOf(f, prev, now, quiet) {
     seq: num(f.seq) ?? 0,
     state,
     status: state === 'done' ? (asText(f.status) || 'error') : '',
-    title: asText(f.title).slice(0, TITLE_MAX) || 'Working',
+    title: roman(asText(f.title).slice(0, TITLE_MAX)) || 'Working',
+    // What he said himself, when the title is Live's English for it.
+    words: roman(asText(f.words).slice(0, TITLE_MAX)),
     source: SOURCES.has(f.source) ? f.source : 'chat',
     device: asText(f.device),
     startedAt: num(f.started_at) ?? now,

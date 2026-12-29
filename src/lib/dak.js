@@ -25,6 +25,7 @@
 //  bringing back the brain does itself; the board then loads again.
 // ═══════════════════════════════════════════════════════════
 
+import { roman } from './roman.js'
 import { isReport } from './report.js'
 
 const LEVELS = new Set(['info', 'success', 'warning', 'error'])
@@ -55,11 +56,11 @@ export function dakItem(raw) {
     .filter(f => f && typeof f === 'object' && f.file_id)
     .map(f => ({ id: text(f.file_id, 80), name: text(f.name, 200), mime: text(f.mime, 100), size: Number(f.size) || 0 }))
   const a = raw.action && typeof raw.action === 'object' ? raw.action : null
-  const action = a && text(a.then).trim() ? { say: text(a.say, 300).trim(), then: text(a.then, 1000).trim() } : null
+  const action = a && text(a.then).trim() ? { say: roman(text(a.say, 300).trim()), then: text(a.then, 1000).trim() } : null
   return {
     id,
     kind: KINDS.has(raw.kind) ? raw.kind : 'note',
-    title: text(raw.title, 300).trim() || 'Untitled',
+    title: roman(text(raw.title, 300).trim()) || 'Untitled',
     body: text(raw.body),
     level: LEVELS.has(raw.level) ? raw.level : 'info',
     source: text(raw.source, 40),
@@ -76,7 +77,7 @@ export function dakFromState(s, f) {
   if (!f || typeof f !== 'object') return s
   const n = Math.max(0, Math.trunc(Number(f.unseen) || 0))
   const l = f.latest && typeof f.latest === 'object' && f.latest.id
-    ? { id: text(f.latest.id, 80), title: text(f.latest.title, 300), kind: text(f.latest.kind, 20), level: text(f.latest.level, 20) }
+    ? { id: text(f.latest.id, 80), title: roman(text(f.latest.title, 300)), kind: text(f.latest.kind, 20), level: text(f.latest.level, 20) }
     : null
   return { ...s, unseen: n, latest: n ? l : null }
 }
