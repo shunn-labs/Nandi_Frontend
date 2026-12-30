@@ -1916,7 +1916,7 @@ export default function ChatView({ onLogout }) {
             <p className="voice__hint" ref={hintRef}>
               {/* With Live on the globe is Live's switch (its colour: green awake, deep blue asleep). */}
               {liveUi.on && liveUi.listening
-                ? (liveUi.asleep ? (liveUi.inCall ? <>Quiet while you are on a call · “Hey Nandi” or a tap on the globe still wakes Live</>
+                ? (liveUi.asleep ? (liveUi.inCall ? <>Quiet while you are on a call · tap the globe to wake Nandi</>
                   : <>Say “Hey Nandi”, or tap the globe, to wake Live</>)
                   : liveUi.pcMode ? <>PC agent is on · every sentence is a command for your PC</>
                     : <>Live is listening · tap the globe to put it to sleep</>)

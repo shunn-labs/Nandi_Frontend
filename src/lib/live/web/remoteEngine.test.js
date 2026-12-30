@@ -338,6 +338,27 @@ test('it slept: it is back asleep, and "hey Nandi" works again', async () => {
   assert.equal(r.server.json('wake_word').length, 1)
 })
 
+test('on a call "hey Nandi" is not listened for and nothing leaves the PC (spec L-036); a tap wakes, and the word works after it', async () => {
+  const r = rig()
+  await r.start()
+  const said = r.engine.callState('on')
+  r.server.ws.recv({ t: 'result', id: r.server.json('call').at(-1).id, value: true })
+  await said
+  r.wakes[0].armed = true
+  await r.frames(0.6, true)
+  await r.frames(0.2)
+  assert.deepEqual([r.server.json('wake_word').length, r.server.audio.length], [0, 0])
+  r.engine.wake('tap').catch(() => {})
+  await settle()
+  assert.deepEqual(calls(r).at(-1), ['wake', 'tap'])
+  r.engine.callState('').catch(() => {})
+  await settle()
+  await r.frames(0.6, true)
+  await r.frames(0.1)
+  assert.equal(r.server.json('wake_word').length, 1)
+  assert.equal(r.server.audio[0].byteLength < 200 * 160 * 2, true, 'without a word of the call')
+})
+
 test('a drop during a call: the call is told first; the wake that is owed waits for its end', async () => {
   const r = rig()
   await r.start()

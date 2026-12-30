@@ -579,13 +579,20 @@ export class RemoteEngine {
     this.send(m)
   }
 
+  /** The wake word starts fresh: nothing it has heard so far counts, and none of it is sent at a wake. */
+  forgetWord() {
+    const s = this.s
+    if (!s) return
+    s.ring.length = 0
+    try { if (s.wake && s.wake.reset) s.wake.reset() } catch (e) { this.onError(e) }
+  }
+
   /** Awake: every frame goes to the server. Asleep: frames stay here, for the wake word. */
   stream(s, on) {
     if (on === s.streaming) return
     s.streaming = on
     if (!on) {
-      s.ring.length = 0
-      try { if (s.wake && s.wake.reset) s.wake.reset() } catch (e) { this.onError(e) }
+      this.forgetWord()
       this.recent().then((r) => { s.recent = r }).catch(() => {})       // fresh for the next wake
     }
   }
@@ -603,7 +610,7 @@ export class RemoteEngine {
       if (s.ring.length > keep) s.ring.shift()
       let score = null
       try {
-        score = s.wake ? s.wake.feed(f) : null
+        score = s.wake && this.callIs !== 'on' ? s.wake.feed(f) : null       // on a call only a touch wakes her (spec L-036)
       } catch (e) {
         this.onError(e)
       }
@@ -728,6 +735,7 @@ export class RemoteEngine {
    * it if it was. A voice server that does not know this yet refuses it: nothing changes there.
    */
   async callState(state) {
+    if (state !== this.callIs) this.forgetWord()               // nothing said before or in the call counts as "hey Nandi" after it
     this.callIs = state
     if (!this.on) return false
     try {
