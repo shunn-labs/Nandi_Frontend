@@ -1,7 +1,8 @@
 // Spec L-016 (pack v13), Dak: the brain offers what waits in the owner's Dak to ONE awake Live. Nandi says
 // the brain's line at his next quiet moment; a short yes shows it (the page opens his Dak, Nandi says up to
 // 3 headlines), no or silence leaves it for later, an item's proposal is asked last and his yes makes its
-// command a task. The rig of conductor.test.js, in brain mode.
+// command a task. Spec L-032 (pack v26): "read it to me" is a yes too, a line with another wish in it is not.
+// The rig of conductor.test.js, in brain mode.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { LiveMode } from './conductor.js'
@@ -66,6 +67,50 @@ test('"show me" and "dikhao" alone are a yes too; more items are counted', () =>
   await s.advanceUntilIdle()
   assert.deepEqual(m.outcomes(), ['shown'])
   assert.equal(last(m.voice.said), `Time for the gym. The nightly backup finished. ${d.more.en.replace('{n}', '4')}`)
+}))
+
+test('spec L-032: the many ways to say yes, and no, to an offer; a line with a wish of its own is no answer', () => runTest(async (s) => {
+  const m = rig(s, new Clock())
+  const read = (text, phase = 'asked') => {
+    m.c.dak = { phase }
+    const yn = m.c.rules.wordCount(text) > d.answerMaxWords ? null : m.c.dakYesNo(text)
+    m.c.dak = null
+    return yn
+  }
+  for (const text of ['Yes.', 'Yeah.', 'Yeah, tell me.', 'Open it.', 'Read it to me.', 'Okay, read it out.', 'Tell me more about it.', "Let's hear it.", "What is it?", "What's it about?",
+    'I would like to hear it.', 'Go ahead.', 'Sure, go for it.', 'Show me the details.', 'haan zara dikhao', 'khol do', 'padh ke sunao', 'Yes please bhai', 'ठीक है, सुनाओ।', 'हाँ, पढ़ दो।', 'मुझे पूरी बात बताओ।',
+    'खोल दो इसको।', 'क्या है?', 'Nandi, open it now, please.']) assert.equal(read(text), true, text)
+  for (const text of ['No.', 'Nahi.', 'Not now.', 'No, leave it.', "I'm busy.", 'baad mein dekhte hain', 'रहने दो।', 'नहीं, अभी नहीं।', 'Of course not.', 'No thanks, some other time.']) {
+    assert.equal(read(text), false, text)
+  }
+  for (const text of ['Yes, turn off the light.', 'haan light band karo', 'Open YouTube.', 'Time batao.', 'gaana sunao', 'Tell me a joke.', 'Show me the front door camera.', 'No, call Rahul about the pump.',
+    'Remind me later to call Rahul.', 'No, you can sleep now.', 'Yes, and then you can sleep.', 'The weather is nice.', 'hmm']) assert.equal(read(text), null, text)
+  for (const [text, want] of [['Yes.', true], ['Go ahead.', true], ['kar do', true], ['ठीक है।', true], ['Tell me more.', null], ['Read it.', null], ['No.', false], ['Not now.', false]]) {
+    assert.equal(read(text, 'action'), want, `to an item's own question: ${text}`)
+  }
+}))
+
+test('spec L-032: "read it to me" shows it; "No, you can sleep now" puts it off and she sleeps', () => runTest(async (s) => {
+  const m = rig(s, new Clock(), verdictMap([['No, you can sleep now.', v({ to_nandi: true, kind: 'sleep' })]]))
+  await asked(s, m)
+  await m.c.handle(heard('Read it to me.'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.outcomes(), ['shown'])
+  assert.equal(m.judge.calls.length, 0, 'no model call')
+  await asked(s, m, offer({ offer_id: 'dak-2' }))
+  await m.c.handle(heard('No, you can sleep now.'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.outcomes(), ['shown', 'later'])
+  assert.equal(m.judge.calls.length, 1, 'his line went on to the judge')
+}))
+
+test('spec L-032: a Hindi offer counts the rest in Hindi; a sentence of an item may have 300 letters', () => runTest(async (s) => {
+  const m = rig(s, new Clock())
+  const long = `Mecwin ${'सबसे अच्छा '.repeat(24)}निकला।`
+  await asked(s, m, offer({ text: 'Pump वाला comparison हो गया, और तीन चीज़ें भी आई हैं। सुनाऊँ?', lang: 'hi', more: 2, headlines: [{ id: 'a', text: long }] }))
+  await m.c.handle(heard('हाँ, सुनाओ'))
+  await s.advanceUntilIdle()
+  assert.equal(last(m.voice.said), `${long} ${d.more.hi.replace('{n}', '2')}`)
 }))
 
 test('not while he talks, while Nandi thinks or while a result waits: after his pause', () => runTest(async (s) => {

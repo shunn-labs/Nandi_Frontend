@@ -5,8 +5,8 @@
 //  camera on… (thinks) …my tab" came as two lines, and the first was acted on
 //  as it was. This sits between the ears and the conductor:
 //
-//    unfinished   the line ends in "…", "-" or ",", or in a word nobody stops at
-//                 ("and", "but", "और", "कि", "uh": pack words.unfinished_last), or, with no
+//    unfinished   the line ends in "…", "-" or ",", or in a word or words nobody stops at ("and", "but",
+//                 "और", "कि", "uh", "and after that", "और उसके बाद": pack words.unfinished_last), or, with no
 //                 full stop after it, in "to", "with", "my" (words.unfinished_open)
 //      → it waits, at most timing.join_wait_s of quiet, longer while he is talking
 //    he goes on   → one line: both texts, both recordings, the times of the whole
@@ -28,15 +28,18 @@ export const MAX_JOINED_WORDS = 60
 /** However long he talks on, a waiting line goes through after this. */
 export const MAX_WAIT_S = 15
 
-/** The marks a cut sentence ends in, taken off before the rest is put behind it (a comma stays). */
-const CUT = /[\s]*(?:\.{2,}|…|[-–—])[\s"'”’]*$/
+/** The marks a cut sentence ends in, also a full stop put there too early, taken off before the rest is put behind it (a comma stays). */
+const CUT = /[\s]*(?:[.।॥]+|…|[-–—])[\s"'”’]*$/
 const ENDS_CUT = /(?:\.{2,}|…|[-–—,])["'”’]*$/
 const LAST = /([^\s.,!?;:।॥…"'”’“‘\-–—]+)([.,!?;:।॥…"'”’\s\-–—]*)$/
 
 /** The end mark of a finished question or exclamation ("Who are you talking to?"). */
 const ASKED = /[?!]/
 
-/** Does this text stop in the middle of a sentence? words: { unfinishedLast: Set, unfinishedOpen: Set }. */
+/**
+ * Does this text stop in the middle of a sentence? words: { unfinishedLast: Set, unfinishedOpen: Set }; the first may
+ * also hold up to three words together: "then" alone may end a sentence ("ठीक है फिर।"), "and then" does not.
+ */
 export function unfinished(text, words) {
   const t = String(text ?? '').trim()
   if (t === '') return false
@@ -44,7 +47,9 @@ export function unfinished(text, words) {
   const m = LAST.exec(t)
   if (m == null || ASKED.test(m[2])) return false
   const last = m[1].toLowerCase()
-  return words.unfinishedLast.has(last) || (words.unfinishedOpen.has(last) && m[2].trim() === '')
+  const said = LiveRules.words(t)
+  return words.unfinishedLast.has(last) || (words.unfinishedOpen.has(last) && m[2].trim() === '') ||
+    [2, 3].some(n => said.length >= n && words.unfinishedLast.has(said.slice(-n).join(' ')))     // "and after that" (spec L-033)
 }
 
 /** "Open the camera on…" + "my tab." → "Open the camera on my tab." */

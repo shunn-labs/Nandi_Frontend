@@ -75,9 +75,9 @@
 //
 //  Dak (spec L-016, pack v13): the brain keeps what it has for the owner in his Dak (results, reminders,
 //  a reply he never heard, Bhringi's events) and offers it to ONE awake Live (offer(o), from the page). At his
-//  next quiet moment (as for a report) Nandi says the brain's line ("I have something for you from the
-//  backend. Shall I show you?"); his short answer within dak_answer_s:
-//    yes ("haan", "dikhao") → 'shown' (the page opens his Dak) and up to 3 headlines, "and N more";
+//  next quiet moment (as for a report) Nandi says the brain's line, which says what came in ("The pump comparison
+//  is done, the Mecwin looks best. Want to hear it?"); his short answer within dak_answer_s:
+//    yes ("haan", "read it to me", spec L-032) → 'shown' (the page opens his Dak) and up to 3 headlines, "and N more";
 //      an item that proposes something ("Shall I open the report on your PC?") is asked last, and his
 //      yes (his own voice) makes its command a task, as if he had said it
 //    no / "later" → 'later' and a short "it's in your Dak"; silence, or he goes on to something else →
@@ -1784,7 +1784,7 @@ export class Conductor {
   // ── Dak (spec L-016) ────────────────────────────────────────────────
   /**
    * The brain's Dak offer (a dak_offer frame, from the page): said at his next quiet moment, then his answer.
-   * o = { offer_id, text, headlines: [{ id, text, then }], more, wait_s }. → false when this Live cannot take
+   * o = { offer_id, text, lang, headlines: [{ id, text, then }], more, wait_s }. → false when this Live cannot take
    * it (an older pack, asleep, awake only for a card, nothing to say): the page answers "no_answer" at once, and
    * the brain offers it at the next wake. A newer offer replaces one still open.
    */
@@ -1796,12 +1796,12 @@ export class Conductor {
     this.closeOffer()
     const headlines = (Array.isArray(o.headlines) ? o.headlines : []).slice(0, 3)
       .filter(h => h != null && typeof h === 'object')
-      .map(h => ({ id: String(h.id ?? ''), text: String(h.text ?? '').trim().slice(0, 200), then: String(h.then ?? '').trim().slice(0, 1000) }))
+      .map(h => ({ id: String(h.id ?? ''), text: String(h.text ?? '').trim().slice(0, 300), then: String(h.then ?? '').trim().slice(0, 1000) }))
       .filter(h => h.text)
     const more = Math.max(0, Math.trunc(Number(o.more) || 0))
     const asked = Number(o.wait_s)
     const wait = asked > 0 ? Math.min(asked, this.dakPack.waitS) : this.dakPack.waitS
-    this.dak = { id, text, headlines, more, until: this.clock() + wait, phase: 'waiting', at: 0, action: null }
+    this.dak = { id, text, lang: String(o.lang ?? ''), headlines, more, until: this.clock() + wait, phase: 'waiting', at: 0, action: null }
     return true
   }
 
@@ -1851,12 +1851,19 @@ export class Conductor {
     return undefined
   }
 
-  /** "yes" / "dikhao" → true, "no" / "later" → false, anything else → null. */
+  /**
+   * "yes" / "dikhao" / "read it to me" → true, "no" / "later" → false, anything else → null. With other words in it the
+   * line is his own (spec L-032): a yes may have one beside it, a no two, "open it" none ("open YouTube"); so is "no, you
+   * can sleep now". An item's own question ("Shall I pay it?") takes a yes, never a "tell me".
+   */
   dakYesNo(text) {
-    if (this.rules.hasPhrase(text, this.dakPack.later)) return false
+    if (this.rules.thenSleeps(text)) return null
+    const p = this.dakPack
+    const own = this.rules.beyond(text, [...p.later, ...p.yes, ...p.show], p.beside).length
     const yn = this.rules.yesNo(text)
-    if (yn == null && this.rules.hasPhrase(text, this.dakPack.yes)) return true
-    return yn
+    if (yn === false || this.rules.hasPhrase(text, p.later)) return own > 2 ? null : false
+    if (yn === true || this.rules.hasPhrase(text, p.yes)) return own > 1 ? null : true
+    return this.dak.phase === 'asked' && own === 0 && this.rules.hasPhrase(text, p.show) ? true : null
   }
 
   /**
@@ -1910,7 +1917,7 @@ export class Conductor {
     const action = d.headlines.find(h => h.then) ?? null
     const left = d.more + d.headlines.filter(h => h.then && h !== action).length
     const parts = d.headlines.filter(h => !h.then).map(h => sentence(h.text))
-    if (left > 0) parts.push(this.dakPack.more.en.split('{n}').join(String(left)))
+    if (left > 0) parts.push((this.dakPack.more[d.lang] ?? this.dakPack.more.en).split('{n}').join(String(left)))
     if (action != null) parts.push(sentence(action.text))
     this.dak = action != null ? { ...d, phase: 'action', action, at: this.clock() } : null
     if (parts.length) this.say(parts.join(' '))

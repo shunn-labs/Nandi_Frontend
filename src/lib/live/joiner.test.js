@@ -22,11 +22,23 @@ test('which lines stop in the middle', () => {
   }
 })
 
+test('"and after that" is not the end of a sentence, "after that" may be (spec L-033)', () => {
+  for (const t of ['Okay, इसको बंद कर दो और उसके बाद।', 'इसको बंद कर दो, और फिर।', 'Turn it off and then.', 'Turn it off. And after that.',
+    'Clear the screen, after then', 'पहले light, फिर उसके बाद।', 'और उसके बाद।']) {
+    assert.ok(cut(t), t)
+  }
+  for (const t of ['ठीक है फिर।', 'Check करो तो।', 'Do it after that.', 'उसको बंद कर दो उसके बाद।', 'और उसके बाद?', 'And then?', 'I will do it then.',
+    'थोड़ी देर बाद।', 'मैं देखूँगा बाद में।']) {
+    assert.ok(!cut(t), t)
+  }
+})
+
 test('two halves as one text', () => {
   assert.equal(joinText('Open the camera on...', 'my tab.'), 'Open the camera on my tab.')
   assert.equal(joinText('मैं बोल रहा हूँ मेरे-', 'screen को clear कर दो।'), 'मैं बोल रहा हूँ मेरे screen को clear कर दो।')
   assert.equal(joinText('Okay, then,', 'close it.'), 'Okay, then, close it.')
   assert.equal(joinText('…', 'close it.'), 'close it.')
+  assert.equal(joinText('Turn on the light, and.', 'the fan.'), 'Turn on the light, and the fan.')
 })
 
 test('two recordings as one, at most 15 s', () => {
@@ -63,6 +75,12 @@ test('he goes on: one line, with the times, the sound and the doubts of both', (
   const [l] = r.out
   assert.deepEqual([l.text, l.started, l.ended, l.pieces, l.sure, l.unclear, l.db], ['Open the camera on my tab.', 100, 104, 2, -0.9, ['tab'], -42])
   assert.deepEqual([l.audio.length, l.raw.length], [32000, 32000])
+})
+
+test('what comes "after that" is one line with what was before (spec L-033)', () => {
+  const r = rig()
+  assert.deepEqual(r.say('Okay, इसको बंद कर दो और उसके बाद।', 100, 102, { lang: 'hi' }), [])
+  assert.deepEqual(r.say('तुम सो सकते हो।', 103, 104, { lang: 'hi' }), ['Okay, इसको बंद कर दो और उसके बाद तुम सो सकते हो।'])
 })
 
 test('three pieces, and a mixed language', () => {

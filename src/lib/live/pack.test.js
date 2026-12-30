@@ -245,12 +245,15 @@ test('pack_v9_reports_are_short_batched_and_skip_what_is_still_open', () => {
 test('pack_v13_dak_offers', () => {
   assert.ok(pack.version >= 13)
   const d = pack.brain.dak                                         // spec L-016: the brain's offers of his Dak
-  assert.deepEqual([d.answerS, d.waitS, d.answerMaxWords], [10, 60, 6])
-  assert.ok(d.yes.includes('dikhao') && d.yes.includes('show me'))
+  assert.deepEqual([d.answerS, d.waitS, d.answerMaxWords], [10, 60, 8])
+  assert.ok(d.yes.includes('go ahead') && d.show.includes('dikhao') && d.beside.has('me'), 'spec L-032: yes, show it, and the words beside')
   assert.ok(d.later.includes('later') && d.later.includes('baad mein'))
   assert.equal(d.more.en, 'And {n} more in your Dak.')
   assert.ok(pack.clips.dak_later.some(t => /[\u0900-\u097F]/.test(t)) && pack.clips.dak_later.some(t => /^[\x20-\x7E]+$/.test(t)), 'English and Hindi')
   const old = JSON.parse(packText)
+  delete old.brain.dak.show
+  delete old.brain.dak.beside
+  assert.deepEqual([parsePack(old).brain.dak.show, parsePack(old).brain.dak.beside.size], [[], 0], 'pack v25: the yes words alone')
   delete old.brain.dak
   assert.equal(parsePack(old).brain.dak, null, 'an older pack: no offers')
   const broken = JSON.parse(packText)
