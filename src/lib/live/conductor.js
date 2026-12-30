@@ -1073,7 +1073,7 @@ export class Conductor {
         this.openTalk()
         return this.done(rec, 'nandi', NOTHING_DONE, 'judge')
       }
-      v = new Verdict('nandi', v.kind === 'question' ? 'question' : 'quick_command', v.confidence, '', judgedText, v.lang, v.ms, v.tokens,
+      v = new Verdict('nandi', v.kind === 'question' ? 'question' : 'quick_command', v.confidence, '', judgedText, v.lang, v.ms, v.tokens, false,
         this.rules.isRisky(judgedText) ? 'high' : v.risk)
     }
     // spec L-028: not surely his voice, or hardly readable: harmless things are done, for the rest he says it once more

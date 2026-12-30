@@ -6,7 +6,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Learned } from './learned.js'
-import { HeardLine } from './types.js'
+import { HeardLine, Verdict } from './types.js'
 import { Clock, brainMode, lines, makeConductor, runTest, said, v, verdictMap } from './test/testRig.js'
 
 const last = xs => xs[xs.length - 1]
@@ -170,4 +170,20 @@ test('a line for her that the judge had neither work nor an answer for goes to t
   const m = make(s, {}, [[ASK, v('nandi', 'question', 0.9)]])
   await m.hear(ASK)
   assert.deepEqual([m.tl.tasks[0].kind, m.tl.tasks[0].words], ['question', ASK])
+}))
+
+test('… and she stays awake after it: how risky it is goes with the command, not into "and then sleep"', () => runTest(async (s) => {
+  const clock = new Clock()
+  const words = 'turn on the front camera of my phone'
+  const m = makeConductor(s, clock, () => new Verdict('nandi', 'quick_command', 0.9, '', '', 'en', 0, {}, false, 'low'))
+  const slept = []
+  m.c.sleeper = async (why) => { slept.push(why) }
+  const b = brainMode(s, m, clock)
+  await m.c.handle(said(`Nandi, ${words}`, clock.t))
+  await s.advanceUntilIdle()
+  assert.equal(b.tl.tasks.length, 1)
+  assert.equal(b.tl.tasks[0].readyAt, clock.t, 'nothing risky: at once')
+  b.tl.finish(b.tl.tasks[0], 'done', { answer: 'Here it is.' })
+  for (let i = 0; i < 12; i++) { clock.advance(1); m.c.tick(); await s.advanceUntilIdle() }
+  assert.deepEqual(slept, [])
 }))
