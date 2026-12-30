@@ -25,7 +25,7 @@ Android app's Kotlin core (`core/live/`, itself a port of the agent's Python,
 | `reporter.js` | one spoken report at your pause (Reporter / report.py) |
 | `screenLine.js` | may this line be about the cards on his screen? (spec L-025): the pack's `screen` words, no decision. The rest is in `conductor.js` (`aboutScreen`, `askDoor`, `screenDone`: the brain does it at once, the line is finished with a sound) and `tasks.js` (`screen`, `onScreen`: a task that turned out to be one gets no report and no answer card); the word rules and the small AI are in the brain (`manager/client_control/`) |
 | `pcMode.js` | the PC agent mode (spec L-024): is it on, and the fixed words that switch it. The rest is in `conductor.js` (the mode's own block: no judge, a sound for an answer), `tasks.js` (`pc`, `onPc`: what became of a sentence; each step goes to the screen as a `pc_line` event with the brain's short line, spec L-027) and `brainLink.js` (`pc_prepare`, `pc` in the frames); the small AI and its PC buttons are in the brain (`claude_engine/pcmode.py`) |
-| `sleeper.js` | asleep / awake: the order of things at a wake and at a sleep, the wake log (Sleeper / sleep.py) |
+| `sleeper.js` | asleep / awake: the order of things at a wake and at a sleep, the wake log (Sleeper / sleep.py); a call on this device (`call()`, spec L-034): quiet while it rings, asleep while he talks, awake again after it if she was |
 | `asleepEars.js` | asleep: the mic feeds only the wake word, keeps 6 s, hands Live the 2 s before "hey Nandi" (AsleepEars / asleep.py) |
 | `chimes.js` | the wake and sleep chimes, and the PC agent's three sounds, made in code (LiveChimes / chime.py) |
 | `brainLink.js` | `/ws/chat`, one kept connection while awake; tasks, notes and the voice door's `control` frames (BrainLink, ChatProtocol), also for the cards on the screen when the brain offers "screen" (spec L-025); several tasks share the connection, each frame sorted to its task by `request_id` (spec L-021) |
@@ -111,7 +111,8 @@ sends, so each one can go straight into `liveReduce` in `../live.js`:
 | kind | data |
 |---|---|
 | `state` | `{ mode, speaking, command, draft, asleep }` |
-| `sleep` | `{ asleep, reason, score?, wakes? }`: Live fell asleep (reason start / rule / asked / then / idle / card / tap …) or woke (word / tap / shortcut …) |
+| `sleep` | `{ asleep, reason, score?, wakes? }`: Live fell asleep (reason start / rule / asked / then / idle / card / call / tap …) or woke (word / tap / shortcut / call …) |
+| `call` | `{ state }`, state = ringing / on / '' (over): a call on this device (spec L-034; `engine.callState`), also in `hello_ok.call` |
 | `partial` | `{ text }` |
 | `said` | `{ text, how }`, how = voice / clip / error |
 | `line` | `{ id, text, lang, mode, stt_ms, to, what, source, conf?, llm_ms?, tokens?, say?, command?, risk?, quick?, effort?, db?, gain?, sure?, unclear?, pieces?, unsure?, garbled?, load? }` (from `db` on: how it was heard, spec L-028); `to: "echo"` clears the partial; `quick` names the quick action that went to the brain ('' = none, spec L-020 and L-022); `effort` is the judge's level for a command, quick / auto / deep (spec L-021) |

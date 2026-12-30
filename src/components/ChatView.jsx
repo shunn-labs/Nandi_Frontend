@@ -357,7 +357,7 @@ export default function ChatView({ onLogout }) {
       },
     })
   }
-  const [liveUi, setLiveUi] = useState({ on: false, listening: false, asleep: false, tap: false, speaking: false, hearing: false, door: false, pcMode: false, error: '' })
+  const [liveUi, setLiveUi] = useState({ on: false, listening: false, asleep: false, inCall: false, tap: false, speaking: false, hearing: false, door: false, pcMode: false, error: '' })
   // Everything Live heard and said, for the console's Transcript (the screen shows two lines).
   const [liveLog, setLiveLog] = useState(initialLiveLog)
   // Live's tasks (his words and her answer, by the brain's request id): the transcript's turns (lib/turns.js).
@@ -397,7 +397,8 @@ export default function ChatView({ onLogout }) {
       const listening = st.on && st.conn === 'open' && st.listening
       // The brain hears whether Live is awake here (spec L-016: it offers his Dak to an awake Live), and
       // that Live can ask about a card here, asleep too: it wakes for it (spec L-017).
-      setPresence({ voice: liveVoice(st), live_asks: liveVoice(st) !== 'off' })
+      // Not while he is on a call here (spec L-034): she says nothing then.
+      setPresence({ voice: liveVoice(st), live_asks: liveVoice(st) !== 'off' && !st.call })
       // Live went off before an offer it took was answered (Live on the voice server may not say so).
       if (!st.on && dakOfferRef.current) {
         sendDisplay({ type: 'dak_offer_result', offer_id: dakOfferRef.current, outcome: 'no_answer' })
@@ -414,11 +415,11 @@ export default function ChatView({ onLogout }) {
       }
       // door: Live hands his spoken answers to the brain's open cards (a brain with "control").
       // hearing: he is speaking to an awake Live right now (its partial words): it keeps the Nandi box up.
-      const next = { on: st.on, listening, asleep: listening && !!st.asleep, tap: st.on && !!st.tap,
+      const next = { on: st.on, listening, asleep: listening && !!st.asleep, inCall: listening && st.call === 'on', tap: st.on && !!st.tap,
         speaking: st.on && !!st.speaking, hearing: listening && !st.asleep && !!asText(st.partial).trim(),
         door: listening && !!st.door, pcMode: listening && !!st.pcMode, error: st.on ? '' : asText(st.error) }
       setLiveUi(prev => (prev.on === next.on && prev.listening === next.listening && prev.asleep === next.asleep
-        && prev.tap === next.tap && prev.speaking === next.speaking && prev.hearing === next.hearing
+        && prev.inCall === next.inCall && prev.tap === next.tap && prev.speaking === next.speaking && prev.hearing === next.hearing
         && prev.door === next.door && prev.pcMode === next.pcMode && prev.error === next.error ? prev : next))
       if (st.on) setLiveLog(log => liveLogStep(log, st))
       if (Array.isArray(st.tasks)) setLiveTasks(prev => (prev === st.tasks ? prev : st.tasks))
@@ -1905,7 +1906,8 @@ export default function ChatView({ onLogout }) {
             <p className="voice__hint" ref={hintRef}>
               {/* With Live on the globe is Live's switch (its colour: green awake, deep blue asleep). */}
               {liveUi.on && liveUi.listening
-                ? (liveUi.asleep ? <>Say “Hey Nandi”, or tap the globe, to wake Live</>
+                ? (liveUi.asleep ? (liveUi.inCall ? <>Quiet while you are on a call · “Hey Nandi” or a tap on the globe still wakes Live</>
+                  : <>Say “Hey Nandi”, or tap the globe, to wake Live</>)
                   : liveUi.pcMode ? <>PC agent is on · every sentence is a command for your PC</>
                     : <>Live is listening · tap the globe to put it to sleep</>)
                 : <>Click the core or {spaceHint.split(' ')[0]} <kbd>Space</kbd> to talk · tap either to stop Nandi</>}

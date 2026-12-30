@@ -167,6 +167,8 @@ export class FakeVoice {
     this.overlap = false
     /** The sleeper's audio (Kotlin SleeperTest.SleepVoice): a goodnight text, or "chime". */
     this.played = []
+    /** He is on a call (spec L-034): nothing is said and no sound is made. */
+    this.still = false
   }
 
   overlaps() { return this.overlap }
@@ -174,20 +176,24 @@ export class FakeVoice {
   lastText() { return this.said.length ? this.said[this.said.length - 1] : '' }
   recentTexts(n) { return this.said.slice(-n) }
   stop() { this.stopped++; this.speaking = false }
+  setStill(on) {
+    if (on && !this.still) this.stop()
+    this.still = on
+  }
   /** opts as LiveVoice.say (spec L-023): hold() true = null, nothing said. */
   async say(text, signal, { hold, onStart } = {}) {
-    if (hold && hold()) return null
+    if (this.still || (hold && hold())) return null
     this.said.push(text)
     if (onStart) onStart()
     return true
   }
   async clip(key, signal, { hold } = {}) {
-    if (hold && hold()) return null
+    if (this.still || (hold && hold())) return null
     this.clips.push(key)
     return true
   }
-  async playPcm(text) { this.played.push(text); return true }
-  async sound() { this.played.push('chime'); return true }        // (which one: the conductor's own `sound`, see pcMode())
+  async playPcm(text) { if (this.still) return null; this.played.push(text); return true }
+  async sound() { if (this.still) return false; this.played.push('chime'); return true }   // (which one: the conductor's own `sound`, see pcMode())
 }
 
 export class FakeJudge {

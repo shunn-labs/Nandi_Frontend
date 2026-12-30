@@ -41,6 +41,26 @@ test('tags off (the pack switch): taken out before the voice; a line that is onl
   assert.deepEqual(sent, ['Haha, okay.'])
 })
 
+test('on a call nothing is said, not even a line that already waited for its turn; after it she talks again (spec L-034)', async () => {
+  let done
+  const heard = []
+  const speaker = { async play(chunks) { for await (const c of chunks) heard.push(c.length); return new Promise((ok) => { done = ok }) }, stop() { done(false) } }
+  const v = new LiveVoice({ speaker, tts: { async* stream() { yield new Int16Array(10) } }, clips: null, meter: { clipPlayed() {} }, echoTailS: 0.6, clock: () => 0 })
+  const first = v.say('The report is ready.')
+  const second = v.say('And one more thing.')
+  await new Promise(ok => setImmediate(ok))
+  assert.equal(v.speaking, true)
+  v.setStill(true)
+  assert.deepEqual([await first, await second], [false, false])
+  assert.deepEqual([await v.say('Hello?'), await v.playPcm('Bye.', new Int16Array(5)), await v.sound(new Int16Array(5))], [null, null, false])
+  assert.deepEqual(heard, [10], 'one line began, nothing after it')
+  v.setStill(false)
+  const after = v.say('Here I am.')
+  await new Promise(ok => setImmediate(ok))
+  done(true)
+  assert.equal(await after, true)
+})
+
 const tts = { voiceId: 'V', model: 'M', async* stream() {} }
 
 test('a version at random, never one of the last two used', () => {

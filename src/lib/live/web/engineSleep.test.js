@@ -210,6 +210,50 @@ test('five quiet minutes: asleep without a word or a sound; the pack has the num
   assert.equal(off.state.asleep, false, '0 minutes: only when he says so')
 })
 
+test('a call on this device (spec L-034): asleep at once, nothing told or sent; awake again after it, with the answer', async () => {
+  const r = await awake()
+  r.net.brainAnswer = 'hold'                             // the brain takes its time
+  const ask = 'Nandi, when does my flight leave?'
+  r.verdicts.set(ask, { to: 'nandi', kind: 'question', confidence: 0.95, say: '', command: 'When does my flight leave?', lang: 'en', risk: 'low' })
+  r.net.brainSpeech = 'It leaves at six in the evening.'
+  await r.say(ask)
+  await r.feed(2)
+  assert.equal(r.state.tasks[0].status, 'running')
+  assert.equal(await r.engine.callState('ringing'), true)
+  assert.deepEqual([r.state.call, r.state.asleep], ['ringing', false])
+  assert.equal(await r.engine.callState('on'), true)
+  assert.deepEqual([r.state.call, r.state.asleep, r.of('sleep').at(-1).reason], ['on', true, 'call'])
+  assert.equal(r.engine.hello(true).call, 'on')
+  const before = { ...sent(r), said: r.of('said').length, played: r.speakers[0].played.length }
+
+  r.net.held[0].answer()                                 // the answer comes in the middle of the call
+  await r.say('Haan bolo, main sun raha hoon.')
+  await r.feed(20)
+  assert.equal(r.state.tasks[0].status, 'done', 'the screen has it')
+  assert.deepEqual({ ...sent(r), said: r.of('said').length, played: r.speakers[0].played.length }, before, 'not a word said, not a word sent')
+
+  assert.equal(await r.engine.callState('nonsense'), true, 'anything else = no call')
+  await settle()
+  assert.deepEqual([r.state.call, r.state.asleep, r.of('sleep').at(-1).reason], ['', false, 'call'])
+  await r.feed(6)
+  assert.equal(r.of('said').at(-1).text, r.net.brainSpeech, 'now she tells it')
+  assert.deepEqual(r.errors, [])
+})
+
+test('Live switched on in the middle of a call waits for its end like any other', async () => {
+  const r = engineRig({ sleeps: true })
+  assert.equal(await r.engine.callState('on'), false, 'Live is off: the page tells it again once it is on')
+  assert.deepEqual(await r.engine.start(), { ok: true })
+  assert.equal(await r.engine.callState('on'), true)
+  assert.equal(await r.engine.wake('auto'), false)
+  assert.equal(r.state.asleep, true)
+  await r.engine.callState('')
+  await settle()
+  assert.equal(r.state.asleep, false, 'she was awake before the connection broke ("auto")')
+  r.engine.stop()
+  assert.equal(r.engine.inCall, '')
+})
+
 test('Off while asleep, and on again: everything closes, and it starts asleep again', async () => {
   const r = await asleep()
   r.engine.stop()

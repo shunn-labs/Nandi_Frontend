@@ -491,6 +491,39 @@ test('the talk key from Off: a wake asked for as Live first listens is kept unti
   await settle()
 })
 
+test('a call on this device (spec L-034): Live sleeps through it; one that starts in the middle of a call is told too', async () => {
+  const p = page({ sleeps: true })
+  p.client.callState('on')                                       // Live is off: kept for when it starts
+  p.client.start()
+  await settle()
+  const s = () => p.client.getState()
+  assert.deepEqual([s().call, s().asleep], ['on', true])
+  p.client.callState('')
+  await settle()
+  assert.deepEqual([s().call, s().asleep], ['', true], 'it was asleep before it')
+  p.client.wake('tap')
+  await settle()
+  const told = []
+  const callState = p.rig().engine.callState.bind(p.rig().engine)
+  p.rig().engine.callState = (c) => { told.push(c); return callState(c) }
+  p.client.callState('ringing')
+  p.client.callState('ringing')
+  p.client.callState('on')
+  await settle()
+  assert.deepEqual([told, s().call, s().asleep], [['ringing', 'on'], 'on', true])
+  p.client.callState('over')
+  await settle()
+  assert.deepEqual([told.at(-1), s().call, s().asleep, s().lastWake], ['', '', false, 'call'])
+
+  p.client.callState('on')
+  p.client.stop()
+  p.client.callState('')                                         // hung up while Live was off
+  p.client.start()
+  await settle()
+  assert.deepEqual([s().call, s().asleep], ['', true], 'an ordinary start')
+  p.client.stop()
+})
+
 test('a Dak offer (spec L-016): Live says it at a quiet moment, "haan" → the page hears shown', async () => {
   const p = page()
   const daks = []

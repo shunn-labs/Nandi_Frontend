@@ -66,6 +66,7 @@ export function initialLive() {
     control: false,       // this page drives Live: its mic, its sign-in and its brain are the ones used
     listening: false,     // Live's microphone is on
     asleep: false,        // Live is on but asleep: only the wake word listens, nothing is sent
+    call: '',             // he is on a call on this device: '' | ringing | on (Live is quiet, spec L-034)
     wakes: {},            // wakes since Live was switched on, by why: { word, tap, shortcut, … }
     lastWake: '',         // why it last woke
     speed: null,          // {start, brain, speak, n}: medians (ms) of the last commands' timing marks
@@ -113,7 +114,7 @@ export function liveReduce(s, msg) {
   switch (msg.type) {
     case 'hello_ok':
       return {
-        ...s, control: !!msg.control, listening: !!msg.listening, asleep: !!msg.listening && !!msg.asleep,
+        ...s, control: !!msg.control, listening: !!msg.listening, asleep: !!msg.listening && !!msg.asleep, call: asText(msg.call),
         link: asText(msg.link) || 'none', door: !!msg.door, pcMode: !!msg.pc_mode, error: '',
         tasks: (Array.isArray(msg.tasks) ? msg.tasks : []).filter(t => t && t.id).map(taskOf).reverse().slice(0, KEEP_TASKS),
       }
@@ -132,6 +133,8 @@ export function liveReduce(s, msg) {
       const wakes = msg.wakes && typeof msg.wakes === 'object' ? { ...msg.wakes } : s.wakes
       return { ...s, asleep, partial: '', wakes, lastWake: asleep ? s.lastWake : asText(msg.reason) }
     }
+    case 'call':
+      return { ...s, call: asText(msg.state) }
     case 'link':
       return { ...s, link: asText(msg.state) || 'none', linkWhy: asText(msg.why) }
     case 'door':
@@ -219,7 +222,7 @@ export async function testLiveKeys() {
  *   locks          navigator.locks (a page that follows waits on the lock to see the driver go)
  *
  * Returns { getState, subscribe, onLevel, onAnswer, onDak, start, stop, resume, wake, sleep, cancelAll, pcModeOff, needsYou, offer,
- * echoCheck, dispose }.
+ * callState, echoCheck, dispose }.
  */
 export function createLiveClient({
   brain = null, createEngine = loadBrowserEngine, audioAllowed = browserAudioAllowed, channel = browserChannel,
@@ -233,6 +236,7 @@ export function createLiveClient({
   let chan = null
   let watch = null              // a follower's wait for the lock (the driver gone)
   let starting = false
+  let inCall = ''               // a call on this device (spec L-034): '' | ringing | on; kept for a Live started in the middle of it
   let gen = 0                   // dispose() makes earlier starts moot
   const subs = new Set()
   const levelSubs = new Set()
@@ -292,6 +296,9 @@ export function createLiveClient({
   }
   function endPcMode() {
     if (engine && typeof engine.pcModeOff === 'function') engine.pcModeOff()
+  }
+  function tellCall() {
+    if (engine && typeof engine.callState === 'function') Promise.resolve(engine.callState(inCall)).catch(() => {})
   }
   function fromPage(m) {
     if (!m || typeof m !== 'object') return
@@ -421,6 +428,7 @@ export function createLiveClient({
       role = 'driver'
       openChannel()
       if (state.conn !== 'open') set({ ...state, conn: 'open' })
+      if (inCall) tellCall()
       if (wakeOnDrive) {
         const reason = wakeOnDrive
         wakeOnDrive = ''
@@ -529,6 +537,16 @@ export function createLiveClient({
       const c = cardOf(card)
       if (role === 'follower') post({ t: 'needs_you', title: t, open: !!isOpen, ...(c ? { card: c } : {}) })
       else if (engine) tellCard(t, !!isOpen, c)
+    },
+    /**
+     * A call on this device (spec L-034): 'ringing' | 'on' | '' (over). The page that drives Live here is told by the
+     * brain itself, as every page is, so nothing goes over the channel.
+     */
+    callState(next) {
+      const c = next === 'ringing' || next === 'on' ? next : ''
+      if (c === inCall) return
+      inCall = c
+      if (role === 'driver') tellCall()
     },
     /**
      * Settings › Check echo, on the page that drives Live (a page that follows asks it; the result
