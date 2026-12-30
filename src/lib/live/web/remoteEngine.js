@@ -12,12 +12,18 @@
 //    panel      the server's Live messages, unchanged (lib/live.js reduces
 //               them exactly as the in-page engine's)
 //
+//  Live may stay on all day. A connection that drops (another network, the PC slept, the voice server was
+//  updated) or a microphone that is unplugged does not end it: the page says { kind: 'again' }, tries again
+//  after 1, 2, 5, 10 and 30 s, then every 30 s, and at once when the network or a device comes back. Then
+//  Live is awake again if it was. The same rule as the Android app's. Only a refusal ends Live (signed out,
+//  not offered, no permission for the microphone).
+//
 //  The same face as engine.js for lib/live.js: start, stop, wake, sleep,
 //  cancelAll, pcModeOff, needsYou, offer, callState, echoCheck, snapshot, dispose. One page drives Live
 //  (the same Web Lock). The protocol is the voice server's live/session.mjs.
 //
 //  deps: { locks, openMic, loadWake, createSpeaker, WebSocket, setTimer,
-//          clearTimer, setRepeat, clearRepeat }   (browserDeps.js, or fakes)
+//          clearTimer, setRepeat, clearRepeat, onBack? }   (browserDeps.js, or fakes)
 // ═══════════════════════════════════════════════════════════
 
 import { micSlug } from '../../voiceId.js'
@@ -28,8 +34,14 @@ export const LOCK_NAME = 'nandi-live'
 export const RING_S = 2
 /** The voice server must answer the start within this. */
 export const START_S = 20
-/** A fresh login token is offered this often (the brain link signs in with it). */
+/** A fresh login token is offered this often (the brain link signs in with it), and the server is asked for a sign of life. */
 export const TOKEN_EVERY_MS = 60000
+/** That sign must come within this. A sleeping page sends nothing, so it would not notice a dead connection by itself. */
+export const BEAT_S = 10
+/** A connection or a microphone that went away is tried again after these waits; the last one repeats. */
+export const AGAIN_S = [1, 2, 5, 10, 30]
+/** After this many failed tries he is told, once. */
+const TELL_AFTER = 3
 /** A stalled connection: mic audio beyond this much waiting is dropped. */
 export const MAX_BUFFERED = 2 * 1024 * 1024
 const VOICE_RATE = 24000
@@ -59,12 +71,24 @@ function errText(e) {
   return (e && e.message) || String(e)
 }
 
+/** The browser's names for "he does not allow the microphone". */
+const DENIED = new Set(['NotAllowedError', 'SecurityError', 'PermissionDeniedError'])
+
 function micWhy(e) {
   const name = e && e.name
-  if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') return 'Nandi needs the microphone permission.'
+  if (DENIED.has(name)) return 'Nandi needs the microphone permission.'
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') return "Live couldn't start: no microphone was found."
   if (name === 'NotReadableError' || name === 'TrackStartError') return "Live couldn't start: the microphone is in use by another app."
   return null
+}
+
+/** Closes that trying again cannot change: not offered here, not for this device. */
+const FINAL = new Set([4403, 4404])
+
+function finalError(text) {
+  const e = new Error(text)
+  e.final = true
+  return e
 }
 
 /** Why the voice server closed the socket, in the panel's words. */
@@ -130,6 +154,8 @@ export class RemoteEngine {
     this.onError = onError
     this.s = null
     this.isAsleep = false
+    this.forCall = false                               // asleep only because of a call on this device (spec L-034)
+    this.callIs = ''                                   // that call, told again to a server that is back
     this.hello = null
     this.recentMsgs = []
   }
@@ -182,11 +208,17 @@ export class RemoteEngine {
   }
 
   // ── start / stop ────────────────────────────────────────────────────
-  /** Live on: { ok } | { busy } (another page drives it) | { error } | { stopped } (Off meanwhile). */
-  async start() {
+  /**
+   * Live on: { ok } | { busy } (another page drives it) | { error } | { stopped } (Off meanwhile).
+   * keep: Live was on here before (a reload, the desktop app started again): a voice server that cannot be
+   * reached yet is waited for, { ok, waiting }.
+   */
+  async start({ keep = false } = {}) {
     if (this.s) return { ok: true }
     const s = { closed: false, ready: false, streaming: false, ring: [], play: null, calls: new Map(), n: 0, recent: [] }
     this.s = s
+    this.isAsleep = true                               // Live starts asleep; the server's messages say when it is not
+    this.forCall = false
     try {
       s.lock = await acquireLock(this.deps.locks)
       if (!s.lock) {
@@ -199,15 +231,22 @@ export class RemoteEngine {
       s.speaker = this.deps.createSpeaker({ rate: VOICE_RATE })
       await s.speaker.ready()
       this.check(s)
-      s.mic = await this.deps.openMic({ onFrames: f => this.onFrames(s, f), onEnded: () => this.lost(s, 'The microphone stopped (unplugged or taken away), so Live is off.') })
-      this.check(s)
-      s.micName = micSlug(s.mic.label || '')
+      await this.openMic(s)
       s.recent = await this.recent()
-      await this.connect(s)
+      let waiting = false
+      try {
+        await this.connect(s)
+      } catch (e) {
+        if (!keep || e.final || s.closed) throw e
+        waiting = true
+      }
       this.check(s)
-      s.tokenTimer = this.deps.setRepeat(() => this.refreshToken(s), TOKEN_EVERY_MS)
+      if (!waiting) this.needMic(s)
+      s.tokenTimer = this.deps.setRepeat(() => { this.refreshToken(s); this.beat(s) }, TOKEN_EVERY_MS)
       if (!s.wake) this.notice(`The wake word model couldn't load (${s.wakeWhy || 'unknown'}): tap the globe to wake Nandi.`)
-      return { ok: true }
+      if (!waiting) return { ok: true }
+      this.again(s, 'the voice server cannot be reached')
+      return { ok: true, waiting: true }
     } catch (e) {
       const stopped = s.closed
       this.teardown(s)
@@ -218,6 +257,21 @@ export class RemoteEngine {
 
   check(s) {
     if (s.closed) throw new Error('Live was turned off')
+  }
+
+  async openMic(s) {
+    const mic = await this.deps.openMic({ onFrames: f => this.onFrames(s, f), onEnded: () => this.micGone(s) })
+    if (s.closed) {
+      try { mic.stop() } catch (e) { this.onError(e) }
+      throw new Error('Live was turned off')
+    }
+    s.mic = mic
+    s.micName = micSlug(mic.label || '')
+  }
+
+  /** It may have been unplugged while the connection was made. */
+  needMic(s) {
+    if (!s.mic) throw new Error('the microphone is gone')
   }
 
   async loadWake(s) {
@@ -244,7 +298,7 @@ export class RemoteEngine {
     return new Promise((resolve, reject) => {
       const token = this.token()
       if (!token) {
-        reject(new Error('sign in first'))
+        reject(finalError('sign in first'))
         return
       }
       let done = false
@@ -265,12 +319,17 @@ export class RemoteEngine {
         this.sendJson(s, { t: 'hello', client_id: (this.brain && this.brain.clientId) || '', device_name: (this.brain && this.brain.deviceName) || '',
           name: this.ownerName(), mic: s.micName, recent: s.recent })
       }
-      ws.onmessage = ev => this.fromServer(s, ev.data)
+      ws.onmessage = (ev) => { if (s.ws === ws) this.fromServer(s, ev.data) }
       ws.onerror = () => {}                                        // onclose follows
       ws.onclose = (ev) => {
-        const why = closeWhy(ev && ev.code, ev && ev.reason)
-        if (!s.ready) finish(new Error(why))
-        else this.lost(s, `Lost Live on the voice server (${why}), so Live is off.`)
+        if (s.ws !== ws) return
+        const code = ev && ev.code
+        const why = closeWhy(code, ev && ev.reason)
+        // a refused login is final too, unless this page has a newer one by now
+        const final = FINAL.has(code) || (code === 4401 && (!this.token() || this.token() === s.token))
+        if (!s.ready) finish(final ? finalError(why) : new Error(why))
+        else if (final) this.lost(s, `Lost Live on the voice server (${why}), so Live is off.`)
+        else this.again(s, why)
       }
     })
   }
@@ -279,6 +338,13 @@ export class RemoteEngine {
   stop() {
     const s = this.s
     if (!s) return
+    if (s.down) {                                      // waiting for the voice server or the microphone
+      const trying = s.started
+      this.teardown(s)
+      if (trying) trying(new Error('Live was turned off'))
+      this.offMessages('Live is off')
+      return
+    }
     if (!s.ready) {                                    // still starting: it ends as { stopped }
       s.closed = true
       if (s.started) s.started(new Error('Live was turned off'))
@@ -303,30 +369,128 @@ export class RemoteEngine {
     if (error) this.send({ type: 'error', error })
   }
 
-  /** The connection or the mic went away by itself: Live stops and says why. */
+  /** Live cannot go on: it stops and says why. */
   lost(s, why) {
     if (this.s !== s || s.closed) return
     this.teardown(s)
     this.offMessages('', why)
   }
 
+  // ── a connection or a microphone that went away ─────────────────────
+  /** Live stays on and tries again until it is back; it will be awake again if it was (or slept only for a call). */
+  again(s, why) {
+    if (this.s !== s || s.closed) return
+    if (!s.down) {
+      s.down = { awake: !this.isAsleep || this.forCall || !!s.owed, tries: 0, told: false, timer: null, off: null }
+      if (typeof this.deps.onBack === 'function') s.down.off = this.deps.onBack(() => this.tryNow(s))
+    }
+    this.unplug(s)
+    this.isAsleep = true
+    this.send({ kind: 'again', why })
+    this.later(s, why)
+  }
+
+  later(s, why) {
+    const d = s.down
+    if (d.tries === TELL_AFTER && !d.told) {
+      d.told = true
+      this.notice(s.mic ? `Live lost the voice server (${why}). It keeps trying.` : 'The microphone is gone. Live goes on when it is back.')
+    }
+    d.timer = this.deps.setTimer(() => { d.timer = null; this.retry(s) }, AGAIN_S[Math.min(d.tries, AGAIN_S.length - 1)] * 1000)
+    d.tries++
+  }
+
+  /** The network or a device came back: no need to wait. */
+  tryNow(s) {
+    if (s.closed || !s.down || s.down.timer == null) return
+    this.deps.clearTimer(s.down.timer)
+    s.down.timer = null
+    this.retry(s)
+  }
+
+  async retry(s) {
+    try {
+      if (!s.mic) await this.openMic(s)
+      s.recent = await this.recent()
+      this.check(s)
+      await this.connect(s)
+      this.check(s)
+      this.needMic(s)
+    } catch (e) {
+      if (s.closed) return
+      if (DENIED.has(e && e.name)) this.lost(s, micWhy(e))
+      else if (e.final) this.lost(s, `Lost Live on the voice server (${errText(e)}), so Live is off.`)
+      else {
+        this.unplug(s)
+        this.later(s, errText(e))
+      }
+      return
+    }
+    const { awake, told, off } = s.down
+    s.down = null
+    s.owed = awake                                                 // still to be woken, also if it drops again right now
+    if (off) off()
+    if (told) this.notice('Live is back.')
+    if (this.callIs) await this.callState(this.callIs)             // first the call, so that a wake in it only waits
+    if (awake) await this.wake('auto').catch(e => this.onError(e))
+    if (s.ready) s.owed = false
+  }
+
+  micGone(s) {
+    if (this.s !== s || s.closed || !s.mic) return
+    try { s.mic.stop() } catch (e) { this.onError(e) }
+    s.mic = null
+    if (s.ready) this.again(s, 'the microphone is gone')           // still starting, or already trying: the next step finds it missing
+  }
+
+  /** Is the server still there? Asked now and then; any message from it is the answer. */
+  beat(s) {
+    if (s.closed || !s.ready || s.beat != null) return
+    s.beat = this.deps.setTimer(() => {
+      s.beat = null
+      if (s.ready) this.again(s, 'the voice server went silent')
+    }, BEAT_S * 1000)
+    this.call('snapshot').catch(() => {})
+  }
+
+  beatHeard(s) {
+    if (s.beat == null) return
+    this.deps.clearTimer(s.beat)
+    s.beat = null
+  }
+
+  /** The connection ends here; the microphone, the voice and the page's lock stay. */
+  unplug(s) {
+    s.ready = false
+    s.streaming = false
+    s.started = null
+    s.ring.length = 0
+    this.beatHeard(s)
+    for (const c of s.calls.values()) c.resolve(undefined)
+    s.calls.clear()
+    const ws = s.ws
+    s.ws = null
+    try { if (s.play) s.speaker.stop() } catch (e) { this.onError(e) }
+    s.play = null
+    try { if (s.wake && s.wake.reset) s.wake.reset() } catch (e) { this.onError(e) }
+    try {
+      if (ws) ws.close(1000)                                       // no longer s.ws: nothing it says counts any more
+    } catch { /* closed */ }
+  }
+
   teardown(s) {
     if (this.s === s) this.s = null
     s.closed = true
-    s.ready = false
-    s.ring.length = 0
+    if (s.down) {
+      if (s.down.timer != null) this.deps.clearTimer(s.down.timer)
+      if (s.down.off) s.down.off()
+      s.down = null
+    }
     if (s.tokenTimer != null) this.deps.clearRepeat(s.tokenTimer)
-    for (const c of s.calls.values()) c.resolve(undefined)
-    s.calls.clear()
+    this.unplug(s)
     try { if (s.mic) s.mic.stop() } catch (e) { this.onError(e) }
     try { if (s.speaker) { s.speaker.stop(); s.speaker.close() } } catch (e) { this.onError(e) }
     try { if (s.wake && s.wake.close) s.wake.close() } catch (e) { this.onError(e) }
-    try {
-      if (s.ws) {
-        s.ws.onclose = null
-        s.ws.close(1000)
-      }
-    } catch { /* closed */ }
     if (s.lock) s.lock.release()
     s.lock = null
   }
@@ -334,6 +498,7 @@ export class RemoteEngine {
   // ── the server's messages ───────────────────────────────────────────
   fromServer(s, data) {
     if (s.closed) return
+    this.beatHeard(s)
     if (typeof data !== 'string') {
       this.audio(s, data)
       return
@@ -353,9 +518,10 @@ export class RemoteEngine {
         break
       case 'failed':
         if (!s.ready) {
-          if (s.started) s.started(new Error(String(msg.error || 'Live could not start').replace(/^Live couldn't start: /, '')))
+          const why = String(msg.error || 'Live could not start').replace(/^Live couldn't start: /, '')
+          if (s.started) s.started(msg.needKeys ? finalError(why) : new Error(why))
         } else {
-          this.lost(s, String(msg.error || 'Live stopped on the voice server.'))
+          this.again(s, String(msg.error || 'Live stopped on the voice server'))
         }
         break
       case 'm':
@@ -394,7 +560,10 @@ export class RemoteEngine {
       this.hello = m
       this.isAsleep = !!m.asleep
     }
-    if (m.kind === 'sleep') this.isAsleep = !!m.asleep
+    if (m.kind === 'sleep') {
+      this.isAsleep = !!m.asleep
+      this.forCall = this.isAsleep && m.reason === 'call'
+    }
     if (m.kind === 'door' && this.hello) this.hello = { ...this.hello, door: !!m.on }   // for a page that follows
     if (m.kind === 'pc_mode' && this.hello) this.hello = { ...this.hello, pc_mode: !!m.on }
     if (m.kind === 'call' && this.hello) this.hello = { ...this.hello, call: m.state }
@@ -552,6 +721,7 @@ export class RemoteEngine {
    * it if it was. A voice server that does not know this yet refuses it: nothing changes there.
    */
   async callState(state) {
+    this.callIs = state
     if (!this.on) return false
     try {
       return !!(await this.call('callState', [state]))
@@ -572,6 +742,7 @@ export class RemoteEngine {
 
   /** For a page that follows: the opening message and the last lines, said and notices. */
   snapshot() {
+    if (this.s && this.s.down) return [{ kind: 'again', why: '' }]
     const hello = { type: 'hello_ok', listening: this.on, asleep: this.asleep, link: 'none', tasks: [], ...(this.hello || {}), control: false }
     hello.listening = this.on
     hello.asleep = this.asleep
