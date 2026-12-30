@@ -568,3 +568,55 @@ test('cardOf keeps the task a card waits on (spec L-021) and still drops what Li
   assert.deepEqual(cardOf({ id: 'p1', requestId: 'live-1-1', say: 'Shall I?', lang: 'en', listen_s: 20, outcome: 'accept' }),
     { id: 'p1', requestId: 'live-1-1', say: 'Shall I?', lang: 'en', listen_s: 20, outcome: 'accept' })
 })
+
+/** A page whose engine is only a notebook: the test speaks for it. */
+function bare(r, { allowed = true, chan = () => null } = {}) {
+  const b = { starts: [], calls: [] }
+  b.client = createLiveClient({
+    audioAllowed: async () => allowed, channel: chan,
+    createEngine: ({ onMessage }) => {
+      b.say = onMessage
+      return { start: async (o) => { b.starts.push(o); return r }, stop() {}, dispose() {}, snapshot: () => [],
+        callState: async (c) => { b.calls.push(c) }, wake: async () => true }
+    },
+  })
+  return b
+}
+const HELLO = { type: 'hello_ok', control: true, listening: true, asleep: true, tasks: [] }
+
+test('the voice server goes away and comes back: Live stays on, shown as connecting meanwhile', async () => {
+  const b = bare({ ok: true })
+  b.client.start()
+  await settle()
+  b.say(HELLO)
+  b.say({ kind: 'sleep', asleep: false, reason: 'word' })
+  b.say({ kind: 'partial', text: 'turn on' })
+  b.say({ kind: 'again', why: 'the connection dropped' })
+  let s = b.client.getState()
+  assert.deepEqual([s.on, s.conn, s.listening, s.partial, s.error], [true, 'connecting', false, '', ''])
+  b.say(HELLO)
+  s = b.client.getState()
+  assert.deepEqual([s.on, s.conn, s.listening, s.asleep], [true, 'open', true, true])
+})
+
+test('after a reload Live waits for a voice server that is not there yet; a press does not', async () => {
+  const b = bare({ ok: true, waiting: true })
+  await b.client.resume()
+  await settle()
+  assert.deepEqual(b.starts, [{ keep: true }])
+  assert.deepEqual([b.client.getState().on, b.client.getState().conn], [true, 'connecting'])
+  b.say(HELLO)
+  assert.equal(b.client.getState().conn, 'open')
+  const p = bare({ ok: true })
+  p.client.start()
+  await settle()
+  assert.deepEqual(p.starts, [{ keep: false }])
+})
+
+test('a page that follows shows the same: connecting, then open again', () => {
+  const on = { ...initialLive(), on: true, conn: 'open', listening: true, speaking: true, call: 'on' }
+  const away = liveReduce(on, { kind: 'again', why: '' })
+  assert.deepEqual([away.on, away.conn, away.listening, away.speaking, away.call], [true, 'connecting', false, false, ''])
+  assert.equal(liveReduce(away, { ...HELLO, control: false }).conn, 'open')
+  assert.equal(liveReduce(initialLive(), HELLO).conn, 'off', 'a page with Live off does not come on by a message')
+})

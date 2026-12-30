@@ -264,7 +264,7 @@ test("a Dak offer (spec L-016) goes to Live on the server; a server without offe
   assert.deepEqual(r.msgs.at(-1), outcome, 'its outcome comes back as a message, unchanged')
 })
 
-test('Off, and a connection that drops: the page lets go and says why', async () => {
+test('Off: the page lets go', async () => {
   const r = rig()
   await r.start()
   r.engine.stop()
@@ -276,13 +276,216 @@ test('Off, and a connection that drops: the page lets go and says why', async ()
   assert.equal(r.speaker.closed, true)
   await settle()
   assert.equal(r.locks.held.has(LOCK_NAME), false)
+})
 
-  const d = rig()
-  await d.start()
-  d.server.ws.drop(1006)
-  assert.deepEqual(d.msgs.slice(-3), [{ type: 'control', control: false, listening: false }, { kind: 'listening', on: false },
-    { type: 'error', error: 'Lost Live on the voice server (the connection dropped), so Live is off.' }])
-  assert.equal(d.engine.on, false)
+/** The next try, with the server's answer to it; the timers' waits before it. */
+async function tryAgain(r, answer) {
+  const waits = [...r.timers.pending.values()].map(t => t.ms)
+  const before = r.server.sockets.length
+  r.timers.fire()
+  await settle()
+  if (answer && r.server.sockets.length > before) {
+    if (typeof answer === 'function') answer(r.server.ws)
+    else for (const m of [].concat(answer)) r.server.ws.recv(m)
+    await settle()
+  }
+  return waits
+}
+const HELLO = { t: 'm', m: { type: 'hello_ok', control: true, listening: true, asleep: true, tasks: [] } }
+const BACK = [HELLO, { t: 'ready', voice_id: true }]
+const asleep = (on, reason) => ({ t: 'm', m: { kind: 'sleep', asleep: on, reason } })
+const calls = r => r.server.json('call').map(c => [c.method, c.args[0]])
+
+test('a connection that drops while awake: tried again until it is back, then awake again', async () => {
+  const r = rig()
+  await r.start()
+  r.server.ws.recv(asleep(false, 'word'))
+  r.server.ws.recv({ t: 'mic', on: true })
+  r.server.ws.drop(1006)
+  assert.deepEqual(r.msgs.at(-1), { kind: 'again', why: 'the connection dropped' })
+  assert.equal(r.engine.on, false)
+  assert.deepEqual([r.mic.stopped, r.speaker.closed, r.locks.held.has(LOCK_NAME)], [0, false, true], 'the microphone, the voice and the lock stay')
+  await r.frames(0.2, true)
+  assert.equal(r.server.sockets.length, 1, 'nothing is sent meanwhile')
+
+  const waits = []
+  for (let i = 0; i < 6; i++) waits.push(...await tryAgain(r, ws => ws.drop(1011, "Live isn't running on the voice server")))
+  assert.deepEqual(waits, [1000, 2000, 5000, 10000, 30000, 30000])
+  const told = r.msgs.filter(m => m.kind === 'notice')
+  assert.deepEqual(told, [{ kind: 'notice', text: "Live lost the voice server (Live isn't running on the voice server). It keeps trying." }], 'said once')
+
+  await tryAgain(r, BACK)
+  assert.equal(r.engine.on, true)
+  assert.equal(r.msgs.at(-1).text, 'Live is back.')
+  assert.deepEqual(calls(r), [['wake', 'auto']])
+  assert.equal(r.timers.pending.size, 0, 'nothing is tried any more')
+  assert.equal(r.mic.opened, 1)
+})
+
+test('it slept: it is back asleep, and "hey Nandi" works again', async () => {
+  const r = rig()
+  await r.start()
+  r.server.ws.drop(1001, 'the server is restarting')
+  await tryAgain(r, BACK)
+  assert.equal(r.engine.on, true)
+  assert.equal(r.engine.asleep, true)
+  assert.deepEqual(calls(r), [])
+  assert.equal(r.msgs.some(m => m.kind === 'notice' && /back/.test(m.text)), false, 'a short break is not worth a word')
+  r.wakes[0].armed = true
+  await r.frames(0.5, true)
+  await r.frames(0.1)
+  assert.equal(r.server.json('wake_word').length, 1)
+})
+
+test('a drop during a call: the call is told first; the wake that is owed waits for its end', async () => {
+  const r = rig()
+  await r.start()
+  r.server.ws.recv(asleep(false, 'word'))
+  const said = r.engine.callState('on')
+  r.server.ws.recv({ t: 'result', id: r.server.json('call').at(-1).id, value: true })
+  await said
+  r.server.ws.recv(asleep(true, 'call'))
+  r.server.ws.drop(1006)
+  await tryAgain(r, BACK)
+  assert.deepEqual(calls(r), [['callState', 'on']])
+  r.server.ws.recv({ t: 'result', id: r.server.json('call').at(-1).id, value: true })
+  await settle()
+  assert.deepEqual(calls(r), [['callState', 'on'], ['wake', 'auto']])
+
+  const over = rig()                                              // he hung up while it was away
+  await over.start()
+  over.server.ws.recv(asleep(true, 'call'))
+  over.server.ws.drop(1006)
+  await over.engine.callState('')
+  await tryAgain(over, BACK)
+  assert.deepEqual(calls(over), [['wake', 'auto']])
+})
+
+test('back, and gone again before it was woken: it is still owed', async () => {
+  const r = rig()
+  await r.start()
+  r.server.ws.recv(asleep(false, 'word'))
+  r.server.ws.drop(1006)
+  await tryAgain(r, BACK)
+  assert.deepEqual(calls(r), [['wake', 'auto']])
+  r.server.ws.drop(1006)                                          // no answer to that wake
+  await settle()
+  await tryAgain(r, BACK)
+  assert.deepEqual(calls(r), [['wake', 'auto']])
+})
+
+test('a refusal ends Live: signed out, not offered, not allowed; a newer login is tried', async () => {
+  for (const [code, why] of [[4401, 'the voice server did not accept your login: sign in again'], [4404, 'the voice server does not offer Live'],
+    [4403, 'this device may not use Live']]) {
+    const d = rig()
+    await d.start()
+    d.server.ws.drop(code)
+    assert.deepEqual(d.msgs.slice(-3), [{ type: 'control', control: false, listening: false }, { kind: 'listening', on: false },
+      { type: 'error', error: `Lost Live on the voice server (${why}), so Live is off.` }])
+    assert.equal(d.engine.on, false)
+    assert.equal(d.timers.pending.size, 0)
+  }
+  const r = rig()
+  await r.start()
+  r.token = 'jwt-2'
+  r.server.ws.drop(4401)
+  await tryAgain(r, BACK)
+  assert.match(r.server.ws.url, /token=jwt-2$/)
+  assert.equal(r.engine.on, true)
+
+  const late = rig()                                              // refused while trying again
+  await late.start()
+  late.server.ws.drop(1006)
+  await tryAgain(late, ws => ws.drop(4404))
+  assert.equal(late.msgs.at(-1).error, 'Lost Live on the voice server (the voice server does not offer Live), so Live is off.')
+  assert.deepEqual([late.mic.stopped, late.timers.pending.size], [1, 0])
+})
+
+test('an unplugged microphone: Live waits for it; one he no longer allows ends it', async () => {
+  const r = rig()
+  await r.start()
+  r.server.ws.recv(asleep(false, 'word'))
+  r.mic.deny = Object.assign(new Error('none'), { name: 'NotFoundError' })
+  r.mic.onEnded()
+  assert.equal(r.msgs.at(-1).kind, 'again')
+  assert.equal(r.server.ws.closedWith, 1000)
+  for (let i = 0; i < 4; i++) await tryAgain(r)
+  assert.equal(r.server.sockets.length, 1, 'no connection without a microphone')
+  assert.deepEqual(r.msgs.filter(m => m.kind === 'notice').map(m => m.text), ['The microphone is gone. Live goes on when it is back.'])
+  r.mic.deny = null
+  await tryAgain(r, BACK)
+  assert.equal(r.mic.opened, 2)
+  assert.deepEqual(calls(r), [['wake', 'auto']])
+
+  r.mic.deny = Object.assign(new Error('no'), { name: 'NotAllowedError' })
+  r.mic.onEnded()
+  await tryAgain(r)
+  assert.deepEqual(r.msgs.at(-1), { type: 'error', error: 'Nandi needs the microphone permission.' })
+  assert.equal(r.engine.on, false)
+})
+
+test('the network comes back: tried at once; Off while it tries ends it', async () => {
+  const r = rig()
+  let back = null
+  let off = 0
+  r.engine.deps.onBack = (fn) => { back = fn; return () => { off++ } }
+  await r.start()
+  r.server.ws.drop(1006)
+  back()
+  await settle()
+  assert.equal(r.server.sockets.length, 2)
+  back()                                                          // it is trying already
+  await settle()
+  assert.equal(r.server.sockets.length, 2)
+  for (const m of BACK) r.server.ws.recv(m)
+  await settle()
+  assert.deepEqual([r.engine.on, off], [true, 1])
+
+  for (const trying of [false, true]) {
+    const o = rig()
+    await o.start()
+    o.server.ws.drop(1006)
+    if (trying) await tryAgain(o)
+    o.engine.stop()
+    await settle()
+    assert.deepEqual(o.msgs.at(-1), { kind: 'notice', text: 'Live is off' })
+    assert.deepEqual([o.mic.stopped, o.timers.pending.size, o.engine.s], [1, 0, null])
+    await settle()
+    assert.equal(o.locks.held.has(LOCK_NAME), false)
+  }
+})
+
+test('a connection that died without a word is found out by the sign of life', async () => {
+  const r = rig()
+  await r.start()
+  r.timers.tick()
+  assert.equal(r.server.json('call').at(-1).method, 'snapshot')
+  r.server.ws.recv({ t: 'result', id: r.server.json('call').at(-1).id, value: [] })
+  assert.equal(r.timers.pending.size, 0, 'it answered')
+  r.timers.tick()
+  r.timers.fire()                                                 // no answer in time
+  assert.deepEqual(r.msgs.at(-1), { kind: 'again', why: 'the voice server went silent' })
+  await tryAgain(r, BACK)
+  assert.equal(r.engine.on, true)
+})
+
+test('Live that was on before (a reload, the app started again) waits for a voice server that is not there yet', async () => {
+  const r = rig()
+  const p = r.engine.start({ keep: true })
+  await settle()
+  r.server.ws.drop(1006)
+  assert.deepEqual(await p, { ok: true, waiting: true })
+  assert.deepEqual(r.msgs.at(-1), { kind: 'again', why: 'the voice server cannot be reached' })
+  assert.deepEqual(r.engine.snapshot(), [{ kind: 'again', why: '' }])
+  await tryAgain(r, BACK)
+  assert.equal(r.engine.on, true)
+  assert.deepEqual(calls(r), [], 'it starts asleep, as always')
+
+  const no = rig()
+  const q = no.engine.start({ keep: true })
+  await settle()
+  no.server.ws.drop(4404)
+  assert.deepEqual(await q, { error: "Live couldn't start: the voice server does not offer Live" })
 })
 
 test('what a start that fails says', async () => {

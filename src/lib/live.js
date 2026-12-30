@@ -114,7 +114,8 @@ export function liveReduce(s, msg) {
   switch (msg.type) {
     case 'hello_ok':
       return {
-        ...s, control: !!msg.control, listening: !!msg.listening, asleep: !!msg.listening && !!msg.asleep, call: asText(msg.call),
+        ...s, conn: s.on && msg.listening ? 'open' : s.conn,
+        control: !!msg.control, listening: !!msg.listening, asleep: !!msg.listening && !!msg.asleep, call: asText(msg.call),
         link: asText(msg.link) || 'none', door: !!msg.door, pcMode: !!msg.pc_mode, error: '',
         tasks: (Array.isArray(msg.tasks) ? msg.tasks : []).filter(t => t && t.id).map(taskOf).reverse().slice(0, KEEP_TASKS),
       }
@@ -133,6 +134,8 @@ export function liveReduce(s, msg) {
       const wakes = msg.wakes && typeof msg.wakes === 'object' ? { ...msg.wakes } : s.wakes
       return { ...s, asleep, partial: '', wakes, lastWake: asleep ? s.lastWake : asText(msg.reason) }
     }
+    case 'again':                                      // the voice server or the microphone went away: Live tries again by itself
+      return { ...s, conn: 'connecting', listening: false, asleep: false, partial: '', speaking: false, pcMode: false, pcLine: null, call: '' }
     case 'call':
       return { ...s, call: asText(msg.state) }
     case 'link':
@@ -179,11 +182,12 @@ function siteStorage() {
 
 /**
  * Live on Nandi's voice server where it offers it (no keys in this browser), else Live in this page with
- * the owner's keys. Asked again at each first start of a page's Live.
+ * the owner's keys. Asked again at each first start of a page's Live; no answer at all (the network is not
+ * there yet) counts as what it said the last time.
  */
 async function loadBrowserEngine({ brain, onMessage }) {
-  const { serverLiveInfo, serverLiveUrl } = await import('./live/web/serverLive.js')
-  if (await serverLiveInfo({ fresh: true })) {
+  const { serverLiveInfo, serverLiveKnown, serverLiveUrl } = await import('./live/web/serverLive.js')
+  if (await serverLiveInfo({ fresh: true }) || serverLiveKnown()) {
     const [{ RemoteEngine }, b] = await Promise.all([import('./live/web/remoteEngine.js'), import('./live/web/browserDeps.js')])
     return new RemoteEngine({ deps: b.browserDeps(), url: serverLiveUrl(), brain, storage: siteStorage(), onMessage })
   }
@@ -402,7 +406,8 @@ export function createLiveClient({
     return enginePromise
   }
 
-  async function begin() {
+  /** keep: Live was on here before: a voice server that cannot be reached yet is waited for. */
+  async function begin(keep = false) {
     const g = gen
     starting = true
     wakeOnDrive = ''
@@ -414,7 +419,7 @@ export function createLiveClient({
         if (g === gen) starting = false
         return
       }
-      r = await e.start()
+      r = await e.start({ keep })
     } catch (e) {
       r = { error: `Live couldn't start: ${errText(e)}` }
     }
@@ -427,7 +432,7 @@ export function createLiveClient({
       }
       role = 'driver'
       openChannel()
-      if (state.conn !== 'open') set({ ...state, conn: 'open' })
+      if (state.conn !== 'open' && !r.waiting) set({ ...state, conn: 'open' })
       if (inCall) tellCall()
       if (wakeOnDrive) {
         const reason = wakeOnDrive
@@ -502,7 +507,7 @@ export function createLiveClient({
       let ok = false
       try { ok = !!(await audioAllowed()) } catch { ok = false }
       if (g !== gen || !state.on || state.conn !== 'connecting' || starting) return
-      if (ok) begin()
+      if (ok) begin(true)
       else set({ ...state, tap: true })
     },
     /**

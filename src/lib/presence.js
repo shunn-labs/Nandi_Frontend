@@ -7,7 +7,7 @@
 //  /ws/client-control, and then keeps one small frame current on that socket:
 //
 //    {type:'presence', visible, focused, app_front, last_input_s,
-//     voice:'off|asleep|listening|speaking', can_speak, can_listen}
+//     voice:'off|asleep|listening|speaking', can_speak, can_listen, mic, in_call}
 //
 //  clientControl.js owns the socket and calls in here; this module decides
 //  what the frame says and when it goes:
@@ -41,12 +41,17 @@
 //  microphone is allowed and the page may play sound. The brain asks on ONE device, and never on one that
 //  says false here.
 //
+//  A call on this PC (Brain: manager/pc_calls.py, spec L-034): `mic` says that this page itself uses the
+//  microphone, so the brain does not take it for a call. The brain says "call_state" when he is on one; then
+//  `in_call` is true here, the page asks about no card, and Live is quiet (ChatView).
+//
 //  An older brain ignores all of it: unknown register fields, unknown frame type.
 //  Nothing here may throw into the socket: a failure is logged once, then skipped.
 // ═══════════════════════════════════════════════════════════
 
 import { desktopPc, isDesktop, windowState, onWindowState } from './desktop.js'
 import { layoutOf } from './stage/report.ts'
+import { micInUse, onMicUse, watchMic } from './micUse.js'
 
 // This page never speaks first (the owner's choice): Nandi's voices here are
 // Live and the answer to a Talk-button turn. So the brain always hears
@@ -57,9 +62,10 @@ const SPEAK_FIRST = false
 // 'dak': this screen shows the owner's Dak (the bell and the box, lib/dak.js) and hands the brain's offers to Live
 // 'munshi': it asks about a card aloud when the brain tells it to (prompt_ask), and never by itself
 // 'cards': it keeps the rule book, does the brain's card_do, and reports what is open (lib/stage/)
-const FEATURES = ['presence', 'speak_flag', 'talk', 'wake_claim', 'dak', 'munshi', 'cards']
+// 'call': it wants to know when he is on a call on this PC
+const FEATURES = ['presence', 'speak_flag', 'talk', 'wake_claim', 'dak', 'munshi', 'cards', 'call']
 // A change in one of these sends a frame. Never last_input_s on its own.
-const TRIGGERS = ['visible', 'focused', 'app_front', 'voice', 'can_speak', 'can_listen', 'asks', 'speak_on', 'listen_on', 'dnd']
+const TRIGGERS = ['visible', 'focused', 'app_front', 'voice', 'can_speak', 'can_listen', 'asks', 'speak_on', 'listen_on', 'dnd', 'mic', 'in_call']
 const DEBOUNCE_MS = 2000
 const IDLE_MS = 60000
 // Input events arrive in bursts (a scroll, a sentence typed): look again at
@@ -143,7 +149,7 @@ export function registerFields() {
 
 let sender = null                                   // frame → true when it went out (clientControl's sendDisplay)
 // What the voice UI last said (setPresence); listen_on matters in talk mode only.
-const app = { voice: 'off', can_listen: false, hold: false, listen_on: false, dnd: false, asks: false, live_asks: false }
+const app = { voice: 'off', can_listen: false, hold: false, listen_on: false, dnd: false, asks: false, live_asks: false, in_call: false }
 let talkOn = false                                  // the brain switched talk mode on for this socket
 let lastInputAt = 0                                 // the last real input, ms; 0 = none since the page loaded
 let lastCheckAt = 0
@@ -192,12 +198,14 @@ function current() {
       : SPEAK_FIRST && playable && !app.hold && (isDesktop || userActive() === true),
     can_listen: app.can_listen,
     // A page nobody has touched yet may not play sound; the desktop app always may.
-    asks: app.live_asks || (app.asks && playable && !app.dnd && (isDesktop || userActive() !== false)),
+    asks: !app.in_call && (app.live_asks || (app.asks && playable && !app.dnd && (isDesktop || userActive() !== false))),
+    mic: micInUse(),
+    in_call: app.in_call,
   }
   if (talkOn) {
     now.speak_on = SPEAK_FIRST
     now.listen_on = app.listen_on
-    now.dnd = app.dnd
+    now.dnd = app.dnd || app.in_call
   }
   if (win) now.app_front = visible && focused
   return now
@@ -229,7 +237,9 @@ function check() {
   const off = (sent.asks === true && !now.asks)
     || (sent.speak_on === true && now.speak_on === false) || (sent.listen_on === true && now.listen_on === false)
     || (sent.dnd === false && now.dnd === true)
-  if (hid || mute || deaf || off) {
+  // Its microphone went on: the brain must hear it before it takes that recording for a call.
+  const mic = now.mic && sent.mic !== true
+  if (hid || mute || deaf || off || mic) {
     sendNow()
     return
   }
@@ -252,7 +262,7 @@ export function sendPresence() {
 
 /**
  * What the voice UI knows: { voice: 'off'|'asleep'|'listening'|'speaking', can_listen: bool,
- * hold: bool, listen_on: bool, dnd: bool, asks: bool, live_asks: bool }. `hold`: a voice
+ * hold: bool, listen_on: bool, dnd: bool, asks: bool, live_asks: bool, in_call: bool }. `hold`: a voice
  * conversation here is awake (or answering), so an alert chosen for this screen to speak would only
  * wait: can_speak is false meanwhile (not in talk mode). listen_on / dnd: see the header (talk mode
  * only). `live_asks`: Live runs on this page and can ask about a card (asleep too: it wakes for it);
@@ -267,6 +277,7 @@ export function setPresence(patch) {
     if (typeof patch?.dnd === 'boolean') app.dnd = patch.dnd
     if (typeof patch?.asks === 'boolean') app.asks = patch.asks
     if (typeof patch?.live_asks === 'boolean') app.live_asks = patch.live_asks
+    if (typeof patch?.in_call === 'boolean') app.in_call = patch.in_call
     check()
   })
 }
@@ -395,4 +406,6 @@ if (typeof window !== 'undefined') {
   window.addEventListener('blur', onChange)
   // The desktop app: its shell says when the window shows, hides or comes to the front.
   if (isDesktop) guard(() => onWindowState(onChange))
+  watchMic()
+  onMicUse(onChange)
 }

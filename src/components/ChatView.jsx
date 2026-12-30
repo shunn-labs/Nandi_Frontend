@@ -150,8 +150,10 @@ const AnswerCard = memo(function AnswerCard({ msg }) {
   )
 })
 
-// Live was on in this tab: a reload follows it again (lib/live.js).
+// Live was on in this tab: a reload follows it again (lib/live.js). In the desktop app also after the app or
+// the PC started again: Live there may stay on all day.
 const LIVE_KEY = 'nandi_live_on'
+const liveMemory = () => (isDesktop ? localStorage : sessionStorage)
 
 /** This page can open a microphone at all (a browser gives one only to a secure page). */
 const hasMic = () => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
@@ -378,7 +380,7 @@ export default function ChatView({ onLogout }) {
       if (st.on && !liveOnRef.current) munshiRef.current?.stop()       // Live asks about the cards now
       liveOnRef.current = st.on
       if (!st.on) {
-        try { sessionStorage.removeItem(LIVE_KEY) } catch { /* storage blocked */ }
+        try { liveMemory().removeItem(LIVE_KEY) } catch { /* storage blocked */ }
       }
       // Live could not start, or stopped by itself: say why once (a missing key opens its settings).
       if (!st.on && st.error && st.error !== lastError) {
@@ -426,7 +428,7 @@ export default function ChatView({ onLogout }) {
     })
     // Reloaded while Live was on here: start it again (after one tap if the page may not play sound yet).
     let wasOn = false
-    try { wasOn = sessionStorage.getItem(LIVE_KEY) === '1' } catch { /* storage blocked */ }
+    try { wasOn = liveMemory().getItem(LIVE_KEY) === '1' } catch { /* storage blocked */ }
     if (wasOn) client.resume()
     // What the brain wrote for a Live task (a list, a table, more than its spoken line) comes
     // back only to Live's own connection: it gets the same Answer card a typed long answer gets.
@@ -938,6 +940,14 @@ export default function ChatView({ onLogout }) {
         })
         break
       }
+      case 'call_state': {
+        // The brain sees that he is on a call on this PC, or that it is over (its manager/pc_calls.py):
+        // Live is quiet meanwhile and back after it, as on the phone (spec L-034).
+        const call = asText(f.state) === 'on'
+        setPresence({ in_call: call })
+        liveRef.current?.callState(call ? 'on' : '')
+        break
+      }
       case 'tasks_changed': {
         // A task was created, changed or ran. The Tasks tab follows; a new one
         // is confirmed here so the user sees what was set up and when it runs.
@@ -1091,7 +1101,7 @@ export default function ChatView({ onLogout }) {
     // this page), the start says needKeys and the settings open (the subscription above).
     liveOnRef.current = true
     stopSpeech()
-    try { sessionStorage.setItem(LIVE_KEY, '1') } catch { /* storage blocked */ }
+    try { liveMemory().setItem(LIVE_KEY, '1') } catch { /* storage blocked */ }
     client.start()
   }, [])
   const toggleLive = useCallback(() => setLive(!liveRef.current.getState().on), [setLive])
@@ -1910,6 +1920,7 @@ export default function ChatView({ onLogout }) {
                   : <>Say “Hey Nandi”, or tap the globe, to wake Live</>)
                   : liveUi.pcMode ? <>PC agent is on · every sentence is a command for your PC</>
                     : <>Live is listening · tap the globe to put it to sleep</>)
+                : liveUi.on && !liveUi.tap ? <>Live is connecting…</>
                 : <>Click the core or {spaceHint.split(' ')[0]} <kbd>Space</kbd> to talk · tap either to stop Nandi</>}
             </p>
           )}
