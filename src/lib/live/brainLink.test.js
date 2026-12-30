@@ -297,6 +297,34 @@ test('a_task_with_a_quick_pick_sends_it_in_the_query_frame', async () => {
   assert.ok(!('quick' in seen[1]))
 })
 
+test('several things in one line on the wire (spec L-029): one part says which line it is from; a PC sentence may end in sleep', async () => {
+  up()
+  const seen = []
+  const answers = [{ response: 'Done.', speech: 'Done.' }, { response: '', speech: '', pc: 'done', pc_then: 'sleep' }, { response: '', speech: '', pc: 'done' }]
+  for (const a of answers) {
+    server.enqueue(brain({}, (q, ws) => {
+      seen.push(q)
+      ws.send(JSON.stringify({ type: 'response', request_id: q.request_id, status: 'ok', errors: [], ...a }))
+    }))
+  }
+  const line = 'turn on the fan and message Rahul that I left'
+  const part = new LiveTask('live-1-1', 'Turn on the fan', line, 'en')
+  part.partOf = line + ' x'.repeat(2000)
+  const l = link()
+  assert.equal((await l.run(part, () => {})).then, '')
+  assert.equal(seen[0].query, 'Turn on the fan')
+  assert.equal(seen[0].part_of.length, 2000, 'cut to what the brain takes')
+  assert.ok(seen[0].part_of.startsWith(line))
+  assert.ok(!('pc_then' in seen[0]))
+
+  const pc = new LiveTask('live-1-2', 'close this window and go to sleep', 'close this window and go to sleep', 'en')
+  pc.pc = true
+  assert.equal((await l.run(pc, () => {})).then, 'sleep')
+  assert.deepEqual([seen[1].pc, seen[1].pc_then], [true, true], 'the brain may answer with what he asked of Nandi herself')
+  assert.ok(!('part_of' in seen[1]), 'a whole line: no key')
+  assert.equal((await l.run(pc, () => {})).then, '', 'an older brain says nothing of it')
+})
+
 test('no_sign_in_answer_in_connect_s_is_down', async () => {
   up()
   const c = { t: 0 }

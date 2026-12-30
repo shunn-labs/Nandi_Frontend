@@ -50,12 +50,14 @@ import { arr, asText, bool, jsonObj, str } from './types.js'
 
 // ── the protocol (Nandi_Brain_Server api/chat.py) ───────────────────────
 //   → {"type":"auth","token"}                ← {"status":"authenticated","features":["speech"]}
-//   → {"query", client_id, device_name, request_id, attachments, stream, speech, mode, lang, source?, quick?, effort?}
+//   → {"query", client_id, device_name, request_id, attachments, stream, speech, mode, lang, source?, quick?, effort?, part_of?}
 //   ← progress / delta / speech_delta … then response, each with the query's request_id
 //     (quick, spec L-020: {tool, device, args, confidence}, Chetana's pick of one of the brain's listed quick
 //     actions; the brain tries its quick road first and goes its normal way when a check fails; an older brain
 //     ignores the key. effort, spec L-021: "quick" | "auto" | "deep", how hard the brain should work, from his
-//     words; the brain's roads: quick = low effort and few steps, deep = the long road; absent = auto)
+//     words; the brain's roads: quick = low effort and few steps, deep = the long road; absent = auto.
+//     part_of, spec L-029: his whole line, when the query is only one of the things it asked for: the brain does
+//     that one alone; the others come as queries of their own)
 //   → {"type":"cancel","request_id"} · {"type":"ping"} ← {"type":"pong"}
 //   → {"type":"note","request_id","source":"live",client_id,device_name,"lines":[{who,text,lang}]}
 //                                             ← {"type":"noted"} | {"type":"note_error","error"}
@@ -71,7 +73,9 @@ import { arr, asText, bool, jsonObj, str } from './types.js'
 //   → {"type":"pc_prepare","words",client_id}  no answer
 //     (spec L-024, the PC agent mode: his sentence as heard, for the brain's small AI with PC buttons; the
 //     early frame says Nandi's normal road took it over; pc_prepare lets it start on half a sentence, and
-//     with no words tells it the mode was just switched on; only when the features list "pc_mode")
+//     with no words tells it the mode was just switched on; only when the features list "pc_mode". With
+//     "pc_then": true in the query (spec L-029) the response may carry "pc_then": sleep | off: he also, or only,
+//     told Nandi to sleep, or ended the mode)
 //   → a control frame with "screen": true, and "only" | "judged" | "talk" | "pc": true
 //                                             ← control_result with "status":"screen","sound","say"
 //     (spec L-025, the cards on his screen: "close the second one", "clear the screen" are done at once on the
@@ -104,13 +108,15 @@ export const ChatProtocol = {
    * speaker (spec L-028): { verdict: "unsure", score, via } when it is not sure that he said it: the brain then lets
    * only harmless tools through. Null = no key. Only for a brain that knows the word (canUnsure): an older one would
    * read it as "not checked".
+   * partOf (spec L-029): his whole line, when this is one of several things it asked for; '' = no key.
    */
   query(text, clientId, deviceName, requestId, { attachments = [], voice = false, lang = '', stream = true, source = '', quick = null,
-    effort = '', pc = false, speaker = null } = {}) {
+    effort = '', pc = false, speaker = null, partOf = '' } = {}) {
     return JSON.stringify({
       query: text, client_id: clientId, device_name: deviceName, request_id: requestId,
       attachments, stream, speech: true, mode: voice ? 'voice' : '', lang, ...(source ? { source } : {}), ...(quick ? { quick } : {}),
-      ...(effort ? { effort } : {}), ...(pc ? { pc: true } : {}), ...(speaker ? { speaker } : {}),
+      ...(effort ? { effort } : {}), ...(pc ? { pc: true, pc_then: true } : {}), ...(speaker ? { speaker } : {}),
+      ...(partOf ? { part_of: String(partOf).slice(0, 2000) } : {}),
     })
   },
 
@@ -159,7 +165,7 @@ export const ChatProtocol = {
 
   /**
    * One frame from the brain: { type: authenticated | auth_failed | progress | pc | delta | response | pong | control_result | other, … }.
-   * A response is { requestId, response, status, speech, streamed, speechStreamed, errors, pc, screen, duplicate }.
+   * A response is { requestId, response, status, speech, streamed, speechStreamed, errors, pc, pcThen, screen, duplicate }.
    */
   parse(text) {
     const o = jsonObj(text)
@@ -187,6 +193,7 @@ export const ChatProtocol = {
           errors: arr(o, 'errors').map(e => (isObject(e) ? (str(e, 'message') || str(e, 'hint')) : null))
             .filter(x => x != null && !isBlank(x)),
           pc: str(o, 'pc'),
+          pcThen: str(o, 'pc_then'),
           screen: str(o, 'screen'),
         })
       case 'pong':
@@ -595,7 +602,7 @@ export class BrainLink {
   async run(task, onProgress, signal) {
     const query = ChatProtocol.query(task.query(), this.clientId, this.deviceName, task.id,
       { voice: true, lang: task.lang === 'en' ? 'en' : 'hi', stream: false, source: 'live', quick: task.quick, effort: task.effort || '',
-        pc: !!task.pc, speaker: task.speaker || null })
+        pc: !!task.pc, speaker: task.speaker || null, partOf: task.partOf || '' })
     let s = null
     let w = null
     for (let attempt = 0; ; attempt++) {
@@ -617,7 +624,7 @@ export class BrainLink {
         const f = ChatProtocol.parse(ev.text)                    // its own request's frames only (connect() sorts them)
         if (f.type === 'progress') onProgress(f.message)
         else if (f.type === 'pc') onProgress('', f.status, f.line)
-        else if (f.type === 'response') return new BrainAnswer(f.status, f.speech, f.response, f.errors, f.pc || '', f.screen || '')
+        else if (f.type === 'response') return new BrainAnswer(f.status, f.speech, f.response, f.errors, f.pc || '', f.screen || '', f.pcThen || '')
       }
     } catch (e) {
       if (e instanceof LinkLost) this.forget(s)

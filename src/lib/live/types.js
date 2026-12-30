@@ -126,7 +126,7 @@ export class HeardLine {
 /** The judge's answer for one line: who it was for, what kind, the reply. */
 export class Verdict {
   constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false, risk = '', action = null, effort = '', covers = '',
-    harmless = false) {
+    harmless = false, more = []) {
     this.to = to
     this.kind = kind
     this.confidence = confidence
@@ -135,8 +135,14 @@ export class Verdict {
     this.lang = lang
     this.ms = ms
     this.tokens = tokens
-    /** A device that can sleep: the same line gives a command AND tells Nandi to sleep afterwards. */
-    this.thenSleep = thenSleep
+    /**
+     * v25 (spec L-029): what the same line asks for besides, in his order: further commands { do: 'command', after,
+     * ask, command, risk, harmless, action, effort, covers } (each its own task; `after`: only once the one before it
+     * is done; `ask`: he wants to hear the answer), then Nandi's own states { do: 'sleep' | 'pc_on' | 'pc_off' }
+     * unless the line's kind says that already. `thenSleep` is how an older pack, and the test build's, says "… and
+     * then sleep".
+     */
+    this.more = (more.length || !thenSleep ? more : [{ do: 'sleep' }]).filter(x => x.do !== kind)
     /** v4, brain mode: "low" (lights, a question) goes at once; "high" or missing is held. */
     this.risk = risk
     /**
@@ -178,8 +184,39 @@ export class Verdict {
     const primitive = c !== undefined && (c === null || typeof c !== 'object')
     return new Verdict(s('to', 'unclear'), s('kind', 'none'), primitive ? num(d, 'confidence') : 0,
       s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep), s('risk', ''), action(d.action), effort(d.effort), covers(d.covers),
-      flag(d.harmless))
+      flag(d.harmless), more(d.more, d.then))
   }
+
+  /** Does the line also ask for this state of Nandi's own: 'sleep', 'pc_on' or 'pc_off'? */
+  wants(state) {
+    return this.more.some(x => x.do === state)
+  }
+
+  /** The further commands of the line (without its first one). */
+  get commands() {
+    return this.more.filter(x => x.do === 'command')
+  }
+}
+
+/** Further commands one line may hold (spec L-029); more than that is one big task for the brain. */
+export const MORE_MAX = 3
+const STATES = new Set(['sleep', 'pc_on', 'pc_off'])
+
+/**
+ * The judge's `more` (at most MORE_MAX further commands, in his order; a "question" is one whose answer he wants to hear)
+ * and its `then` (Nandi's own states, each once). What is not one of these is left out.
+ */
+function more(list, then) {
+  const out = []
+  for (const m of Array.isArray(list) ? list : []) {
+    if (m == null || typeof m !== 'object' || Array.isArray(m) || out.length >= MORE_MAX) continue
+    const command = pyStrip(asText(m.command))
+    if (command === '' || !['command', 'question'].includes(m.do)) continue
+    out.push({ do: 'command', after: flag(m.after), ask: m.do === 'question', command, risk: asText(m.risk), harmless: flag(m.harmless),
+      action: action(m.action), effort: effort(m.effort), covers: covers(m.covers) })
+  }
+  for (const x of new Set(Array.isArray(then) ? then : [])) if (STATES.has(x)) out.push({ do: x })
+  return out
 }
 
 /** The pack's effort levels (spec L-021); anything else, or nothing, is '' (auto). */
@@ -296,7 +333,7 @@ function request(pack, system, user, schema, maxTokens) {
 
 /**
  * One line to judge: the brain-mode instructions when the brain is connected; on a device that can
- * sleep, the sleep versions (kind "sleep" and then_sleep) of either (phone: LiveNet ClaudeJudge).
+ * sleep, the sleep versions (with the kind "sleep") of either (phone: LiveNet ClaudeJudge).
  * `line` (v16, spec L-019) is the judged text itself (the joined text when two pieces merged): not part of
  * the Messages call, but a judge that goes through the brain hands it over, so the brain can prepare his
  * memory for these words while Haiku decides.

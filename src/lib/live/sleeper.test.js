@@ -205,6 +205,19 @@ test('a_card_wakes_it_without_a_chime_and_it_goes_back_without_a_word', () => ru
   assert.equal(last(r.wakes('sleep')).reason, 'card')
 }))
 
+test('by_itself_after_quiet_minutes_it_goes_without_a_goodbye_or_a_chime', () => runTest(async (s) => {   // spec L-029
+  const r = await asleepRig(s, { outcomeS: 0 })
+  await r.s.wake(r.s.wakeNow())
+  await s.advanceUntilIdle()
+  const played = r.voice.played.length
+  await r.s.sleep('idle')
+  await s.advanceUntilIdle()
+  assert.ok(r.allAsleep())
+  assert.equal(r.voice.played.length, played)
+  assert.deepEqual(r.voice.said, [])
+  assert.equal(last(r.wakes('sleep')).reason, 'idle')
+}))
+
 test('a_wake_used_for_nandi_is_not_suspect', () => runTest(async (s) => {
   const r = await asleepRig(s, { verdicts: verdictMap([['what time is it', v('nandi', 'question', 0.95, 'Sir, 10 baje hain.')]]), outcomeS: 0.05 })
   await r.s.wake(r.s.wakeNow())

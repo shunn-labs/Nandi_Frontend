@@ -133,6 +133,17 @@ export class Reporter {
     if (untold.length) this.tasks.markTold(untold, 'voice door')
   }
 
+  /**
+   * spec L-029: Nandi sleeps as soon as these are done, and says goodbye then: what simply worked needs no words of its
+   * own (the screen has it). → is something of them still to be told?
+   */
+  settle(tasks) {
+    const plain = this.box.filter(t => tasks.includes(t) && t.status === 'done' && this.isPlain(t))
+    for (const t of plain) this.box.splice(this.box.indexOf(t), 1)
+    if (plain.length) this.tasks.markTold(plain, 'then sleep')
+    return this.busy || this.box.some(t => tasks.includes(t))
+  }
+
   /** He answered a card by voice: "I need your OK on the screen" is not said after that. */
   dropNeedsYou() {
     this.notes.length = 0

@@ -126,6 +126,7 @@ export class LiveEngine {
    *             warmTts: true = open the voice's connection ahead of speech (spec L-015; the voice server)
    *             spec L-028: level: false = no automatic volume; keepClip(id, line) keeps the recording of a line that is
    *             surely his voice (line.raw, 16 kHz as the mic gave it); load() → how busy the machine is, for slow lines
+   *             spec L-029: idleSleepMin: the quiet minutes after which Nandi sleeps by herself, instead of the pack's; 0 = never
    * storage     localStorage (keys, meter, day logs, task records), or a fake
    * brain       { getToken, url, httpUrl?, clientId, deviceName, recentChat? } – commands go to Nandi's brain; null =
    *             the test build's pretend commands (the lab). recentChat(n) → [{ who: owner|nandi, text }]:
@@ -327,6 +328,7 @@ export class LiveEngine {
     s.conductor.voiceGate = deps.voiceGate || null               // voice ID (spec L-011): the voice server's Live only
     s.conductor.keepClip = deps.keepClip || null                 // spec L-028: likewise
     s.conductor.load = deps.load || null
+    if (deps.idleSleepMin != null) s.conductor.idleSleepS = 60 * deps.idleSleepMin   // spec L-029: instead of the pack's
     if (this.link) {
       // small talk Haiku answered itself goes into Nandi's conversation too (spec L-008), in the background
       s.conductor.onExchange = (heard, said, lang) => {
