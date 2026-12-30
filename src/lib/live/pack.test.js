@@ -9,6 +9,9 @@ import { parsePack } from './pack.js'
 import { pack, packText } from './test/testRig.js'
 import { stamp, storedStamp, restamped } from './test/packStamp.js'
 
+/** The prompt's examples with the brain connected, read as the judge's answers they are. */
+const brainExamples = system => system.split('\n').filter(l => l.startsWith('{"to":') && l.includes('"action":')).map(l => JSON.parse(l))
+
 const lock = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'pack', 'spec.lock.json'), 'utf8'))
 
 test('the_stamp_is_right_for_the_content_and_the_lock', () => {
@@ -47,10 +50,10 @@ test('pack_v3_carries_the_sleep_section', () => {
   for (const k of ['addendum', 'system', 'brainSystem']) assert.ok(pack.sleep[k].length > 0, k)
   assert.equal(pack.sleep.verdictSchema.type, 'object')
   assert.equal(pack.sleep.brainVerdictSchema.type, 'object')
-  assert.ok(pack.timing.wakePrerollMs > 0 && pack.timing.sleepConfirmS > 0 && pack.timing.wakeOutcomeS > 0)
-  assert.ok(pack.thresholds.sleepConf > 0.5 && pack.thresholds.sleepAnswerMaxWords >= 1)
+  assert.ok(pack.timing.wakePrerollMs > 0 && pack.timing.wakeOutcomeS > 0)
+  assert.ok(pack.thresholds.sleepConf > 0.5)
   assert.ok(pack.words.sleepPhrases.length > 20 && pack.words.sleepFillers.length > 0)
-  for (const key of ['sleep', 'sleep_ask']) assert.ok(pack.clips[key].length >= 1, `clip ${key}`)
+  assert.ok(pack.clips.sleep.length >= 1)
   assert.ok(!pack.clips.sleep.some(l => /clap|ताली/i.test(l)), 'the goodnight line has no clap (no clap on the web)')
 })
 
@@ -140,7 +143,7 @@ test('pack_v5_quick_lines_have_6_to_12_versions_and_never_say_the_wake_word', ()
     assert.ok(lines.length >= 6 && lines.length <= 12, `${key}: ${lines.length} versions`)
     assert.equal(new Set(lines).size, lines.length, `${key}: all different`)
     for (const l of lines) {
-      assert.ok(!/sir\b/i.test(l), l)
+      assert.ok(key === 'sleep' || !/sir\b/i.test(l), `${l}: only a goodbye may say it (his words, spec L-029)`)
       assert.ok(!/nandi|नंदी/i.test(l), `${l}: Nandi's own voice must never say its wake word`)
       assert.ok(!/clap|ताली/i.test(l), l)
     }
@@ -166,7 +169,7 @@ test('pack_v6_the_brainless_rule_only_applies_without_the_brain', () => {
 })
 
 test('pack_v8_voice_id_timings_and_the_refusal_lines', () => {
-  assert.deepEqual(pack.voiceId, { followS: 20, refuseEveryS: 60, minSpeechS: 1.0, unsureMin: 0.3, unsureConf: 0.7 })
+  assert.deepEqual(pack.voiceId, { followS: 20, refuseEveryS: 60, minSpeechS: 1.0, unsureMin: 0.3, unsureConf: 0.7, shortHis: 0.5, shortNot: 0.12 })
   const lines = pack.clips.not_owner
   assert.ok(lines.length >= 6 && lines.length <= 12, 'the refusal has 6 to 12 versions')
   assert.ok(lines.some(t => /[\u0900-\u097F]/.test(t)) && lines.some(t => /^[\x20-\x7E]+$/.test(t)), 'English and Hindi')
@@ -305,7 +308,7 @@ test('pack_v17_chetana_picks_the_quick_action', () => {
     assert.ok(system.includes('quick_actions'), `${name}: the examples show the context key`)
     assert.ok(system.includes('"action":{"tool":"ubuntu_control.set_volume","device":"pc","args":[{"name":"percent","value":"30"}]}'), `${name}: the filled example`)
     assert.ok(system.includes('NEW LINE: "Nandi, shut down the PC and lights off"'), `${name}: the two-part example`)
-    assert.equal((system.match(/"action":null/g) || []).length, 14, `${name}: every brain-connected example carries action (7 in v17, +2 effort examples in v18, +2 in v19, +3 in v20)`)
+    assert.ok((system.match(/"action":null/g) || []).length >= 14, `${name}: every brain-connected example carries action`)
     assert.ok(!system.includes('QUICK ACTIONS (one per line'), `${name}: the list itself is not in the cached system text`)
   }
   for (const system of [pack.judge.system, pack.sleep.system]) assert.ok(!system.includes('7. action') && !system.includes('"action"'), 'no brain: no action field')
@@ -344,10 +347,9 @@ test('pack_v18_four_tasks_at_once_and_the_verdicts_effort', () => {
       assert.ok(system.includes(w), `${name}: ${w}`)
     }
     assert.ok(system.indexOf('7. action') < system.indexOf('8. effort') && system.indexOf('8. effort') < system.indexOf('Examples with the brain connected'), `${name}: after action, before the examples`)
-    assert.equal((system.match(/"effort":"auto"/g) || []).length, 14, `${name}: the brain-connected examples of v17, v19 and v20 say auto`)
-    assert.ok(system.includes('NEW LINE: "Nandi jaldi se fan off kar do"') && system.includes('"action":null,"covers":"none","effort":"quick"}'), `${name}: a quick example`)
-    assert.ok(system.includes('achhe se socho aur solar panels') && system.includes('"action":null,"covers":"none","effort":"deep"}'), `${name}: a deep example`)
-    assert.equal((system.match(/"effort":"/g) || []).length, 17, `${name}: every brain-connected example carries effort, no other`)
+    assert.ok(system.includes('NEW LINE: "Nandi jaldi se fan off kar do"') && system.includes('"action":null,"covers":"none","effort":"quick",'), `${name}: a quick example`)
+    assert.ok(system.includes('achhe se socho aur solar panels') && system.includes('"action":null,"covers":"none","effort":"deep",'), `${name}: a deep example`)
+    for (const e of brainExamples(system)) assert.ok(['quick', 'auto', 'deep'].includes(e.effort), `${name}: every brain-connected example carries effort`)
   }
   for (const system of [pack.judge.system, pack.sleep.system]) assert.ok(!system.includes('8. effort') && !system.includes('"effort"'), 'no brain: no effort field')
   assert.ok(pack.brain.system.startsWith(pack.judge.system.slice(0, -'Reply with the JSON object only.\n'.length)), 'the no-brain prompt is still its prefix')
@@ -372,16 +374,16 @@ test('pack_v19_a_quick_pick_only_for_his_whole_line', () => {
   for (const schema of [pack.judge.verdictSchema, pack.sleep.verdictSchema]) assert.ok(!('covers' in schema.properties), 'no brain: no covers')
   for (const [name, system] of Object.entries({ brain: pack.brain.system, sleepBrain: pack.sleep.brainSystem })) {
     for (const w of ['It is a shortcut for the plainest commands only. null is always safe', 'kind is quick_command (a question or a correction never has one)',
-      'his whole line asks for exactly ONE thing and one listed action does all of it', 'every argument is something he said in this line',
+      'this command asks for exactly ONE thing and one listed action does all of it', 'every argument is something he said in this line',
       'he names no device and it is not about a light, a switch or Nandi\'s own screen', 'the line leans on something said before', 'When unsure, null.', 'covers — written after action']) {
       assert.ok(system.includes(w), `${name}: ${w}`)
     }
     assert.ok(!system.includes('Fill action only when kind is quick_command, risk is low, and exactly ONE'), `${name}: the old, looser rule is gone`)
     // every example says it, and it agrees with the example's own action
-    const examples = system.split('\n').filter(l => l.startsWith('{') && l.includes('"action":')).map(l => JSON.parse(l))
-    assert.equal(examples.length, 17, name)
-    for (const e of examples) assert.equal(e.covers, e.action ? 'all' : 'none', `${name}: ${e.command}`)
-    assert.deepEqual(examples.filter(e => e.action).map(e => e.action.tool).sort(), ['android.set_setting', 'screen.close', 'ubuntu_control.set_volume'], name)
+    const examples = brainExamples(system)
+    assert.ok(examples.length >= 17, name)
+    for (const e of examples.flatMap(e => [e, ...e.more])) assert.equal(e.covers, e.action ? 'all' : 'none', `${name}: ${e.command}`)
+    assert.deepEqual([...new Set(examples.filter(e => e.action).map(e => e.action.tool))].sort(), ['android.set_setting', 'screen.close', 'ubuntu_control.set_volume'], name)
     for (const l of ['mere phone ka torch on kar do', 'PC pe YouTube kholo aur koi bhajan chala do', 'volume thoda kam karo']) assert.ok(system.includes(`NEW LINE: "${/torch/.test(l) ? 'Nandi, ' : ''}${l}"`), `${name}: ${l}`)
   }
   for (const system of [pack.judge.system, pack.sleep.system]) assert.ok(!system.includes('"covers"'), 'no brain: no covers field')
@@ -455,4 +457,62 @@ test('pack_v22_the_cards_on_his_screen', () => {
   const half = JSON.parse(packText)
   delete half.screen.act
   assert.throws(() => parsePack(half), /screen\.act/)
+})
+
+test('pack_v25_several_things_in_one_line_and_sleep_without_asking', () => {   // spec L-029
+  assert.ok(pack.version >= 25)
+  const parts = ['risk', 'harmless', 'action', 'covers', 'effort']
+  for (const [name, schema, states] of [['brain', pack.brain.verdictSchema, ['pc_on', 'pc_off']],
+    ['sleepBrain', pack.sleep.brainVerdictSchema, ['sleep', 'pc_on', 'pc_off']]]) {
+    assert.deepEqual(Object.keys(schema.properties), ['to', 'kind', 'confidence', 'parts', 'say', 'command', 'lang', ...parts.slice(0, 3), 'covers', 'effort',
+      'more', 'then'], `${name}: counted before the first command is written; what follows comes last, so one command is as fast as before`)
+    assert.deepEqual(schema.required, Object.keys(schema.properties), `${name}: every field, every time`)
+    for (const k of states) assert.ok(schema.properties.kind.enum.includes(k), `${name}: ${k} is a kind`)
+    assert.deepEqual(schema.properties.then.items.enum, states, `${name}: what a line asks of Nandi itself`)
+    const one = schema.properties.more.items
+    assert.deepEqual([one.type, one.additionalProperties, one.anyOf], ['object', false, undefined], `${name}: one flat shape (a choice of two costs a quarter of a second)`)
+    assert.deepEqual(one.required, ['do', 'after', 'command', ...parts], name)
+    assert.deepEqual(one.properties.do.enum, ['command', 'question'], name)
+    for (const k of parts) assert.deepEqual(one.properties[k], schema.properties[k], `${name}: ${k} is read the same way for every part`)
+  }
+  assert.ok(!pack.brain.verdictSchema.properties.kind.enum.includes('sleep'), 'a device that cannot sleep')
+  assert.equal(pack.judge.maxTokens, 600, 'room for four commands')
+  for (const schema of [pack.judge.verdictSchema, pack.sleep.verdictSchema]) assert.ok(!('more' in schema.properties), 'no brain: one thing at a time')
+
+  for (const [name, system] of Object.entries({ brain: pack.brain.system, sleepBrain: pack.sleep.brainSystem })) {
+    for (const w of ['9. parts, more, then', '- "pc_on" / "pc_off"', '"command" is the first part ONLY', 'Decide "to" first', 'He also gives orders to other assistants on this PC',
+      'never build a command out of it']) assert.ok(system.includes(w), `${name}: ${w}`)
+    assert.ok(!system.includes('One line is one command: never split it') && !system.includes('then_sleep'), `${name}: the old rules are gone`)
+    const examples = brainExamples(system)
+    for (const e of examples) {
+      assert.equal(e.parts, (e.command ? 1 : 0) + e.more.length, `${name}: ${e.command || e.kind}: the count is right`)
+      assert.ok(!/\b(his|the owner|the user)\b/i.test([e.command, ...e.more.map(m => m.command)].join(' ')), `${name}: "${e.command}" is written as he would type it`)
+      assert.ok(!e.then.includes(e.kind), `${name}: nothing is said twice`)
+      assert.ok(e.kind !== 'sleep' || e.parts === 0, `${name}: with work beside it, sleep stands in then`)
+    }
+    assert.ok(examples.some(e => e.more.some(m => m.after)) && examples.some(e => e.more.some(m => !m.after)), `${name}: one after the other, and side by side`)
+    assert.ok(examples.some(e => e.then.includes('pc_on')) && examples.some(e => e.kind === 'pc_off'), `${name}: the PC agent beside a command, and alone`)
+    assert.equal(examples.some(e => e.then.includes('sleep')), name === 'sleepBrain', name)
+  }
+  // both prompts are still put together from the same pieces
+  const end = 'Reply with the JSON object only.\n'
+  const sl = JSON.parse(packText).sleep
+  assert.equal(pack.sleep.brainSystem, pack.brain.system.slice(0, -end.length) + sl.brain_addendum + '\n' + end)
+  assert.equal(pack.sleep.system, pack.judge.system.slice(0, -end.length) + sl.addendum + '\n' + end)
+
+  // short goodbyes, English and Hindi; no question among them, and nothing that only fits the night
+  for (const t of pack.clips.sleep) {
+    assert.ok(t.split(/\s+/).length <= 3, `${t}: at most three words`)
+    assert.ok(!/[?？]|night|रात/i.test(t), t)
+  }
+  assert.ok(pack.clips.sleep.some(t => /[\u0900-\u097F]/.test(t)) && pack.clips.sleep.some(t => /^[\x20-\x7E]+$/.test(t)))
+  for (const t of ['go for sleep', 'you can take rest', 'so jana', 'सो जाना']) assert.ok(pack.words.sleepPhrases.includes(t), t)
+  for (const w of ['एक', 'काम', 'अ', 'uh', 'अच्छा']) assert.ok(pack.brain.pcMode.small.includes(w), `${w} beside "activate the PC agent"`)
+  assert.deepEqual([pack.timing.idleSleepS, pack.timing.sleepWaitS], [300, 8])
+
+  // an older pack: no timer, no short-line rule (spec L-030), and an answer without the new fields still reads
+  const old = JSON.parse(packText)
+  delete old.timing.idle_sleep_min; delete old.timing.sleep_wait_s; delete old.voice_id.short_his; delete old.voice_id.short_not
+  const p = parsePack(old)
+  assert.deepEqual([p.timing.idleSleepS, p.timing.sleepWaitS, p.voiceId.shortHis, p.voiceId.shortNot], [0, 8, Infinity, -Infinity])
 })

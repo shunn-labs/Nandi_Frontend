@@ -731,6 +731,66 @@ test('a_task_carries_the_judges_effort_to_the_link', () => runTest(async (s) => 
   r.stop()
 }))
 
+// ── spec L-029: several commands in one line ────────────────────────────
+test('one_part_of_a_longer_line_goes_to_the_brain_as_itself_with_the_whole_line_beside_it', () => runTest(async (s) => {
+  const r = rig(s)
+  const line = 'turn on the fan and tell me the weather'
+  const part = r.tl.add('Turn on the fan', line, 'en', { partOf: line })
+  assert.equal(part.query(), 'Turn on the fan', 'his exact words would ask the brain for the weather too')
+  assert.equal(part.partOf, line)
+  assert.equal(part.words, line, 'the records keep what he said')
+  const alone = r.tl.add('Turn on the light', 'light on karo', 'hi')
+  assert.equal(alone.query(), 'Turn on the light\n\n(His exact words: "light on karo")')
+  assert.equal(alone.partOf, '')
+}))
+
+test('a_task_waits_for_the_one_before_it_and_the_others_do_not', () => runTest(async (s) => {
+  const r = parallelRig(s, 0)
+  const first = r.tl.add('Open the garage camera', 'words', 'en', { holdS: 0 })
+  const beside = r.tl.add('Turn on the fan', 'words', 'en', { holdS: 0 })
+  const then = r.tl.add('Tell Papa the gate is open', 'words', 'en', { holdS: 0, after: first })
+  await s.runCurrent()
+  assert.deepEqual([first.status, beside.status, then.status], ['running', 'running', 'waiting'])
+  r.brain.release(beside.id)
+  await s.runCurrent()
+  assert.deepEqual([beside.status, then.status], ['done', 'waiting'], 'only its own one counts')
+  r.brain.release(first.id)
+  await s.runCurrent()
+  assert.equal(then.status, 'running')
+  r.brain.release(then.id)
+  await s.advanceUntilIdle()
+  assert.deepEqual([first.status, beside.status, then.status], ['done', 'done', 'done'])
+  r.stop()
+}))
+
+test('when_the_one_before_fails_the_next_is_not_done_and_he_is_told', () => runTest(async (s) => {
+  const r = parallelRig(s, 0)
+  const a = r.tl.add('Turn on the camera of my tab', 'words', 'en', { holdS: 0 })
+  const b = r.tl.add('Send me a photo', 'words', 'en', { holdS: 0, after: a })
+  const c = r.tl.add('Close the camera', 'words', 'en', { holdS: 0, after: b })
+  await s.runCurrent()
+  r.brain.release(a.id, 'error')
+  await s.advanceUntilIdle()
+  assert.deepEqual([a.status, b.status, c.status], ['error', 'cancelled', 'cancelled'], 'the whole chain stops')
+  assert.equal(b.error, 'not started: "Turn on the camera of my tab" before it did not work')
+  assert.deepEqual(r.finished.map(t => t.id).sort(), [a.id, b.id, c.id].sort(), 'none of them is dropped in silence')
+  assert.deepEqual(r.brain.queries.map(q => q[0]), [a.id], 'nothing of the rest reached the brain')
+  r.stop()
+}))
+
+test('ruko_drops_what_still_waits_for_the_one_before_it', () => runTest(async (s) => {
+  const r = parallelRig(s, 0)
+  const a = r.tl.add('Turn on the fan', 'words', 'en', { holdS: 0 })
+  const b = r.tl.add('Message Rahul that I left', 'words', 'en', { holdS: 0, after: a })
+  await s.runCurrent()
+  assert.equal(r.tl.cancelHeld(), 1)
+  assert.deepEqual([a.status, b.status], ['running', 'cancelled'])
+  r.brain.release(a.id)
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.finished.map(t => t.id), [a.id], 'he stopped it himself: it is not reported')
+  r.stop()
+}))
+
 test('stopping_the_worker_stops_the_running_jobs', () => runTest(async (s) => {
   const r = parallelRig(s, 2)
   await s.runCurrent()

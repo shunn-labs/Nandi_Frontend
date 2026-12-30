@@ -13,6 +13,9 @@
 
 import { codePoints, kept, pySplit } from './pyfmt.js'
 
+/** The sleep phrases that can only mean Nandi herself (the others, "shut down" or "quit", may be about a program). */
+const SLEEP_OR_REST = /(^| )(sleep|rest|so|sone|sojao|aaram|aram)( |$)|सो|आराम|स्लीप/
+
 export class LiveRules {
   /** words: pack.words, th: pack.thresholds. */
   constructor(words, th) {
@@ -189,11 +192,23 @@ export class LiveRules {
 
   /** A command line that ends by telling Nandi to sleep: "Nandi lights off karo aur tum so jao". */
   endsWithSleep(text) {
-    if (!this.hasName(text)) return false
+    return this.hasName(text) && this.endsWithOne(text, this.sleepSet)
+  }
+
+  /**
+   * spec L-029: his answer to a card, or a word about the screen, that ends with "… and then you can sleep". It is
+   * known to be for Nandi, so no name is needed; only phrases that speak of sleep or rest count ("… and shut down"
+   * may be about the PC).
+   */
+  thenSleeps(text) {
+    return this.endsWithOne(text, [...this.sleepSet].filter(p => SLEEP_OR_REST.test(p)))
+  }
+
+  endsWithOne(text, phrases) {
     const ws = this.withoutName(text)
     while (ws.length && this.sleepSingle.has(ws[ws.length - 1])) ws.pop()
     const tail = ' ' + ws.join(' ')
-    for (const p of this.sleepSet) if (tail.endsWith(` ${p}`)) return true
+    for (const p of phrases) if (tail.endsWith(` ${p}`)) return true
     return false
   }
 

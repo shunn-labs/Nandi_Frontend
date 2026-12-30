@@ -63,11 +63,18 @@ desktop app; no PC service is needed.
   Nothing is sent anywhere and nothing costs while it sleeps.
 - **"Hey Nandi"** (or a tap on the globe) wakes it, with a short chime. The last 2 s before the wake word go to
   Live too, so "Hey Nandi, lights off" works in one breath.
-- **"Nandi, so jao"**, **"Nandi, bye bye"**, "Nandi, you can sleep now" (or a tap on the globe) put it back to
-  sleep at once, with a saved goodnight line and a chime. If only the judge thinks you meant sleep, Nandi asks
-  first ("Sir, क्या मैं सो जाऊँ?"); "haan" sleeps, anything else keeps it awake.
+- **"Nandi, so jao"**, **"Nandi, bye bye"**, "you can sleep now" (or a tap on the globe) put it back to sleep at
+  once, with a short goodbye ("Okay sir.", "See you later.") and a chime. It never asks first. When it is not sure
+  that you meant Nandi, it stays awake and only shows a notice.
+- After **5 minutes** in which nothing was said to Nandi it sleeps by itself, without a word or a sound. The clock
+  stands still while a task runs, a card waits, you dictate a plan or the PC agent mode is on. (The number is
+  `timing.idle_sleep_min` in the pack; 0 switches it off.)
 - Awake, Live listens through this page's mic, all the time, and works out which lines are meant for Nandi.
-- Commands go to the brain **one at a time**, using this page's sign-in. Results land on this screen as usual.
+- **One sentence can hold several things**, up to four: "turn on the fan and tell me the weather, then you can sleep".
+  Each one goes to the brain as a command of its own, side by side, or one after the other when you say "after that". If the
+  first of such a pair fails, the next is not done and Nandi says so. "Sleep" and "PC agent on / off" in the same sentence
+  come last: before it sleeps, Nandi waits up to 8 s for the results, and a longer job goes on without it.
+- Commands go to the brain with this page's sign-in, up to four at the same time. Results land on this screen as usual.
   While Live is awake it keeps **one signed-in connection** to the brain, so a command doesn't wait for a new
   connection and sign-in; it is let go when Live sleeps or goes off.
 - A **low-risk** command (lights, fan, volume, music, an alarm, a question) goes to the brain at once. A **risky**

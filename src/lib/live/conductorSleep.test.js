@@ -1,14 +1,15 @@
 // The agent's tests/test_sleep.py, via the phone's Kotlin ConductorSleepTest.kt: sleep and wake on a
-// device that can sleep (the web, like the phone and the Pi). Only your words put Nandi to sleep, the
-// listed phrases need the name, Haiku's guesses are asked first, and nothing is acted on while asleep.
-// A conductor without a sleeper (the lab, the old rig) is unchanged.
+// device that can sleep (the web, like the phone and the Pi). Your words put Nandi to sleep, at once and
+// without a question (spec L-029), or five quiet minutes; the listed phrases need the name; nothing is
+// acted on while asleep. A conductor without a sleeper (the lab, the old rig) is unchanged.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { LiveMode } from './conductor.js'
 import { LiveGate } from './gate.js'
+import { parsePack } from './pack.js'
 import { LiveRules } from './rules.js'
 import { JudgeContext, Verdict } from './types.js'
-import { Clock, brainMode, heard, lines, makeConductor, pack, runTest, v, verdictMap } from './test/testRig.js'
+import { Clock, brainMode, heard, lines, makeConductor, pack, packText, runTest, v, verdictMap } from './test/testRig.js'
 
 const t = pack.timing
 const th = pack.thresholds
@@ -73,69 +74,43 @@ test('the_name_and_a_listed_phrase_sleep_at_once_without_a_model_call', () => ru
 }))
 
 // ── Haiku's guesses ─────────────────────────────────────────────────────
-test('without_the_name_haiku_decides_and_a_sure_sleep_is_asked_first', () => runTest(async (s) => {
+test('without_the_name_a_sure_haiku_puts_nandi_to_sleep_and_never_asks', () => runTest(async (s) => {
   const m = make(s, new Clock(), verdictMap([['you can go to sleep now', sleepVerdict(0.95)]]))
   const calls = sleepy(m.c)
   await m.c.handle(l('you can go to sleep now'))
   await s.advanceUntilIdle()
   assert.ok(m.judge.calls.length > 0 && m.judge.calls[0].canSleep)
-  assert.ok(calls.length === 0 && !m.c.asleep)
-  assert.deepEqual(m.voice.clips, ['sleep_ask'])
-  await m.c.handle(l('haan'))                                     // "Sir, क्या मैं सो जाऊँ?" → yes
-  await s.advanceUntilIdle()
   assert.deepEqual(calls, ['asked'])
   assert.ok(m.c.asleep)
+  assert.deepEqual([m.voice.clips, m.voice.said], [[], []], 'no question (spec L-029); the goodbye is the sleeper\'s')
+  assert.equal(last(lines(m.c)).what, 'sleep')
 }))
 
-test('no_to_the_sleep_question_keeps_nandi_awake', () => runTest(async (s) => {
-  const m = make(s, new Clock(), verdictMap([['chalo aaram karo', sleepVerdict()]]))
+test('by_name_or_while_they_talk_it_needs_no_certainty', () => runTest(async (s) => {
+  const verdicts = verdictMap([['Nandi chalo ab bas', sleepVerdict(0.6)], ['थोड़ा सा सो जा', sleepVerdict(0.6)]])
+  const named = make(s, new Clock(), verdicts)
+  const a = sleepy(named.c)
+  await named.c.handle(l('Nandi chalo ab bas'))
+  assert.deepEqual(a, ['asked'])
+  const talking = make(s, new Clock(), verdicts)
+  const b = sleepy(talking.c)
+  talking.c.openTalk()
+  await talking.c.handle(l('थोड़ा सा सो जा'))
+  assert.deepEqual(b, ['asked'])
+}))
+
+test('an_unsure_sleep_out_of_the_blue_keeps_nandi_awake_without_a_word', () => runTest(async (s) => {
+  const m = make(s, new Clock(), verdictMap([['chalo ab bas', sleepVerdict(th.sleepConf - 0.05)]]))
   const calls = sleepy(m.c)
-  await m.c.handle(l('chalo aaram karo'))
-  await m.c.handle(l('nahi'))
+  await m.c.handle(l('chalo ab bas'))
   await s.advanceUntilIdle()
   assert.ok(calls.length === 0 && !m.c.asleep)
-  assert.deepEqual(m.voice.clips, ['sleep_ask', 'ok'])
-}))
-
-test('no_answer_to_the_sleep_question_keeps_nandi_awake', () => runTest(async (s) => {
-  const clock = new Clock()
-  const m = make(s, clock, verdictMap([['chalo aaram karo', sleepVerdict()]]))
-  const calls = sleepy(m.c)
-  await m.c.handle(l('chalo aaram karo'))
-  await s.advanceUntilIdle()
-  assert.ok(m.c.pendingSleep > 0)
-  clock.advance(t.sleepConfirmS + 0.1)
-  m.c.tick()
-  assert.equal(m.c.pendingSleep, 0)
-  assert.ok(!m.c.asleep && calls.length === 0)
-  assert.ok(noticed(m.c, 'stay awake'))
-  await m.c.handle(l('haan'))                                     // too late: just a filler now
-  await s.advanceUntilIdle()
-  assert.equal(calls.length, 0)
-}))
-
-test('moving_on_without_answering_keeps_nandi_awake', () => runTest(async (s) => {
-  const m = make(s, new Clock(), verdictMap([['chalo aaram karo', sleepVerdict()],
-    ['Nandi fan chala do', v('nandi', 'quick_command', 0.9, 'Okay sir.', 'turn on the fan')]]))
-  const calls = sleepy(m.c)
-  await m.c.handle(l('chalo aaram karo'))
-  await m.c.handle(l('Nandi fan chala do'))
-  await s.advanceUntilIdle()
-  assert.ok(calls.length === 0 && !m.c.asleep)
-  assert.equal(m.c.pendingSleep, 0)
-  assert.deepEqual(m.ex.ran, ['turn on the fan'])
-}))
-
-test('an_unsure_sleep_is_neither_asked_nor_done', () => runTest(async (s) => {
-  const m = make(s, new Clock(), verdictMap([['Nandi chalo ab bas', sleepVerdict(th.sleepConf - 0.05)]]))
-  const calls = sleepy(m.c)
-  await m.c.handle(l('Nandi chalo ab bas'))
-  await s.advanceUntilIdle()
-  assert.ok(calls.length === 0 && !m.c.asleep && m.voice.clips.length === 0)
+  assert.deepEqual([m.voice.clips, m.voice.said], [[], []])
   assert.ok(noticed(m.c, 'so jao'))
+  assert.equal(last(lines(m.c)).what, 'sleep: not sure, stays awake')
 }))
 
-test('a_sleep_verdict_for_someone_else_is_never_asked', () => runTest(async (s) => {
+test('a_sleep_verdict_for_someone_else_is_never_done', () => runTest(async (s) => {
   const m = make(s, new Clock(), verdictMap([['Nandi, beta ko bolo so jaye', v('person', 'sleep', 0.95)]]))
   const calls = sleepy(m.c)
   await m.c.handle(l('Nandi, beta ko bolo so jaye'))
@@ -143,34 +118,196 @@ test('a_sleep_verdict_for_someone_else_is_never_asked', () => runTest(async (s) 
   assert.ok(calls.length === 0 && m.voice.clips.length === 0)
 }))
 
-test('a_command_that_ends_with_so_jao_goes_to_the_brain_then_nandi_sleeps', () => runTest(async (s) => {
+// ── "… and then you can sleep" (spec L-029) ─────────────────────────────
+const LIGHT_SLEEP = 'Nandi lights off karo aur tum bhi so jao'
+const QUICK = { tool: 'home.intent__HassTurnOff', device: 'home', args: { name: 'light' } }
+
+/** Brain mode, asleep on a word; `verdict`: what Haiku makes of LIGHT_SLEEP. tick(sec): the clock and Live's timers go on. */
+async function thenSleep(s, { say = '', action = QUICK, risk = 'low', more = [{ do: 'sleep' }], others = [] } = {}) {
   const clock = new Clock()
-  const say = 'Okay sir, lights off कर रहा हूँ।'
-  const m = make(s, clock, verdictMap([['Nandi lights off karo aur tum bhi so jao',
-    new Verdict('nandi', 'quick_command', 0.93, say, 'Turn off the lights', 'hi', 0, {}, true)]]))
-  const b = brainMode(s, m, clock)
-  const calls = sleepy(m.c)
-  await m.c.handle(l('Nandi lights off karo aur tum bhi so jao'))
+  const m = make(s, clock, verdictMap([[LIGHT_SLEEP, new Verdict('nandi', 'quick_command', 0.93, say, 'Turn off the lights', 'hi', 0, {}, false,
+    risk, action, '', action ? 'all' : 'none', true, more)], ...others]))
+  Object.assign(m, brainMode(s, m, clock))
+  m.calls = sleepy(m.c)
+  m.clock = clock
+  m.tick = async (sec) => {
+    for (let i = 0; i < Math.round(sec / 0.25); i++) {
+      clock.advance(0.25)
+      m.c.tick()
+      await s.advanceUntilIdle()
+    }
+  }
+  m.end = (task, status, extra = {}) => m.tl.finish(task, status, extra)
+  await m.c.handle(l(LIGHT_SLEEP))
   await s.advanceUntilIdle()
-  assert.deepEqual(b.tl.tasks.map(x => x.text), ['Turn off the lights'])
-  assert.equal(b.tl.tasks[0].status, 'waiting')
-  assert.deepEqual(calls, ['then'])
+  return m
+}
+
+test('a_command_then_sleep_the_command_is_done_first_and_only_the_goodbye_is_said', () => runTest(async (s) => {
+  const m = await thenSleep(s)
+  assert.deepEqual(m.tl.tasks.map(x => [x.text, x.partOf]), [['Turn off the lights', LIGHT_SLEEP]])
+  assert.ok(!m.c.asleep, 'the light first')
+  assert.deepEqual([m.voice.clips, m.voice.said], [[], []], 'a quick action: no "okay" before the goodbye')
+  assert.deepEqual([last(lines(m.c)).command, last(lines(m.c)).more, last(lines(m.c)).ack], ['Turn off the lights', ['sleep'], 'skipped: answered next'])
+  await m.tick(1)
+  m.end(m.tl.tasks[0], 'done', { answer: 'Done.' })
+  await m.tick(0.25)
+  assert.deepEqual(m.calls, ['then'])
   assert.ok(m.c.asleep)
-  assert.deepEqual(m.voice.said, [say])                           // the "Okay sir" was not cut
-  assert.equal(m.voice.stopped, 0)
+  assert.deepEqual(m.voice.said, [], 'what simply worked needs no words of its own')
+  assert.equal(m.rep.box.length, 0)
 }))
 
-test('a_command_with_a_guessed_sleep_is_asked_after_the_command', () => runTest(async (s) => {
-  const clock = new Clock()
-  const m = make(s, clock, verdictMap([['Nandi fan band karo aur phir aaram se rest kar lena',
-    new Verdict('nandi', 'quick_command', 0.9, 'Okay sir.', 'Turn off the fan', 'hi', 0, {}, true)]]))
-  const b = brainMode(s, m, clock)
+test('what_did_not_work_is_told_before_nandi_sleeps', () => runTest(async (s) => {
+  const m = await thenSleep(s)
+  m.judge.reportLine = 'The lights did not answer.'
+  await m.tick(1)
+  m.end(m.tl.tasks[0], 'error', { error: 'the switch is offline' })
+  await m.tick(0.25)
+  assert.deepEqual(m.calls, [], 'not yet: he has to hear it')
+  await m.tick(6)
+  assert.deepEqual(m.voice.said, ['The lights did not answer.'])
+  assert.deepEqual(m.calls, ['then'])
+}))
+
+test('a_long_one_goes_on_without_her', () => runTest(async (s) => {
+  const m = await thenSleep(s, { action: null, say: 'ठीक है।' })
+  assert.deepEqual(m.voice.said, ['ठीक है।'], 'it takes a while: he hears that it was taken')
+  m.tl.tasks[0].status = 'running'
+  await m.tick(t.sleepWaitS - 0.5)
+  assert.deepEqual(m.calls, [])
+  await m.tick(1)
+  assert.deepEqual(m.calls, ['then'])
+  assert.equal(m.tl.tasks[0].status, 'running', 'sleep is not "ruko"')
+}))
+
+test('while_a_card_asks_him_she_waits_for_that', () => runTest(async (s) => {
+  const m = await thenSleep(s, { action: null, risk: 'high' })
+  m.c.needsYou('Send the message?', true, { id: 'c1', say: 'Shall I send it?', listen_s: 20 })
+  await m.tick(t.sleepWaitS + 4)
+  assert.deepEqual(m.calls, [])
+  assert.ok(m.voice.said.includes('Shall I send it?'))
+  m.c.needsYou('Send the message?', false, { id: 'c1', outcome: 'approved' })
+  m.end(m.tl.tasks[0], 'done', { answer: 'Sent.' })
+  await m.tick(1)
+  assert.deepEqual(m.calls, ['then'])
+}))
+
+test('one_more_command_before_she_sleeps_is_done_too', () => runTest(async (s) => {
+  const fan = new Verdict('nandi', 'quick_command', 0.9, '', 'Turn off the fan', 'hi', 0, {}, false, 'low', QUICK, '', 'all', true)
+  const m = await thenSleep(s, { others: [['aur fan bhi', fan]] })
+  await m.tick(2)
+  await m.c.handle(l('aur fan bhi', m.clock.t))
+  m.end(m.tl.tasks[0], 'done', { answer: 'Done.' })
+  await m.tick(1)
+  assert.deepEqual(m.calls, [], 'the fan still runs')
+  m.end(m.tl.tasks[1], 'done', { answer: 'Done.' })
+  await m.tick(0.25)
+  assert.deepEqual(m.calls, ['then'])
+}))
+
+test('anything_else_he_says_to_nandi_meanwhile_keeps_her_awake_other_talk_does_not', () => runTest(async (s) => {
+  const m = await thenSleep(s, { others: [['kya time hua?', v('nandi', 'question', 0.9, 'Nine.')]] })
+  await m.c.handle(l('Rahul, chai lao', m.clock.t))               // (unclear: not for Nandi)
+  assert.ok(m.c.sleepSoon != null)
+  await m.c.handle(l('kya time hua?', m.clock.t))
+  assert.equal(m.c.sleepSoon, null)
+  m.end(m.tl.tasks[0], 'done', { answer: 'Done.' })
+  await m.tick(t.sleepWaitS + 1)
+  assert.deepEqual(m.calls, [])
+}))
+
+test('without_the_brain_a_command_then_sleep_works_as_it_did', () => runTest(async (s) => {
+  const m = make(s, new Clock(), verdictMap([[LIGHT_SLEEP, Verdict.parse(
+    '{"to":"nandi","kind":"quick_command","confidence":0.93,"say":"Okay.","command":"turn off the lights","lang":"hi","then_sleep":true}')]]))
   const calls = sleepy(m.c)
-  await m.c.handle(l('Nandi fan band karo aur phir aaram se rest kar lena'))
+  await m.c.handle(l(LIGHT_SLEEP))
   await s.advanceUntilIdle()
-  assert.equal(b.tl.tasks.length, 1)
-  assert.equal(calls.length, 0)
-  assert.deepEqual(m.voice.clips, ['sleep_ask'])
+  assert.deepEqual(m.ex.ran, ['turn off the lights'])
+  assert.deepEqual(calls, ['then'])
+}))
+
+// ── by herself, after quiet minutes (spec L-029) ────────────────────────
+const QUIET = pack.timing.idleSleepS
+
+/** Awake, nothing going on. go(sec): time passes, the timers run. */
+function idling(s, { brain = true, verdicts = [] } = {}) {
+  const clock = new Clock()
+  const m = make(s, clock, verdictMap(verdicts))
+  if (brain) Object.assign(m, brainMode(s, m, clock))
+  m.calls = sleepy(m.c)
+  m.clock = clock
+  m.c.wake('word')
+  m.go = async (sec) => {
+    for (let i = 0; i < Math.round(sec); i++) {
+      clock.advance(1)
+      m.c.tick()
+      await s.advanceUntilIdle()
+    }
+  }
+  return m
+}
+
+test('five_quiet_minutes_and_she_sleeps_without_a_word', () => runTest(async (s) => {
+  assert.equal(QUIET, 300)
+  const m = idling(s)
+  await m.go(QUIET - 1)
+  assert.deepEqual(m.calls, [])
+  await m.go(2)
+  assert.deepEqual(m.calls, ['idle'])
+  assert.deepEqual([m.voice.said, m.voice.clips], [[], []])
+}))
+
+test('what_he_says_to_nandi_starts_the_minutes_again_other_talk_does_not', () => runTest(async (s) => {
+  const m = idling(s, { verdicts: [['Nandi kya time hua?', v('nandi', 'question', 0.9, 'Nine.')]] })
+  await m.go(200)
+  await m.c.handle(l('Nandi kya time hua?', m.clock.t))
+  for (let i = 0; i < 10; i++) {                                  // … and then he talks with somebody else all the time
+    await m.go(29)
+    assert.deepEqual(m.calls, [], `${i}`)
+    await m.c.handle(l('Rahul, idhar aa', m.clock.t))
+  }
+  await m.go(12)
+  assert.deepEqual(m.calls, ['idle'])
+}))
+
+test('the_minutes_stand_still_while_something_is_open', () => runTest(async (s) => {
+  const open = {
+    'a task runs': (m) => { const x = m.tl.add('make a report', 'make a report', 'en', { holdS: 0 }); x.status = 'running'; return () => m.tl.finish(x, 'cancelled', { notify: false }) },
+    'a card asks him': (m) => { m.c.cardAsked = { id: 'c1', words: 'x', from: 0, until: Infinity, listenS: 20 }; return () => { m.c.cardAsked = null } },
+    'a plan is dictated': (m) => { m.c.startDictation('a plan'); m.c.finishing = true; return () => { m.c.finishing = false; m.c.endDictation() } },
+    'he is in a meeting': (m) => { m.c.setBusy(true); m.c.busyLast = Infinity; return () => m.c.setBusy(false) },
+    'she speaks': (m) => { m.voice.speaking = true; return () => { m.voice.speaking = false; m.c.onVoiceChange(false) } },
+  }
+  for (const [what, start] of Object.entries(open)) {
+    const m = idling(s)
+    const over = start(m)
+    await m.go(QUIET + 60)
+    assert.deepEqual(m.calls, [], what)
+    over()
+    await m.go(QUIET - 5)
+    assert.deepEqual(m.calls, [], `${what}: from the start again`)
+    await m.go(10)
+    assert.deepEqual(m.calls, ['idle'], what)
+  }
+}))
+
+test('a_sentence_he_is_saying_is_waited_for_a_tv_is_not', () => runTest(async (s) => {
+  const m = idling(s)
+  await m.go(QUIET - 1)
+  m.c.onUserTalking(true)
+  await m.go(10)
+  assert.deepEqual(m.calls, [])
+  await m.go(15)
+  assert.deepEqual(m.calls, ['idle'], 'somebody who never stops does not hold her')
+}))
+
+test('no_minutes_in_the_pack_or_none_wanted_she_stays_awake', () => runTest(async (s) => {
+  const m = idling(s)
+  m.c.idleSleepS = 0
+  await m.go(QUIET * 3)
+  assert.deepEqual(m.calls, [])
+  assert.equal(parsePack(packText.replace('"idle_sleep_min": 5,', '')).timing.idleSleepS, 0, 'an older pack: never by herself')
 }))
 
 // ── asleep ──────────────────────────────────────────────────────────────
@@ -291,10 +428,9 @@ test('the_instructions_without_sleep_are_unchanged', () => {
     assert.ok(!kinds(schema).includes('sleep'))
     assert.ok(!('then_sleep' in schema.properties))
   }
-  for (const schema of [sl.verdictSchema, sl.brainVerdictSchema]) {
-    assert.ok(kinds(schema).includes('sleep'))
-    assert.ok(schema.required.includes('then_sleep'))
-  }
+  for (const schema of [sl.verdictSchema, sl.brainVerdictSchema]) assert.ok(kinds(schema).includes('sleep'))
+  assert.ok(sl.verdictSchema.required.includes('then_sleep'), 'the test build says it with a field')
+  assert.ok(!('then_sleep' in sl.brainVerdictSchema.properties), 'brain mode: the last entry of `more` (spec L-029)')
   const ctx = new JudgeContext({ mode: 'idle', sinceNandiSpoke: null, nandiLastSaid: '', commandRunning: false, recent: [],
     line: 'hello', canSleep: true })
   assert.equal(ctx.render(), 'mode: idle\nnandi_last_spoke: never\ncommand_running: no\nrecent:\n(nothing)\nNEW LINE: "hello"')
@@ -352,7 +488,7 @@ test('a_device_that_can_sleep_gets_the_sleep_instructions', async () => {
   assert.equal(judgeRequest(pack, ctx(true, null)).schema, pack.sleep.verdictSchema)
   assert.equal(judgeRequest(pack, ctx(true, '')).system, pack.sleep.brainSystem)
   assert.equal(judgeRequest(pack, ctx(true, '')).schema, pack.sleep.brainVerdictSchema)
-  assert.equal(Verdict.parse('{"to":"nandi","kind":"quick_command","then_sleep":true}').thenSleep, true)
-  assert.equal(Verdict.parse('{"to":"nandi","kind":"quick_command","then_sleep":"TRUE"}').thenSleep, true)
-  assert.equal(Verdict.parse('{"to":"nandi","kind":"quick_command"}').thenSleep, false)
+  assert.equal(Verdict.parse('{"to":"nandi","kind":"quick_command","then_sleep":true}').wants('sleep'), true)
+  assert.equal(Verdict.parse('{"to":"nandi","kind":"quick_command","then_sleep":"TRUE"}').wants('sleep'), true)
+  assert.equal(Verdict.parse('{"to":"nandi","kind":"quick_command"}').wants('sleep'), false)
 })

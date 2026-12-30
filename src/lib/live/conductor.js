@@ -44,14 +44,20 @@
 //
 //  Sleep (Live can sleep, like the phone and the Pi: its Sleeper sets `sleeper`;
 //  null = never sleeps): asleep, nothing heard is acted on and nothing is sent:
-//  only "hey Nandi", on this device, wakes it (wake()). It goes to sleep only
-//  when told, never on a timer:
+//  only "hey Nandi", on this device, wakes it (wake()). It never asks whether it should (spec L-029):
 //    the name + a listed phrase ("Nandi, so jao", "Nandi, you can sleep now") → at once, no model call
-//    Haiku is sure (>= sleep_conf) it heard "go to sleep" in other words → "क्या मैं सो जाऊँ?",
-//      and sleeps on yes; no answer or anything else → stays awake
-//    a command that ends with a listed phrase, and Haiku agrees ("lights off karo aur tum so jao")
-//      → the command is handed over first, then it sleeps
+//    Haiku heard "go to sleep" in other words → at once, when he said the name or they are talking; out of
+//      the blue only when Haiku is sure (>= sleep_conf), else it stays awake without a word
+//    "… and then you can sleep" → the line's commands first (sleep_wait_s at most, a longer one goes on
+//      without her), what did not work is told, then goodbye
+//    idle_sleep_min quiet minutes (nothing said to Nandi or by her, no work open, no card, no dictation,
+//      no PC agent) → by itself, without a word. Other people's talk does not keep it awake.
 //  Tasks already given are not cancelled by sleep (that is "ruko"): their results are still told.
+//
+//  Several things in one line (spec L-029, pack v25): "turn on the camera on my tab, and then activate the PC
+//  agent". Haiku lists them (Verdict.more): each command is its own task, with its own road, risk and hold, side by
+//  side, or one after the other when he said so ("after that"); one "okay" for all. Then the PC agent mode starts or
+//  ends, then she sleeps. The brain gets each command alone, with his whole line beside it (`part_of`).
 //
 //  Quicker turns (spec L-015, pack v12, brain mode):
 //    the judge starts on a line while its voice is still being checked (a line that is not his voice is
@@ -122,6 +128,10 @@
 //      words said again: both recordings together may be enough to know him;
 //    a line the transcriber itself could hardly read (heard_min) is not acted on either: "say that once more".
 //
+//  Whose voice, for a line with too little speech to be sure (spec L-030, pack v25): its score decides where it can.
+//    From short_his on it is his; under short_not it is somebody else's, also when he has just spoken. While other
+//    people talk (a TV), Haiku starts on a line only once the voice is known to be his: their talk costs no call.
+//
 //  Injected (README.md): voice { speaking, overlaps, textsBetween, lastText,
 //  stop, say(text, signal), clip(key, signal) }, judge { lastError,
 //  judge(ctx, signal), tidy(lines, signal), report(facts, signal) }, executor
@@ -142,6 +152,8 @@ export const LiveMode = Object.freeze({ IDLE: 'idle', TALKING: 'talking', DICTAT
 
 /** The verdicts that become a task for the brain (brain mode). */
 const TASK_KINDS = new Set(['quick_command', 'correction', 'question'])
+/** What he asks of Nandi herself (spec L-029): Haiku's words for it, if any, are not said. */
+const STATE_KINDS = new Set(['sleep', 'pc_on', 'pc_off'])
 
 /** spec L-017: Haiku starts beside the door on a longer line than this ("yes, send it" the door settles by itself). */
 const DOOR_ALONE_WORDS = 3
@@ -158,9 +170,14 @@ const ASK_SPARE_S = 8
 const WORDS_COMING_S = 1
 /** A sentence that begins this soon after a card closed may be the rest of his answer to it. */
 const CARD_DONE_S = 6
+/** spec L-029: five quiet minutes are over while somebody is in the middle of a sentence: it may be for Nandi. */
+const IDLE_TALK_S = 20
+/** spec L-030: this many lines in a row were not his: other people are talking. */
+const OTHERS_TALK = 2
 
 /** Voice ID's timings for a pack older than v8 (spec L-011). */
-export const VOICE_ID_DEFAULTS = Object.freeze({ followS: 20, refuseEveryS: 60, minSpeechS: 1.0, unsureMin: null, unsureConf: 1 })
+export const VOICE_ID_DEFAULTS = Object.freeze({ followS: 20, refuseEveryS: 60, minSpeechS: 1.0, unsureMin: null, unsureConf: 1,
+  shortHis: Infinity, shortNot: -Infinity })
 /** spec L-028: his second try after "say that once more" counts as one within this long, and when it is this alike (0-100). */
 const AGAIN_S = 15
 const AGAIN_LIKE = 60
@@ -281,11 +298,14 @@ export class Conductor {
     /** Dictation is wrapping up (tests set it to keep the dictation timers quiet). */
     this.finishing = false
     // sleep: set by a device that can sleep (the Sleeper); null = never sleeps (a build without one)
-    /** Puts Live to sleep: async (reason) with reason = "rule", "asked" or "then". */
+    /** Puts Live to sleep: async (reason) with reason = "rule", "asked", "then", "card" or "idle". */
     this.sleeper = null
     this.asleep = false
-    /** "Should I sleep?" waits for an answer until then (0 = no question open). */
-    this.pendingSleep = 0
+    /** "… and then you can sleep" (spec L-029): { tasks, until, rec } = the line's commands, waited for until then (null = no). */
+    this.sleepSoon = null
+    /** When Nandi was last of use to him; after idleSleepS of nothing she sleeps by herself (0 = never). */
+    this.usedAt = clock()
+    this.idleSleepS = this.t.idleSleepS ?? 0
     /** A first line of only "hey Nandi" this soon after a word wake is the wake word itself. */
     this.wakeSkipUntil = 0
     /** Lines decided, by who they were for (the wake log asks "was anything for Nandi?"). */
@@ -295,6 +315,8 @@ export class Conductor {
     /** { check(line, signal) → Promise<{ verdict: owner | other | short | unknown, score }> } */
     this.voiceGate = null
     this.vid = pack.voiceId ?? VOICE_ID_DEFAULTS
+    /** spec L-030: how many lines in a row were not his voice. */
+    this.others = 0
     /** When the owner's voice was last confirmed, and when Nandi last said she takes only his commands. */
     this.ownerHeardAt = -1e9
     this.refusedAt = -1e9
@@ -445,6 +467,7 @@ export class Conductor {
 
   onVoiceChange(speaking) {
     if (!speaking) {
+      this.usedAt = this.clock()
       this.talkOver = ''
       if ((this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING) && !this.asleep) this.openTalk()
     }
@@ -463,7 +486,9 @@ export class Conductor {
   wake(reason) {
     const now = this.clock()
     this.asleep = false
-    this.pendingSleep = 0
+    this.sleepSoon = null
+    this.usedAt = now
+    this.others = 0
     this.wakeSkipUntil = reason === 'word' ? now + this.t.wakeSkipS : 0
     this.cardWake = reason === 'card' ? { at: now } : null       // spec L-017
     this.talkOver = ''
@@ -483,7 +508,7 @@ export class Conductor {
     this.cardAsked = null
     this.cardWake = null
     this.asleep = true
-    this.pendingSleep = 0
+    this.sleepSoon = null
     this.wakeSkipUntil = 0
     this.talkOver = ''
     this.queue.clear()                                           // dropped
@@ -509,11 +534,6 @@ export class Conductor {
     this.switchMode(LiveMode.IDLE)
     this.onUserTalking(false)
     this.state()
-  }
-
-  askSleep() {
-    this.pendingSleep = this.clock() + this.t.sleepConfirmS
-    this.clip('sleep_ask')
   }
 
   // ── controls from the screen ────────────────────────────────────────
@@ -600,10 +620,6 @@ export class Conductor {
     if (this.mode === LiveMode.BUSY && now - Math.max(this.busyLast, this.lastUserEnd) > this.t.busyTimeoutS) {
       this.switchMode(LiveMode.IDLE)
     }
-    if (this.pendingSleep > 0 && now > this.pendingSleep && !this.voice.speaking) {
-      this.pendingSleep = 0                                      // no answer to "Should I sleep?": stays awake
-      this.bus.emit('notice', { text: 'No answer, so I stay awake' })
-    }
     const p = this.parked                                        // spec L-015: no next line went on from it
     if (p != null && this.handling === 0 && !this.lineQueued() && !this.halfSaid) {
       const quiet = !this.userTalking && now - Math.max(this.lastUserEnd, p.at) >= this.t.mergeWaitS
@@ -611,11 +627,13 @@ export class Conductor {
     }
     if (this.pcOn) this.pcTick(now)                              // spec L-024: nothing said to the PC agent for long
     this.cardTick(now)                                           // spec L-017: a card's question before any result
+    if (this.sleepSoon != null) this.sleepTick(now)              // spec L-029: "… and then you can sleep"
     if (this.reporter) {                                         // brain mode: results, at your pause
       this.reporter.tick(this.userTalking, this.lastUserEnd, this.reportHold)
     }
     if (this.dak != null) this.dakTick(now)                      // spec L-016: after the results, never over them
     if (this.cardWake != null) this.cardRest(now)
+    else if (this.sleeper != null && !this.asleep) this.idleTick(now)   // spec L-029: quiet for long
   }
 
   /** No result is told now: a card asks, a line of his is being decided or waits for its next half, or it is not the time. */
@@ -665,20 +683,6 @@ export class Conductor {
         await sl('rule')
         return
       }
-      if (this.pendingSleep > 0) {                               // the answer to "Should I sleep?"
-        this.pendingSleep = 0
-        const yn = this.rules.yesNo(text)
-        if (yn != null && this.rules.wordCount(text) <= this.th.sleepAnswerMaxWords) {
-          if (this.voice.speaking) this.voice.stop()
-          if (yn) {
-            this.done(rec, 'nandi', 'sleep', 'rule (sleep answer)')
-            await sl('asked')
-            return
-          }
-          this.clip('ok')
-          return this.done(rec, 'nandi', 'chat', 'rule (sleep answer: no)')
-        }
-      }
       if (now < this.wakeSkipUntil) {                            // the wake word itself, heard again
         this.wakeSkipUntil = 0
         if (this.rules.hasName(text) && this.rules.withoutName(text).every(w => this.fillers.has(w))) {
@@ -724,7 +728,7 @@ export class Conductor {
         if (unsure && who === 'other') this.heardVoice = { ...this.heardVoice, verdict: 'unsure' }
         if (!near) this.dropEarly()
         this.releaseParked()                                     // not his voice: his waiting command goes as it is
-        if (!near && named && !stopCard) return this.refuse(rec)
+        if (!near && named && !stopCard && this.heardVoice.verdict === 'other') return this.refuse(rec)
         if (near && this.doorAnswerable(text, now, line)) {      // spec L-013: "no" still counts, "yes" is told to tap
           const r = await this.askDoor(text, line.lang, this.heardVoice, signal, line)
           if (r != null && r.status !== 'none') {
@@ -743,6 +747,7 @@ export class Conductor {
           // spec L-016: a bare "haan" to "Shall I show you?" is too short to know the voice; it only shows his Dak
           if (near && this.dak != null && this.dak.phase === 'asked' && this.dakAnswer(text, rec, false)) return undefined
           if (!unsure) {
+            this.others++
             this.meter.add('voice_skipped')
             return this.done(rec, 'skip', who === 'other' ? "not the owner's voice" : 'too short to know the voice', 'voice id')
           }
@@ -902,9 +907,13 @@ export class Conductor {
       this.lastIgnored = rec
       return
     }
-    if (v.screen && this.tasks != null && this.tasks.canScreen) {   // spec L-025: the brain knows what to do with the cards
+    // spec L-025: the brain knows what to do with the cards (with more commands in the line, each goes its own way: L-029)
+    if (v.screen && this.tasks != null && this.tasks.canScreen && !v.commands.length) {
       const r = await this.askDoor(judgedText, line.lang, this.heardVoice, signal, line, { only: true, judged: true })
-      if (r != null && r.status === 'screen') return this.doorDone(r, rec)
+      if (r != null && r.status === 'screen') {
+        this.applyDoor(r, rec)
+        return this.actRest(v, judgedText, rec, line, [], 'screen', 'door')
+      }
     }
     // spec L-028: not surely his voice, or hardly readable: harmless things are done, for the rest he says it once more
     const garbled = !forced && joined == null && line.sure != null && line.sure < this.th.heardMin
@@ -914,7 +923,7 @@ export class Conductor {
     }
     this.unsureLine = null
     this.meter.add('acted')
-    await this.act(v, judgedText, rec, line)
+    await this.act(v, judgedText, rec, line, namedJ || forced || this.mode === LiveMode.TALKING)
   }
 
   /** How a line was heard (spec L-028), for its record: loudness as the mic gave it, what was added, how readable it was. */
@@ -962,7 +971,8 @@ export class Conductor {
    */
   mayJudgeEarly(line, named, stop, now) {
     const text = line.text
-    if (stop || this.mode === LiveMode.DICTATION || this.pendingSave != null || this.pendingSleep > 0) return false
+    if (stop || this.mode === LiveMode.DICTATION || this.pendingSave != null) return false
+    if (!named && this.others >= OTHERS_TALK) return false       // spec L-030: a TV is on: the voice check first
     if (this.pcOn || (this.pcReady && this.pc.wants(text) !== '')) return false      // spec L-024
     if (this.sleeper != null && this.rules.isSleep(text)) return false
     if (this.rules.isPresence(text) || this.rules.isBusyOn(text) || this.rules.isNotForYou(text)) return false
@@ -1081,7 +1091,7 @@ export class Conductor {
   /** Should this command wait for his next line? He is already talking again (or that line is queued). */
   shouldPark(v, line) {
     const m = this.t.mergeS
-    if (!(m > 0) || line == null || v.thenSleep || this.parked != null) return false
+    if (!(m > 0) || line == null || v.more.length || this.parked != null) return false
     if (this.lineQueued(l => l.started - line.ended < m)) return true
     return this.userTalking && !this.voice.speaking && this.userStartedAt > line.ended && this.userStartedAt - line.ended < m
   }
@@ -1123,7 +1133,7 @@ export class Conductor {
   /**
    * owner (go on as before), other (someone else) or short (too little speech to tell, and the owner was
    * not confirmed in the last follow_s). Unknown (not enrolled, voice ID off, the check failed) counts as
-   * the owner: without a voiceprint Live behaves as before.
+   * the owner: without a voiceprint Live behaves as before. spec L-030: a short line's score decides where it can.
    */
   async whoSpoke(check, rec, now, line = null, signal = this.signal) {
     let r = null
@@ -1146,17 +1156,25 @@ export class Conductor {
         rec.voice += ` → owner ${pyRound(score ?? 0, 2)} (both tries)`
       }
     }
+    const short = verdict === 'short'
+    if (short && score != null && score < this.vid.shortNot) {    // spec L-030: a few words, and nothing like his voice
+      this.heardVoice = { verdict, score, via: 'voice' }
+      return 'other'
+    }
     // for the voice door (spec L-013): a short line inherits a recent owner match; "unknown" stays
     // unknown there, so the brain approves nothing on it (Live itself acts on it, as before)
-    const follows = verdict === 'short' && now - this.ownerHeardAt <= this.vid.followS
-    // spec L-024: "next tab" is too short to know the voice; in the PC agent mode it still counts as his (not for a card)
-    if (verdict === 'short' && !follows && this.pcOn) {
+    const follows = short && now - this.ownerHeardAt <= this.vid.followS
+    // spec L-024: "next tab" is too short to know the voice; in the PC agent mode it still counts as his (not for a card).
+    // spec L-030: so does a short line that sounds like him: "Nandi, are you there?"
+    if (short && !follows && (this.pcOn || (score != null && score >= this.vid.shortHis))) {
       this.heardVoice = { verdict, score, via: 'voice' }
+      this.others = 0
       return 'owner'
     }
     this.heardVoice = { verdict: follows ? 'owner' : verdict, score, via: follows ? 'follow' : 'voice' }
     if (verdict === 'owner') {
       this.ownerHeardAt = now
+      this.others = 0
       if (this.keepClip != null && line != null && line.raw != null) {      // spec L-028: only what is surely his voice
         const keep = this.keepClip
         this.spawn(async () => keep(rec.id, line))
@@ -1199,10 +1217,14 @@ export class Conductor {
     return who === 'short' || (this.heardVoice.score != null && this.heardVoice.score >= min)
   }
 
-  /** spec L-028: may this be done for a voice that is not surely his? Answers and Nandi's own state yes; work only when harmless. */
+  /**
+   * spec L-028: may this be done for a voice that is not surely his? Answers and Nandi's own state yes; work only when
+   * harmless, every part of it (spec L-029); the PC agent mode is never switched on for it.
+   */
   harmless(v) {
-    if (this.makesTask(v)) return v.harmless && v.risk === 'low' && !this.rules.isRisky(v.command)
-    return v.kind !== 'long_plan'
+    const work = this.makesTask(v) ? [v, ...v.commands] : v.commands
+    return v.kind !== 'long_plan' && this.pcState(v) !== 'pc_on' &&
+      work.every(x => x.harmless && x.risk === 'low' && !this.rules.isRisky(x.command))
   }
 
   /** "Say that once more, a bit closer?" (spec L-028): always when he said her name, else at most every closer_every_s. */
@@ -1242,48 +1264,148 @@ export class Conductor {
     return v.confidence >= this.th.idleConf
   }
 
-  async act(v, text, rec, line = null) {
-    const sl = this.sleeper
-    if (v.kind === 'sleep' && sl != null) {
-      const sure = v.to === 'nandi' && v.confidence >= this.th.sleepConf
-      if (sure) this.askSleep()
-      else this.bus.emit('notice', { text: 'Did you ask me to sleep? Say "Nandi, so jao" to be sure.' })
-      this.done(rec, 'nandi', sure ? 'sleep: asked first' : 'sleep: not sure, stays awake', 'judge')
+  /**
+   * What Haiku understood is done, in this order (spec L-029): the line's commands (tasks of their own), a stop, an answer;
+   * then the PC agent mode; then sleep. open: he said the name, or they are talking (sleep needs no more than that).
+   */
+  async act(v, text, rec, line = null, open = true) {
+    const rest = v.kind === 'long_plan' ? [] : v.more
+    const commands = rest.filter(x => x.do === 'command')
+    if (v.kind === 'sleep' && !rest.length && this.sleeper != null) {
       this.lastActed = rec
-      return
+      if (!this.maySleep(v, open)) {
+        this.bus.emit('notice', { text: 'Did you ask me to sleep? Say "Nandi, so jao" to be sure.' })
+        return this.done(rec, 'nandi', 'sleep: not sure, stays awake', 'judge')
+      }
+      this.done(rec, 'nandi', 'sleep', 'judge')
+      return this.sleeper('asked')
     }
+    const pc = this.pcState(v)
+    const own = this.tasks != null ? this.makesTask(v) : (v.kind === 'quick_command' || v.kind === 'correction') && !!v.command
     this.openTalk()
     rec.say = v.say
-    const brain = this.tasks != null ? await this.actBrain(v, text, rec, line) : false
-    if (brain === 'parked') {                                    // spec L-015: decided with his next line, or when he stops
+    if (own && this.tasks != null && pc === '' && this.shouldPark(v, line)) {   // spec L-015: he is saying more: decided with
+      rec.command = v.command                                      // his next line, or when he stops
+      this.parked = { v, text, rec, line, named: this.rules.hasName(text), at: this.clock() }
       this.lastActed = rec
-      return
+      return undefined
     }
-    if (brain) {
-      // handled as a task, a status or a cancel
+    if (!own) await this.actKind(v, text, rec, line)
+    // (Haiku may write "activate the PC agent" down as a command too: Nandi does that herself)
+    const all = (own ? [v, ...commands] : commands).filter(x => !this.pcReady || this.pc.wants(x.command) === '')
+    let tasks = []
+    if (all.length && this.tasks != null) {
+      // what Nandi says next answers a low-risk command too: the PC agent's line at once, goodbye once it is done
+      const next = pc === 'pc_on' ? 'pc' : this.sleeper != null && v.wants('sleep') ? 'sleep' : ''
+      tasks = this.addTasks(all, v, text, rec, line, { noAck: own ? '' : 'said already', next })
+    } else if (all.length) {                                       // the test build: one pretend command
+      rec.command = all.map(x => x.command).join('; ')
+      this.startCommand(own ? v.say : '', rec.command)             // spec L-019: no say → a clips.ok line
+    }
+    return this.actRest(v, text, rec, line, tasks, v.kind, 'judge', open)
+  }
+
+  /** Does the line switch the PC agent mode: 'pc_on', 'pc_off' or ''? As its kind, beside commands, or written as one. */
+  pcState(v) {
+    if (v.kind === 'long_plan') return ''
+    const state = ['pc_on', 'pc_off'].find(x => v.kind === x || v.wants(x))
+    if (state != null || !this.pcReady) return state ?? ''
+    const word = [v, ...v.commands].map(x => this.pc.wants(x.command)).find(w => w !== '')
+    return word ? `pc_${word}` : ''
+  }
+
+  /** What a line asks of Nandi herself besides (spec L-029): the PC agent mode on or off, then sleep. tasks: its commands. */
+  async actRest(v, text, rec, line, tasks, what, source, open = true) {
+    if (v.more.length) rec.more = v.more.map(x => x.command ?? x.do)
+    const sleeps = this.sleeper != null && (v.kind === 'sleep' || v.wants('sleep')) && this.maySleep(v, open)
+    const pc = this.pcState(v)
+    if (pc === 'pc_off') {
+      if (!this.endPc('asked', sleeps) && !sleeps) this.clip('pc_off')       // it was off already (one goodbye is enough)
+    } else if (pc === 'pc_on' && this.pcReady) this.startPc(tasks.length > 0)
+    else if (pc === 'pc_on' && this.tasks != null) {             // a brain without the mode: it says so itself
+      this.addTasks([{ command: 'Activate the PC agent', risk: 'low' }], v, '', rec, line, { noAck: tasks.length ? 'said already' : '' })
+    }
+    this.done(rec, 'nandi', what, source)
+    this.lastActed = rec
+    const soon = this.sleepSoon
+    if (sleeps) this.sleepAfter(tasks, rec)
+    else if (soon != null && tasks.length) {                     // one more command before she sleeps: that one too
+      this.sleepSoon = { tasks: [...soon.tasks, ...tasks], until: this.clock() + this.t.sleepWaitS, rec }
+    }
+  }
+
+  /** What is not a command: an answer, how the work goes, a stop, a plan to write down. */
+  async actKind(v, text, rec, line) {
+    const tl = this.tasks
+    if (v.kind === 'status' && tl != null && this.reporter != null) {
+      const rep = this.reporter
+      this.spawn(sig => rep.statusNow(v.lang, sig))
     } else if (v.kind === 'presence') {
       this.clip('presence')
     } else if (v.kind === 'long_plan') {
       this.startDictation(text)
       this.clip('dictation_start')
-    } else if ((v.kind === 'quick_command' || v.kind === 'correction') && v.command) {
-      rec.command = v.command
-      this.startCommand(v.say, v.command)                        // spec L-019: no say → a clips.ok line
     } else if (v.kind === 'cancel') {
-      if (this.commandActive) this._cancelCommand(true)
-      else this.clip('ok')
-    } else if (v.say) {
+      if (tl == null) {
+        if (this.commandActive) this._cancelCommand(true)
+        else this.clip('ok')
+        return
+      }
+      if (this.doorReady) {                                      // spec L-013: "cancel the WhatsApp one"
+        const r = await this.askDoor(text, v.lang, this.heardVoice, this.signal, line)
+        if (r != null && r.status !== 'none') return void this.applyDoor(r, rec)
+      }
+      this.clip(await tl.cancelAll() > 0 ? 'cancelled' : 'ok')
+    } else if (v.say && !STATE_KINDS.has(v.kind)) {
       this.say(v.say)
       if (v.kind === 'chat' || v.kind === 'question') {
         try { this.onExchange(text, v.say, v.lang) } catch (e) { this.onError(e) }
       }
     }
-    this.done(rec, 'nandi', v.kind, 'judge')
-    this.lastActed = rec
-    if (v.thenSleep && sl != null && v.to === 'nandi' && v.confidence >= this.th.sleepConf) {
-      if (this.rules.endsWithSleep(text)) await sl('then')       // "... aur tum so jao": both agree, the command went first
-      else this.askSleep()
+  }
+
+  // ── sleep (spec L-029) ──────────────────────────────────────────────
+  /** Haiku heard "sleep": by name, or while they talk, that is enough; out of the blue it must be sure. */
+  maySleep(v, open) {
+    return v.to === 'nandi' && (open || v.confidence >= this.th.sleepConf)
+  }
+
+  /** "… and then you can sleep": at once when nothing is open, else once the line's commands are done (sleepTick). */
+  sleepAfter(tasks, rec) {
+    this.sleepSoon = { tasks, until: this.clock() + this.t.sleepWaitS, rec }
+    if (!tasks.length) this.sleepTick(this.clock())
+  }
+
+  /**
+   * The commands before "… then you can sleep" are done (or sleep_wait_s is over: a long one goes on without her, and
+   * its result is told all the same). A failure or an answer is told first; while a card asks him, she waits for that.
+   */
+  sleepTick(now) {
+    const s = this.sleepSoon
+    if (this.asking) s.until = Math.max(s.until, now + this.t.sleepWaitS)
+    const untold = this.reporter != null && this.reporter.settle(s.tasks)
+    if ((untold || s.tasks.some(t => !t.finished)) && now < s.until) return
+    if (s.tasks.length && (this.voice.speaking || this.asking || this.handling > 0 || this.thinking > 0 || this.halfSaid || this.lineQueued())) return
+    if (s.tasks.length && this.userTalking && now < s.until + TALK_ON_S) return
+    this.sleepSoon = null
+    this.spawn(() => this.sleeper('then'))
+  }
+
+  /** Nothing was said to Nandi or by her for idle_sleep_min, and nothing is open: she sleeps, without a word. */
+  idleTick(now) {
+    if (!(this.idleSleepS > 0)) return
+    const rep = this.reporter
+    if (this.voice.speaking || this.workOpen || this.parked != null || this.asking || this.dak != null || this.pendingSave != null ||
+      this.sleepSoon != null || this.pcOn || (rep != null && (rep.busy || rep.box.length > 0)) ||
+      !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) {
+      this.usedAt = now
+      return
     }
+    const quiet = now - this.usedAt
+    if (quiet < this.idleSleepS) return
+    if ((this.userTalking || this.handling > 0 || this.halfSaid || this.lineQueued()) && quiet < this.idleSleepS + IDLE_TALK_S) return
+    this.usedAt = now
+    this.spawn(() => this.sleeper('idle'))
   }
 
   // ── brain mode ──────────────────────────────────────────────────────
@@ -1292,91 +1414,82 @@ export class Conductor {
     return this.tasks ? this.tasks.hasOpen() : this.commandActive
   }
 
-  /**
-   * Commands become tasks; "status?" and "cancel" act on the task list. False = not handled here
-   * (presence, chat, a plan to dictate, a question Haiku answers itself).
-   */
-  async actBrain(v, text, rec, line = null) {
-    const tl = this.tasks
-    if (tl == null) return false
-    if (v.kind === 'status') {
-      const rep = this.reporter
-      if (rep == null) return false
-      this.spawn(sig => rep.statusNow(v.lang, sig))
-      return true
-    }
-    if (v.kind === 'cancel') {
-      if (this.doorReady) {                                      // spec L-013: "cancel the WhatsApp one"
-        const r = await this.askDoor(text, v.lang, this.heardVoice, this.signal, line)
-        if (r != null && r.status !== 'none') {
-          this.applyDoor(r, rec)
-          return true
-        }
-      }
-      const n = await tl.cancelAll()
-      this.clip(n > 0 ? 'cancelled' : 'ok')
-      return true
-    }
-    if (this.makesTask(v)) {
-      rec.command = v.command
-      if (this.shouldPark(v, line)) {                            // spec L-015: he is already saying more
-        this.parked = { v, text, rec, line, named: this.rules.hasName(text), at: this.clock() }
-        return 'parked'
-      }
-      this.addTask(v, text, rec, line)
-      return true
-    }
-    return false
-  }
-
   /** A command becomes a task, with its ack (mayAck false: no ack now, e.g. going to sleep). */
   addTask(v, text, rec, line, mayAck = true) {
+    return this.addTasks([v], v, text, rec, line, { noAck: mayAck ? '' : 'asleep' })[0] ?? null
+  }
+
+  /**
+   * The commands of one line become tasks, in his order, with one ack for all of them. parts: the line's own verdict and
+   * its further commands (spec L-029); v: that verdict (its say, its language); text: the words. noAck: why no "okay"
+   * is said now ('' = it may be); next: what Nandi says next anyway ('pc' | 'sleep' | ''). → the tasks (a repeat of
+   * one still open gives none).
+   */
+  addTasks(parts, v, text, rec, line, { noAck = '', next = '' } = {}) {
     const tl = this.tasks
-    rec.command = v.command
-    const risky = v.risk !== 'low' || this.rules.isRisky(v.command)    // missing = held, to be safe
-    rec.risk = risky ? 'high' : 'low'
-    // spec L-020: the judge's pick of a listed quick action rides to the brain only on a low-risk quick_command. A risky
-    // verdict or a pack risky word drops it even when the judge filled one; a question or a correction never carries
-    // one. The brain checks the pick again (the row, the arguments, the device, his hard rules) before it runs it by rule.
-    // spec L-022: only the judge knows whether the action does his WHOLE line, so it says so itself (`covers`); a pick that
-    // does a part of it is dropped, and the full brain does the command. '' = an older pack without the field, as before.
-    const whole = !v.covers || v.covers === 'all'
-    const quick = !risky && whole && v.kind === 'quick_command' && v.action != null && v.action.tool
-      ? { tool: v.action.tool, device: v.action.device || '', args: v.action.args || {}, confidence: v.confidence } : null
-    rec.quick = quick ? quick.tool : ''
-    // spec L-021: how hard the brain should work, from the judge's reading of his words; '' (an older pack, a Dak action) = auto
-    const effort = v.effort || ''
-    rec.effort = effort || 'auto'
-    // spec L-028: a voice that is not surely his: the brain checks once more what such a command may do
     const hv = this.heardVoice
+    // spec L-028: a voice that is not surely his: the brain checks once more what such a command may do
     const speaker = rec.unsure ? { verdict: 'unsure', score: hv ? hv.score : null, via: hv ? hv.via : 'voice' } : null
-    const task = tl.add(v.command, text, v.lang, { lineId: rec.id, holdS: risky ? this.t.holdS : this.t.holdLowS,
-      heardAt: line ? line.ended : 0, quick, effort, kind: v.kind, speaker })
+    const partOf = (v.more ?? []).length ? text : ''              // spec L-029: the brain does only this part of it
+    const given = []
+    const held = []
+    let risky = false
+    let quickOnes = true
+    for (const p of parts) {
+      const high = p.risk !== 'low' || this.rules.isRisky(p.command)    // missing = held, to be safe
+      // spec L-020: the judge's pick of a listed quick action rides to the brain only on a low-risk quick_command. A risky
+      // verdict or a pack risky word drops it even when the judge filled one; a question or a correction never carries
+      // one. The brain checks the pick again (the row, the arguments, the device, his hard rules) before it runs it by rule.
+      // spec L-022: only the judge knows whether the action does the WHOLE command, so it says so itself (`covers`); a pick
+      // that does a part of it is dropped, and the full brain does the command. '' = an older pack without the field.
+      const whole = !p.covers || p.covers === 'all'
+      const kind = p === v ? v.kind : p.ask ? 'question' : 'quick_command'
+      const quick = !high && whole && kind === 'quick_command' && p.action != null && p.action.tool
+        ? { tool: p.action.tool, device: p.action.device || '', args: p.action.args || {}, confidence: v.confidence } : null
+      // spec L-021: how hard the brain should work, from the judge's reading of his words; '' (an older pack, a Dak action) = auto
+      const effort = p.effort || ''
+      if (p === parts[0]) {
+        rec.command = p.command
+        rec.risk = high ? 'high' : 'low'
+        rec.quick = quick ? quick.tool : ''
+        rec.effort = effort || 'auto'
+      }
+      risky ||= high
+      quickOnes &&= quick != null
+      const task = tl.add(p.command, text, v.lang, { lineId: rec.id, holdS: high ? this.t.holdS : this.t.holdLowS,
+        heardAt: line ? line.ended : 0, quick, effort, kind, speaker, partOf, after: p.after ? given[given.length - 1] ?? null : null })
+      if (task == null) continue
+      given.push(task)
+      if (high) held.push(task)
+    }
     // the ack (spec L-006): never while you talk; a risky one always (it names what will happen; with no words
     // from the judge it is simply held); a low-risk one only for the first command of a burst, and never the
     // same words as a line just said. spec L-019: a low-risk one with no words gets a clips.ok line (LiveClips
     // never picks one of the last two used, so it is never the same twice in a row). spec L-023: so does one with
-    // too many words, and none starts while he is talking again.
+    // too many words, and none starts while he is talking again. spec L-029: nor when Nandi's next line answers it
+    // (goodbye does so only for quick actions: the others take seconds).
     const now = this.clock()
     const burst = this.t.ackBurstS > 0 && now - this.lastCommandAt < this.t.ackBurstS
     this.lastCommandAt = now
+    if (!given.length) return given
     const long = this.rules.wordCount(v.say || '') > (risky ? this.th.ackRiskyMaxWords : this.th.ackMaxWords)
     const say = long ? '' : v.say || ''
     const repeated = !risky && !!say && this.saidLately(say)
-    const ack = mayAck && !this.userTalking && (risky ? !!v.say : (!burst && !repeated))
-    if (task != null && !ack && (v.say || !risky)) {
-      rec.ack = !mayAck ? 'skipped: asleep' : this.userTalking ? 'skipped: talking' : burst ? 'skipped: burst' : 'skipped: repeat'
+    const answered = !risky && (next === 'pc' || (next === 'sleep' && quickOnes))
+    const ack = !noAck && !answered && !this.userTalking && (risky ? !!v.say : (!burst && !repeated))
+    if (!ack && (v.say || !risky)) {
+      rec.ack = `skipped: ${noAck || (answered ? 'answered next' : this.userTalking ? 'talking' : burst ? 'burst' : 'repeat')}`
     }
-    if (task != null && ack) {
+    if (ack) {
       if (risky) {
-        task.readyAt = Infinity                                  // its hold starts after the ack
-        this.spawn(sig => this.ack(say, task, sig))
+        for (const t of held) t.readyAt = Infinity               // its hold starts after the ack
+        this.spawn(sig => this.ack(say, held, sig))
       } else {
         this.spawn(sig => this.sayAck(say, sig))                 // the brain starts now; the ack plays meanwhile
       }
       if (!say) rec.ack = long ? 'clip: too long' : 'clip'
     }
-    return task
+    return given
   }
 
   /** The ack, or a saved short line ('' = no words); not said when he is talking again by then (spec L-023). */
@@ -1385,11 +1498,12 @@ export class Conductor {
     return say ? this.voice.say(say, signal, opts) : this.voice.clip('ok', signal, opts)
   }
 
-  async ack(say, task, signal) {
+  /** The ack of a risky command (of a line with several: of all of them), then their hold. */
+  async ack(say, tasks, signal) {
     try {
-      if (task.status === 'waiting') await guard(this.sayAck(say, signal), signal)
+      if (tasks.some(t => t.status === 'waiting')) await guard(this.sayAck(say, signal), signal)
     } finally {
-      if (this.tasks) this.tasks.release(task)
+      if (this.tasks) for (const t of tasks) this.tasks.release(t)
     }
   }
 
@@ -1447,6 +1561,7 @@ export class Conductor {
       if (over) this.voice.stop()                                // he tapped while it was being asked
     }
     if (this.cardWake != null) this.cardWake.at = this.clock()
+    this.usedAt = this.clock()                                   // spec L-029: the quiet minutes begin again
     // its task runs on, unless another open card is still that task's (spec L-021: by request id; '' = an older brain's cards)
     if (c != null && c.task && this.tasks != null && ![...this.cards.values()].some(x => x.task && x.requestId === c.requestId)) {
       this.tasks.answered(c.requestId)
@@ -1477,7 +1592,7 @@ export class Conductor {
   cardQuiet(now) {
     if (this.asleep || !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) return false
     if (this.voice.speaking || this.userTalking || this.thinking > 0 || this.handling > 0 || this.parked != null || this.halfSaid) return false
-    if (this.pendingSave != null || this.pendingSleep > 0 || this.lineQueued()) return false
+    if (this.pendingSave != null || this.lineQueued()) return false
     if (this.reporter != null && this.reporter.busy) return false
     return now - this.lastUserEnd >= this.cardQuietS
   }
@@ -1547,7 +1662,8 @@ export class Conductor {
     return this.pc != null && this.tasks != null && this.tasks.canPc
   }
 
-  startPc() {
+  /** after: commands of the same line were just given (spec L-029): their "okay" may be under way. */
+  startPc(after = false) {
     const pc = this.pc
     this.releaseParked(false)
     this.dropEarly()
@@ -1558,7 +1674,7 @@ export class Conductor {
       this.tasks.prepare('')                                     // the brain looks at the windows and warms its small AI up
       this.bus.emit('pc_mode', { on: true, why: 'asked' })
     }
-    if (this.voice.speaking) this.voice.stop()
+    if (this.voice.speaking && !after) this.voice.stop()
     this.clip('pc_on')
     if (this.mode === LiveMode.BUSY) this.switchMode(LiveMode.TALKING)
     this.setHang(this.pauseMs)
@@ -1618,7 +1734,10 @@ export class Conductor {
       if (forPc) this.lastActed = rec
       else this.lastIgnored = rec
     }
-    if (outcome === 'done') this.pcSound('ok')
+    // spec L-029: he also, or only, told Nandi to sleep or ended the mode
+    if (task.then === 'off') this.endPc('asked')
+    if (task.then === 'sleep' && this.sleeper != null && !this.asleep) this.sleepAfter([task], rec)
+    if (outcome === 'done' && !task.then) this.pcSound('ok')
     else if (outcome === 'no') this.pcSound('no')
     else if (outcome === 'answer') this.pcSay(task)
   }
@@ -1689,7 +1808,7 @@ export class Conductor {
   dakQuiet(now) {
     if (this.asleep || !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) return false
     if (this.voice.speaking || this.userTalking || this.thinking > 0 || this.handling > 0 || this.commandActive) return false
-    if (this.pendingSave != null || this.pendingSleep > 0 || this.parked != null || now < this.doorAskUntil || this.lineQueued()) return false
+    if (this.pendingSave != null || this.sleepSoon != null || this.parked != null || now < this.doorAskUntil || this.lineQueued()) return false
     if (this.asking || this.halfSaid) return false               // spec L-017: one question at a time
     const r = this.reporter
     if (r != null && (r.busy || r.box.length || r.notes.length)) return false
@@ -1886,7 +2005,11 @@ export class Conductor {
    */
   doorDone(r, rec) {
     this.applyDoor(r, rec)
-    return this.done(rec, 'nandi', r.status === 'screen' ? 'screen' : `door: ${r.status}`, 'door')
+    this.done(rec, 'nandi', r.status === 'screen' ? 'screen' : `door: ${r.status}`, 'door')
+    // spec L-029: "yes, allow it, and then you can sleep", "clear the screen and go to sleep"
+    if (this.sleeper != null && r.status !== 'ask' && this.rules.thenSleeps(rec.text)) {
+      this.sleepAfter(r.status === 'screen' ? [] : this.tasks.openTasks(), rec)
+    }
   }
 
   /** spec L-025: done on his screen: a short sound, or the one line he must hear; '' and '' = another device did it. */
@@ -2190,6 +2313,10 @@ export class Conductor {
   done(rec, to, what, source) {
     // spec L-017: woken for a card, he has gone on talking to Nandi: awake for him now
     if (to === 'nandi' && source !== 'door' && what !== 'cancel') this.cardWake = null
+    if (to === 'nandi') this.usedAt = this.clock()               // spec L-029: the quiet minutes begin again
+    // … and "then you can sleep" is off once he goes on talking to Nandi (an answer to a card is not that; one more
+    // command is done first: actRest)
+    if (to === 'nandi' && source !== 'door' && this.sleepSoon != null && rec !== this.sleepSoon.rec && !rec.command) this.sleepSoon = null
     rec.to = to
     rec.what = what
     rec.source = source

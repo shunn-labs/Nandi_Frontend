@@ -26,7 +26,7 @@ test('judge: one line → the exact request, and the verdict', async () => {
   const { params, options } = fake.calls[0]
   assert.deepEqual(params, {
     model: 'claude-haiku-5-5',
-    max_tokens: 300,
+    max_tokens: 600,
     system: [{ type: 'text', text: pack.judge.system, cache_control: { type: 'ephemeral' } }],
     messages: [{ role: 'user', content:
       'mode: listening\nnandi_last_spoke: never\ncommand_running: no\nrecent:\n(nothing)\nNEW LINE: "Nandi, turn off the lights."' }],

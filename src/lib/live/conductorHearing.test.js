@@ -14,8 +14,8 @@ import { Clock, doorMode, lines, makeConductor, onScreen, pack, pcMode, runTest,
 const last = xs => xs[xs.length - 1]
 
 /** A verdict with what v24 adds: is all of it harmless, and how risky. */
-function vv(kind, command, { harmless = false, risk = 'low', conf = 0.95, say = '', to = 'nandi', thenSleep = false } = {}) {
-  return new Verdict(to, kind, conf, say, command, 'en', 0, {}, thenSleep, risk, null, '', '', harmless)
+function vv(kind, command, { harmless = false, risk = 'low', conf = 0.95, say = '', to = 'nandi' } = {}) {
+  return new Verdict(to, kind, conf, say, command, 'en', 0, {}, false, risk, null, '', '', harmless)
 }
 
 const LIGHT = ['turn on the bedroom light', vv('quick_command', 'Turn on the bedroom light', { harmless: true })]

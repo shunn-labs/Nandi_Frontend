@@ -11,7 +11,7 @@ import { cases, pack, packText } from './test/testRig.js'
 const rules = new LiveRules(pack.words, pack.thresholds)
 
 test('pack_reads_the_agents_numbers', () => {
-  assert.equal(pack.version, 24)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18); 11: dictation ends when he says so (2026-12-18); 12: quicker turns (2026-12-19); 13: Dak offers (2026-12-20); 14: cards asked aloud (2026-12-23); 15: three roads, day 1 — the phone and WhatsApp are not risky words by themselves, a task's own speed marks (2026-12-26); 16: early judge on stable partial words, short acks, clips.job_started, verbatim 12 (2026-12-26); 17: Chetana picks the quick action — `action` in both brain verdicts, the brain's QUICK ACTIONS list in the judge's context (2026-12-26); 18: four tasks at once — `effort` in both brain verdicts, brain.timing.max_running (2026-12-26); 19: a quick action only for his whole line — `covers` in both brain verdicts (2026-12-26); 20: bursts, short acks, the long road by the work (2026-12-26); 21: the PC agent mode (2026-12-27); 22: the cards on his screen (2026-12-29); 23: dictated plans are written in English (2026-12-29); 24: hearing him from farther away — volume, languages, cut sentences, the unsure voice, `harmless` in both brain verdicts (2026-12-30)
+  assert.equal(pack.version, 25)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18); 11: dictation ends when he says so (2026-12-18); 12: quicker turns (2026-12-19); 13: Dak offers (2026-12-20); 14: cards asked aloud (2026-12-23); 15: three roads, day 1 — the phone and WhatsApp are not risky words by themselves, a task's own speed marks (2026-12-26); 16: early judge on stable partial words, short acks, clips.job_started, verbatim 12 (2026-12-26); 17: Chetana picks the quick action — `action` in both brain verdicts, the brain's QUICK ACTIONS list in the judge's context (2026-12-26); 18: four tasks at once — `effort` in both brain verdicts, brain.timing.max_running (2026-12-26); 19: a quick action only for his whole line — `covers` in both brain verdicts (2026-12-26); 20: bursts, short acks, the long road by the work (2026-12-26); 21: the PC agent mode (2026-12-27); 22: the cards on his screen (2026-12-29); 23: dictated plans are written in English (2026-12-29); 24: hearing him from farther away — volume, languages, cut sentences, the unsure voice, `harmless` in both brain verdicts (2026-12-30); 25: several things in one line, sleep without asking, five quiet minutes (2026-12-30)
   assert.equal(pack.hash.length, 12)
   assert.equal(pack.models.stt, 'scribe_v3_live')
   assert.equal(pack.models.judge, 'claude-haiku-5-5')
@@ -23,12 +23,10 @@ test('pack_reads_the_agents_numbers', () => {
   assert.ok(pack.judge.system.length > 1000)
   // pack v3: a device that can sleep
   assert.equal(pack.timing.wakePrerollMs, 2000)
-  assert.equal(pack.timing.sleepConfirmS, 10.0)
   assert.equal(pack.thresholds.sleepConf, 0.85)
   assert.ok(pack.words.sleepPhrases.includes('so jao') && pack.words.sleepPhrases.includes('bye bye'))
   assert.ok(pack.words.sleepFillers.includes('ek kaam karo'))
-  assert.ok(pack.clips.sleep[0].includes('सो रहा'))
-  assert.ok(pack.clips.sleep_ask[0].includes('सो जाऊँ'))
+  assert.equal(pack.clips.sleep[0], 'Okay sir.')
   const s = pack.sleep
   assert.ok(s.system.length > pack.judge.system.length && s.brainSystem.length > pack.brain.system.length)
   assert.equal(s.verdictSchema.type, 'object')

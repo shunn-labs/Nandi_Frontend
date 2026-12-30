@@ -16,10 +16,12 @@
 //           5. the wake chime, and a line in the wake log
 //           the first wake only: the quick lines are made and the brain is checked (nothing
 //           goes to the cloud before someone wakes Nandi)
-//    sleep  only the owner's own words (see the conductor; no timers), or a button →
+//    sleep  the owner's own words, a button, or nothing said to Nandi for some minutes with no work open (the
+//           conductor decides, spec L-029) →
 //           1. queued lines are dropped, a dictated plan is kept as heard, tasks are NOT cancelled
 //           2. the mic goes back to the detector; an open ElevenLabs stretch is cut, never sent
-//           3. a goodnight line (a saved version, or said live if not saved yet) and the sleep chime
+//           3. a short goodbye (a saved version, or said live if not saved yet) and the sleep chime;
+//              by herself (reason "idle") she goes without a sound
 //
 //  A card the brain asks about on this device (spec L-017) wakes Live too: reason "card", without a chime,
 //  and it goes back to sleep without a word (the conductor decides when). It is no false wake.
@@ -156,10 +158,13 @@ export class Sleeper {
   }
 
   // ── sleep ───────────────────────────────────────────────────────────
-  /** The owner said so (the conductor calls this: "rule", "asked" or "then"), a button, or a "card" is over (no goodnight). */
+  /**
+   * The owner said so (the conductor calls this: "rule", "asked" or "then"), or a button: with a goodbye. By herself,
+   * after quiet minutes ("idle") or when a "card" is over: without a sound.
+   */
   async sleep(reason) {
     if (this.asleep) return
-    await this.toSleep(reason, reason !== 'card')
+    await this.toSleep(reason, reason !== 'card' && reason !== 'idle')
   }
 
   async toSleep(reason, speak) {

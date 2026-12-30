@@ -164,6 +164,21 @@ Version history:
     unless he said her name.
   - `thresholds.heard_min` (-1.1): a line whose words the transcriber was this unsure of counts as misheard; the same rule.
   An older pack has none of these fields: everything as before.
+- **25** (2026-12-30): several things in one line, and sleep without asking (spec L-029); whose voice a short line was (spec L-030).
+  - Both brain verdict schemas: `parts` (how many commands the line gives, written before the first one), `more` (up to three
+    further commands or questions, each with its own `after`, `risk`, `harmless`, `action`, `covers` and `effort`) and `then` (what
+    the line asks of Nandi itself: `pc_on`, `pc_off`, on a device that can sleep also `sleep`). New kinds `pc_on` and `pc_off`. `more`
+    has one flat shape on purpose: a choice between two shapes made every answer a quarter of a second slower. `then_sleep` stays
+    only in the test build's schema (`sleep.verdict_schema`).
+  - `brain.system`: section 9 for these fields, "decide `to` first", "a line that makes no sense is unclear", and commands in the
+    first person ("my room"). `sleep.brain_addendum` (new) is the sleep part of `sleep.brain_system`; `sleep.addendum` is the test
+    build's. `judge.max_tokens` 600.
+  - `clips.sleep`: short goodbyes, none of them a question. `clips.sleep_ask`, `timing.sleep_confirm_s` and
+    `thresholds.sleep_answer_max_words` are read by no web engine any more; ports that still ask keep them.
+  - `timing.idle_sleep_min` (5; 0 = never) and `timing.sleep_wait_s` (8.0): by itself after quiet minutes; how long "…, then sleep"
+    waits for the results. `words.sleep_phrases` and `brain.pc_mode.small` got more of what he says.
+  - `voice_id.short_his` (0.5) and `short_not` (0.12): the voice check's number for a line too short to be sure of it.
+  An older pack has none of these fields: one command per line, no sleep by itself.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.

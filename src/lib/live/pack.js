@@ -154,7 +154,10 @@ export function parsePack(input) {
       /** Sleep and wake (pack v3; the Pi's config when an older pack has none). */
       wakePrerollMs: intOr(t, 'wake_preroll_ms', 'timing.', 2000),
       wakeSkipS: dblOr(t, 'wake_skip_s', 'timing.', 4.0),
-      sleepConfirmS: dblOr(t, 'sleep_confirm_s', 'timing.', 10.0),
+      /** v25 (spec L-029): awake this long with nothing said to Nandi or by her, she goes to sleep by herself; 0 = never. */
+      idleSleepS: 60 * dblOr(t, 'idle_sleep_min', 'timing.', 0),
+      /** v25: "… and then you can sleep": how long the line's commands may still take before she sleeps. */
+      sleepWaitS: dblOr(t, 'sleep_wait_s', 'timing.', 8),
       ownVoiceTailS: dblOr(t, 'own_voice_tail_s', 'timing.', 0.5),
       wakeOutcomeS: dblOr(t, 'wake_outcome_s', 'timing.', 30.0),
     },
@@ -172,7 +175,6 @@ export function parsePack(input) {
       saveAnswerMaxWords: int(th, 'save_answer_max_words', 'thresholds.'),
       callSuspectConf: dbl(th, 'call_suspect_conf', 'thresholds.'),
       sleepConf: dblOr(th, 'sleep_conf', 'thresholds.', 0.85),
-      sleepAnswerMaxWords: intOr(th, 'sleep_answer_max_words', 'thresholds.', 5),
       /** v5: a low-risk ack equal to one of Nandi's last n lines is dropped; 0 = off. */
       ackRepeatLines: intOr(th, 'ack_repeat_lines', 'thresholds.', 0),
       /**
@@ -335,8 +337,8 @@ export function parsePack(input) {
     },
     /**
      * Pack v3: the judge's instructions for a device that can sleep (agent: mind/prompt.py SYSTEM_SLEEP,
-     * SYSTEM_BRAIN_SLEEP and their schemas), with the "sleep" kind and the then_sleep field. Null in an
-     * older pack: Live never sleeps.
+     * SYSTEM_BRAIN_SLEEP and their schemas), with the "sleep" kind; "… and then sleep" is an entry of `more` in brain
+     * mode (v25, spec L-029) and the then_sleep field in the test build. Null in an older pack: Live never sleeps.
      */
     sleep: sleepOf(root),
     /**
@@ -435,6 +437,12 @@ function voiceIdOf(root, clips) {
      */
     unsureMin: dblOr(v, 'unsure_min', 'voice_id.', null),
     unsureConf: dblOr(v, 'unsure_conf', 'voice_id.', 1),
+    /**
+     * v25 (spec L-030): a line with too little speech to be sure still has a score. From shortHis on it is his voice;
+     * under shortNot it is somebody else's, also just after he spoke. An older pack: the score of such a line says nothing.
+     */
+    shortHis: dblOr(v, 'short_his', 'voice_id.', Infinity),
+    shortNot: dblOr(v, 'short_not', 'voice_id.', -Infinity),
   }
 }
 
