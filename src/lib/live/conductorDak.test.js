@@ -228,5 +228,5 @@ test('voice ID: a bare "haan" too short to know the voice shows his Dak, never a
   await m.c.handle(said('haan'))
   await s.advanceUntilIdle()
   assert.equal(m.tl.openTasks().length, 0, 'a command needs his voice')
-  assert.equal(last(lines(m.c)).what, 'too short to know the voice')
+  assert.equal(last(lines(m.c)).what, 'filler / one word', 'spec L-028: an unsure voice, and nothing to do')
 }))

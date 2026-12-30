@@ -109,12 +109,24 @@ export class HeardLine {
     this.ended = ended
     this.sttMs = sttMs
     this.audio = audio
+    // how it was heard (spec L-028); null = not measured (no levelling, no word times, an older pack)
+    /** The same sound as the device sent it, before the automatic volume (kept only where recordings are kept). */
+    this.raw = null
+    /** Loudness of the loud part as the mic gave it (dBFS), and what the automatic volume added (dB). */
+    this.db = null
+    this.gainDb = null
+    /** How sure the transcriber was: the mean over the words of ln(probability); 0 = certain. And its doubtful words. */
+    this.sure = null
+    this.unclear = null
+    /** How many cut pieces it was put together from (joiner.js). */
+    this.pieces = 1
   }
 }
 
 /** The judge's answer for one line: who it was for, what kind, the reply. */
 export class Verdict {
-  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false, risk = '', action = null, effort = '', covers = '') {
+  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false, risk = '', action = null, effort = '', covers = '',
+    harmless = false) {
     this.to = to
     this.kind = kind
     this.confidence = confidence
@@ -146,6 +158,11 @@ export class Verdict {
      */
     this.covers = covers
     /**
+     * v24, brain mode (spec L-028): the whole command is harmless (lights, volume and play / pause, Nandi's own screen, a
+     * camera's view), so it is done even when it is not sure that this is his voice. Missing (an older pack) = false.
+     */
+    this.harmless = harmless
+    /**
      * spec L-025: the brain, which runs the judge for us, says that his words are about the cards on his screen and that
      * it knows what to do with them. Not from the judge's JSON: web/judge.js sets it from the answer around it.
      */
@@ -160,7 +177,8 @@ export class Verdict {
     const c = d.confidence
     const primitive = c !== undefined && (c === null || typeof c !== 'object')
     return new Verdict(s('to', 'unclear'), s('kind', 'none'), primitive ? num(d, 'confidence') : 0,
-      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep), s('risk', ''), action(d.action), effort(d.effort), covers(d.covers))
+      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep), s('risk', ''), action(d.action), effort(d.effort), covers(d.covers),
+      flag(d.harmless))
   }
 }
 

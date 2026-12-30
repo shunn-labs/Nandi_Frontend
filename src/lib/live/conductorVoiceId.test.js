@@ -2,8 +2,10 @@
 // only the owner's voice acts. Someone else who says the name hears one short line (at most once a
 // minute); other talk is ignored silently; a short line counts as his when his voice was confirmed in
 // the last 20 s; without a voiceprint (unknown) or when the check fails, Live behaves as before.
+// (What a voice that is not surely his may do: conductorHearing.test.js, spec L-028.)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { LiveMode } from './conductor.js'
 import { LiveEars } from './ears.js'
 import { LiveGateOut } from './gate.js'
 import { LiveMeter } from './meter.js'
@@ -112,11 +114,18 @@ test('a_short_line_counts_as_his_within_20_s_of_his_voice', () => runTest(async 
   m.clock.advance(25)                                             // 35 s after his voice was last confirmed
   await m.c.handle(said(SHORT, 1035))
   await s.advanceUntilIdle()
+  assert.equal(last(lines(m.c)).what, 'not sure enough to act: asked to say it again', 'spec L-028: no longer dropped in silence')
+  assert.equal(m.judge.calls.length, 3)
+  assert.deepEqual(m.ex.ran, ['turn off the lights', 'turn off the lights'], 'only the two of his voice ran')
+  assert.deepEqual(m.voice.clips.filter(k => k === 'not_owner'), [], 'never refused aloud: too short to tell')
+  m.c.mode = LiveMode.IDLE                                         // nobody talks with Nandi, and no name: as before
+  m.clock.advance(60)
+  await m.c.handle(said(SHORT, 1095))
+  await s.advanceUntilIdle()
   assert.equal(last(lines(m.c)).to, 'skip')
   assert.equal(last(lines(m.c)).what, 'too short to know the voice')
-  assert.equal(m.judge.calls.length, 3, 'spec L-015: the early call for it…')
-  assert.ok(m.judge.signals[2].aborted, '…is cancelled: no verdict for a line nobody can vouch for')
-  assert.deepEqual(m.voice.clips.filter(k => k === 'not_owner'), [], 'never refused aloud: too short to tell')
+  assert.equal(m.judge.calls.length, 4, 'spec L-015: the early call for it…')
+  assert.ok(m.judge.signals[3].aborted, '…is cancelled: no verdict for a line nobody can vouch for')
 }))
 
 test('without_a_voiceprint_or_when_the_check_fails_live_acts_as_before', () => runTest(async (s) => {

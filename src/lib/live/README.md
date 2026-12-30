@@ -12,8 +12,10 @@ Android app's Kotlin core (`core/live/`, itself a port of the agent's Python,
 | `pyfmt.js` | Python's habits: spaces, `\w`, code-point slicing, half-even rounding, `f"{x:.nf}"` |
 | `rules.js` | free checks: name, fillers, stop words, presence, busy, echo score (LiveRules / rules.py) |
 | `types.js` | HeardLine, Verdict, Tidy, JudgeContext, the judge's request builders (LiveTypes / judge.py) |
+| `level.js` | the automatic volume, before the speech detector: a quiet or distant voice at a normal level, never louder while Nandi talks (spec L-028); the typing box's dictation uses it too (`../dictation.js`) |
 | `gate.js` | speech gate (LiveGate / gate.py) |
-| `ears.js` | Scribe sessions per stretch of speech (LiveEars / scribe.py) |
+| `ears.js` | Scribe sessions per stretch of speech (LiveEars / scribe.py); a line also says how loud he was, what was added and which words were unclear (spec L-028) |
+| `joiner.js` | a sentence cut by a pause ("switch on the light and …") waits for its other half (spec L-028) |
 | `voice.js` | LiveVoice, LiveClips, PretendExecutor (LiveVoice / voice.py, clips.py, pretend.py) |
 | `conductor.js` | modes, judge cascade, talk-over, dictation; quicker turns: the early judge and a sentence split by a pause joined (spec L-015); the brain's Dak offers (spec L-016); the judge started on a partial transcript that stays unchanged, an `ok` clip for an ack without words (spec L-019) (Conductor / modes.py) |
 | `tasks.js` | brain-mode task list (TaskList / brain.py); a task carries the judge's quick-action pick to the brain as `quick` (spec L-020; only a pick that covers his whole line, spec L-022) and its effort level as `effort`; up to `brain.timing.max_running` tasks run at once, each in its own job, a held one never blocking the others; a card names its task by request id (spec L-021) |
@@ -77,7 +79,8 @@ const ears = new LiveEars({ meter, timing: pack.timing, scheduler: sched, clock,
   onPartial: t => conductor.onPartial(t), onLine: l => conductor.onLine(l), onNotice: t => bus.emit('notice', { text: t }) })
 // brain mode: conductor.tasks = taskList; conductor.reporter = reporter; launch(sig => taskList.run(sig), { signal })
 launch(sig => conductor.run(sig), { signal }); ears.start()
-// per frame: meter.micFrame(); const out = gate.feed(frame); if (gate.isOpen || out.end) meter.speechFrame()
+// per frame (raw from the mic): const x = level.apply(raw); probabilities = vad(x); level.learn(probabilities, gate.guarding()); gate.gainDb = level.gainDb
+//            meter.micFrame(); const out = gate.feed(x); if (gate.isOpen || out.end) meter.speechFrame()
 //            if (out.talking != null) conductor.onUserTalking(out.talking); echo.onFrame(out.levelDb, out.talking); ears.feed(out); sched.pump()
 ```
 
@@ -90,6 +93,13 @@ only to `asleepEars.feed(frame, voice.speaking)`; a wake it returns goes to `sle
 the kept audio through `feedAwake` (the gate path above). Buttons: `sleeper.wake(sleeper.wakeNow('tap'))`,
 `sleeper.sleep('tap')`.
 
+**How sure it is that he spoke** (spec L-028; only with a voice check, `conductor.voiceGate`): surely him → everything;
+surely someone else → dropped; between the two, with her name or in an open conversation → harmless things only, for
+the rest she asks him to say it again, closer (with a brain that offers `unsure_voice`; with an older one such a line is
+dropped, as before). The brain gets `speaker: { verdict: "unsure" }` with such a command and
+holds the tools to the same rule. `deps.keepClip(id, line)` gets the recording (`line.raw`, as the mic gave it) of
+lines that are surely his.
+
 ## Bus events (what the panel reads)
 
 `bus.subscribe(fn)` gets flat events `{ kind, seq, ts, ...data }`, the same shape the PC service
@@ -101,7 +111,7 @@ sends, so each one can go straight into `liveReduce` in `../live.js`:
 | `sleep` | `{ asleep, reason, score?, wakes? }`: Live fell asleep (reason start / rule / asked / then / tap …) or woke (word / tap / shortcut …) |
 | `partial` | `{ text }` |
 | `said` | `{ text, how }`, how = voice / clip / error |
-| `line` | `{ id, text, lang, mode, stt_ms, to, what, source, conf?, llm_ms?, tokens?, say?, command?, risk?, quick?, effort? }`; `to: "echo"` clears the partial; `quick` names the quick action that went to the brain ('' = none, spec L-020 and L-022); `effort` is the judge's level for a command, quick / auto / deep (spec L-021) |
+| `line` | `{ id, text, lang, mode, stt_ms, to, what, source, conf?, llm_ms?, tokens?, say?, command?, risk?, quick?, effort?, db?, gain?, sure?, unclear?, pieces?, unsure?, garbled?, load? }` (from `db` on: how it was heard, spec L-028); `to: "echo"` clears the partial; `quick` names the quick action that went to the brain ('' = none, spec L-020 and L-022); `effort` is the judge's level for a command, quick / auto / deep (spec L-021) |
 | `task` | `{ id, text, words, status, step, answer, shown, error, told }` |
 | `link` | `{ state, why }`, state = none / ok / down / refused |
 | `door` | `{ on }`: he can answer cards by voice here — the brain has the voice door and this Live has voice ID (spec L-013; sent by `web/engine.js`, also in `hello_ok.door`) |

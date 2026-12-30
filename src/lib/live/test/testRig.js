@@ -270,6 +270,7 @@ export function makeConductor(s, clock = new Clock(), verdicts = () => null) {
 export class FakeLink {
   constructor() {
     this.cancelled = []
+    this.canUnsure = true                                        // spec L-028: a brain that knows an unsure voice
   }
 
   async run() { throw new Error('not used') }

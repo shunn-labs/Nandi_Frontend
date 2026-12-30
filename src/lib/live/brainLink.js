@@ -101,13 +101,16 @@ export const ChatProtocol = {
    * quick action; the brain tries its quick road first. Null = no key (an older brain never sees one either).
    * effort (spec L-021): "quick" | "auto" | "deep" from the judge's verdict; '' = no key (the brain takes auto).
    * pc (spec L-024): said in the PC agent mode; false = no key.
+   * speaker (spec L-028): { verdict: "unsure", score, via } when it is not sure that he said it: the brain then lets
+   * only harmless tools through. Null = no key. Only for a brain that knows the word (canUnsure): an older one would
+   * read it as "not checked".
    */
   query(text, clientId, deviceName, requestId, { attachments = [], voice = false, lang = '', stream = true, source = '', quick = null,
-    effort = '', pc = false } = {}) {
+    effort = '', pc = false, speaker = null } = {}) {
     return JSON.stringify({
       query: text, client_id: clientId, device_name: deviceName, request_id: requestId,
       attachments, stream, speech: true, mode: voice ? 'voice' : '', lang, ...(source ? { source } : {}), ...(quick ? { quick } : {}),
-      ...(effort ? { effort } : {}), ...(pc ? { pc: true } : {}),
+      ...(effort ? { effort } : {}), ...(pc ? { pc: true } : {}), ...(speaker ? { speaker } : {}),
     })
   },
 
@@ -365,6 +368,11 @@ export class BrainLink {
     return this.features.includes('screen')
   }
 
+  /** The brain knows a voice that is not surely his, and lets only harmless things run for it (spec L-028). */
+  get canUnsure() {
+    return this.features.includes('unsure_voice')
+  }
+
   address() {
     return typeof this.url === 'function' ? this.url() : this.url
   }
@@ -587,7 +595,7 @@ export class BrainLink {
   async run(task, onProgress, signal) {
     const query = ChatProtocol.query(task.query(), this.clientId, this.deviceName, task.id,
       { voice: true, lang: task.lang === 'en' ? 'en' : 'hi', stream: false, source: 'live', quick: task.quick, effort: task.effort || '',
-        pc: !!task.pc })
+        pc: !!task.pc, speaker: task.speaker || null })
     let s = null
     let w = null
     for (let attempt = 0; ; attempt++) {

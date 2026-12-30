@@ -7,6 +7,7 @@
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { register } from 'node:module'
 
 const BASE = 'https://voice.example'
@@ -32,7 +33,9 @@ const realWarn = console.warn
 console.warn = () => {}
 test.after(() => { console.warn = realWarn })
 
-const { DICTATION_MIC, Dictation, PauseCommitter, SteadyWords, fetchTicket, joinWords, wavBlob } = await import('./dictation.js')
+const { DICTATION_MIC, Dictation, LANGUAGES, PauseCommitter, SteadyWords, fetchTicket, joinWords, wavBlob } = await import('./dictation.js')
+const { LiveGate } = await import('./live/gate.js')
+const { pcmFromBytes } = await import('./live/ears.js')
 
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms))
 const tone = (amp) => { const f = new Int16Array(160); for (let i = 0; i < 160; i++) f[i] = i % 2 ? amp : -amp; return f }
@@ -197,8 +200,51 @@ test('a long sentence is fixed after 12 s between two words, or at 15 s anyway',
   assert.equal(due.indexOf(true), 1479)                     // 15 s after the start (20 quiet frames + 1480 loud)
 })
 
-test('the dictation mic asks the browser to clean the sound', () => {
-  assert.deepEqual(DICTATION_MIC, { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+test('the dictation mic: the browser takes the noise out, and leaves the microphone level of the computer alone', () => {
+  assert.deepEqual(DICTATION_MIC, { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false } })
+})
+
+test('the languages are the ones Live listens for', async () => {
+  const pack = JSON.parse(await readFile(new URL('./live/pack/conversation-pack.json', import.meta.url), 'utf8'))
+  assert.deepEqual(LANGUAGES, pack.models.stt_languages)
+  const r = rig()
+  await r.d.start()
+  await r.d.connecting
+  assert.match(FakeSocket.last.url, /&multilang_mode=true&language_code=hi&secondary_languages=en&secondary_languages=bn&token=/)
+})
+
+/** Speech like a voice: a 220 Hz tone at this level (dBFS), in a room at -65. */
+const voice = (db) => () => Int16Array.from({ length: 160 }, (_, i) => Math.round(Math.SQRT2 * 32768 * 10 ** (db / 20) * Math.sin(2 * Math.PI * 220 * i / 16000)))
+const ROOM = () => tone(18)
+const sentDb = (ws) => ws.chunks.map(m => LiveGate.levelDb(pcmFromBytes(Uint8Array.from(Buffer.from(m.audio_base_64, 'base64')))))
+
+test('a quiet voice goes out at a normal volume, a loud one as it is; the pauses are found all the same', async () => {
+  for (const [db, sent] of [[-48, -26], [-38, -26], [-20, -20]]) {
+    const r = rig()
+    await r.d.start()
+    await r.d.connecting
+    const ws = FakeSocket.last
+    r.mic.onFrames(frames(ROOM, 300))
+    for (let i = 0; i < 20; i++) r.mic.onFrames(frames(voice(db), 100))
+    const got = sentDb(ws).at(-1)
+    assert.ok(Math.abs(got - sent) < 1.5, `${db} dBFS went out at ${got.toFixed(1)}`)
+    assert.equal(ws.commits.length, 0, 'not while he talks')
+    r.mic.onFrames(frames(ROOM, 1500))
+    assert.equal(ws.commits.length, 1, `the pause after a voice at ${db} dBFS fixes the words, once`)
+    r.d.cancel()
+  }
+})
+
+test('without the live words the clip has the normal volume too', async () => {
+  const r = rig({ ticket: async () => { throw new Error('no ticket') } })
+  await r.d.start()
+  await r.d.connecting
+  r.mic.onFrames(frames(ROOM, 300))
+  r.mic.onFrames(frames(voice(-46), 2000))
+  assert.equal(await r.d.stop(), 'from the clip')
+  const wav = new Uint8Array(await r.clips[0].blob.arrayBuffer())
+  const last = LiveGate.levelDb(pcmFromBytes(wav.slice(wav.length - 3200)))
+  assert.ok(Math.abs(last + 26) < 1.5, `${last.toFixed(1)} dBFS`)
 })
 
 test('a pause after speech fixes the words once; silence alone never does', () => {

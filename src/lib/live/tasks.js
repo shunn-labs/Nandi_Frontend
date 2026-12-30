@@ -137,6 +137,11 @@ export class LiveTask {
      * said = auto). It rides in the query frame as `effort`.
      */
     this.effort = ''
+    /**
+     * spec L-028: { verdict: 'unsure', score, via } when it is not sure that he said it; it rides in the query frame as
+     * `speaker`, and the brain lets only harmless tools through. Null: his voice (or no voice ID here).
+     */
+    this.speaker = null
     /** spec L-023: the judge's kind of his line (quick_command, question, …); '' = not from a judged line. */
     this.kind = ''
     /**
@@ -251,6 +256,12 @@ export class TaskList {
     return this.canControl && this.link.canScreen === true
   }
 
+  /** The brain checks what a voice that is not surely his may do (spec L-028), and we are not signed out. */
+  get canUnsure() {
+    const l = this.link
+    return l != null && this.linkState !== 'refused' && l.canUnsure === true
+  }
+
   /** The brain has the PC agent mode (spec L-024), and we are not signed out. */
   get canPc() {
     const l = this.link
@@ -280,10 +291,12 @@ export class TaskList {
   /**
    * A new command. Null when it repeats one that is still waiting or running. quick: the judge's quick-action pick
    * (spec L-020); effort: the judge's effort level, quick | auto | deep | '' (spec L-021); kind: what his line was
-   * (spec L-023: an answer he asked for is told differently from a plain "done"). pc (spec L-024): a sentence of the
+   * (spec L-023: an answer he asked for is told differently from a plain "done"). speaker (spec L-028): set when it is
+   * not sure that he said it. pc (spec L-024): a sentence of the
    * PC agent mode; the same words again are a second command there ("next tab", "next tab").
    */
-  add(text, words, lang, { lineId = '', holdS = this.defaultHoldS, heardAt = 0, quick = null, effort = '', kind = '', pc = false } = {}) {
+  add(text, words, lang, { lineId = '', holdS = this.defaultHoldS, heardAt = 0, quick = null, effort = '', kind = '', pc = false,
+    speaker = null } = {}) {
     const now = this.clock()
     const key = norm(text)
     for (const t of pc ? [] : this.tasks) {
@@ -300,6 +313,7 @@ export class TaskList {
     t.effort = effort
     t.kind = kind
     t.pc = pc
+    t.speaker = speaker
     this.tasks.push(t)
     this.trim()
     this.changed(t)
