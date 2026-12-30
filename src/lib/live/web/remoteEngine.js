@@ -13,7 +13,7 @@
 //               them exactly as the in-page engine's)
 //
 //  The same face as engine.js for lib/live.js: start, stop, wake, sleep,
-//  cancelAll, pcModeOff, needsYou, offer, echoCheck, snapshot, dispose. One page drives Live
+//  cancelAll, pcModeOff, needsYou, offer, callState, echoCheck, snapshot, dispose. One page drives Live
 //  (the same Web Lock). The protocol is the voice server's live/session.mjs.
 //
 //  deps: { locks, openMic, loadWake, createSpeaker, WebSocket, setTimer,
@@ -397,6 +397,7 @@ export class RemoteEngine {
     if (m.kind === 'sleep') this.isAsleep = !!m.asleep
     if (m.kind === 'door' && this.hello) this.hello = { ...this.hello, door: !!m.on }   // for a page that follows
     if (m.kind === 'pc_mode' && this.hello) this.hello = { ...this.hello, pc_mode: !!m.on }
+    if (m.kind === 'call' && this.hello) this.hello = { ...this.hello, call: m.state }
     if (m.kind === 'line' || m.kind === 'said' || m.kind === 'notice') {
       this.recentMsgs.push(m)
       if (this.recentMsgs.length > KEEP_RECENT) this.recentMsgs.shift()
@@ -541,6 +542,19 @@ export class RemoteEngine {
     if (!this.on) return false
     try {
       return !!(await this.call('offer', [o]))
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * A call on this device (spec L-034): 'ringing' | 'on' | '' (over). Live sleeps through it, and is awake again after
+   * it if it was. A voice server that does not know this yet refuses it: nothing changes there.
+   */
+  async callState(state) {
+    if (!this.on) return false
+    try {
+      return !!(await this.call('callState', [state]))
     } catch {
       return false
     }

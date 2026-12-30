@@ -172,6 +172,8 @@ const WORDS_COMING_S = 1
 const CARD_DONE_S = 6
 /** spec L-029: five quiet minutes are over while somebody is in the middle of a sentence: it may be for Nandi. */
 const IDLE_TALK_S = 20
+/** spec L-034: woken in the middle of a call, she sleeps again after this long with nothing for her. */
+const CALL_IDLE_S = 30
 /** spec L-030: this many lines in a row were not his: other people are talking. */
 const OTHERS_TALK = 2
 
@@ -300,9 +302,11 @@ export class Conductor {
     /** Dictation is wrapping up (tests set it to keep the dictation timers quiet). */
     this.finishing = false
     // sleep: set by a device that can sleep (the Sleeper); null = never sleeps (a build without one)
-    /** Puts Live to sleep: async (reason) with reason = "rule", "asked", "then", "card" or "idle". */
+    /** Puts Live to sleep: async (reason) with reason = "rule", "asked", "then", "card", "idle" or "call". */
     this.sleeper = null
     this.asleep = false
+    /** He is on a call on this device (spec L-034; the sleeper says so). */
+    this.inCall = false
     /** "… and then you can sleep" (spec L-029): { tasks, until, rec } = the line's commands, waited for until then (null = no). */
     this.sleepSoon = null
     /** When Nandi was last of use to him; after idleSleepS of nothing she sleeps by herself (0 = never). */
@@ -501,8 +505,9 @@ export class Conductor {
   /**
    * Live goes to sleep (its sleeper calls this). Lines still queued are dropped; a plan being
    * dictated is kept as heard; tasks already given are NOT cancelled (sleep is not "ruko").
+   * told: what she was just saying of a result counts as told; else it is told after a call (spec L-034).
    */
-  async fallAsleep({ stopVoice = true } = {}) {
+  async fallAsleep({ stopVoice = true, told = true } = {}) {
     this.endPc('sleep', true)                                    // spec L-024: awake again is the ordinary Live
     this.releaseParked(false)                                    // a command he gave still goes (sleep is not "ruko")
     this.closeOffer()                                            // spec L-016: an offer not said yet goes back to the brain
@@ -520,7 +525,7 @@ export class Conductor {
     if (this.earlyJudge != null && this.earlyJudge.fromPartial && !this.earlyJudge.used) this.dropEarly()
     if (stopVoice && this.voice.speaking) {
       this.voice.stop()
-      if (this.reporter) this.reporter.hush()
+      if (told && this.reporter) this.reporter.hush()
     }
     if (this.pendingSave != null) this.finishSave(true, true)
     if (this.mode === LiveMode.DICTATION) {
@@ -1407,7 +1412,8 @@ export class Conductor {
 
   /** Nothing was said to Nandi or by her for idle_sleep_min, and nothing is open: she sleeps, without a word. */
   idleTick(now) {
-    if (!(this.idleSleepS > 0)) return
+    const idleS = this.inCall ? CALL_IDLE_S : this.idleSleepS
+    if (!(idleS > 0)) return
     const rep = this.reporter
     if (this.voice.speaking || this.workOpen || this.parked != null || this.asking || this.dak != null || this.pendingSave != null ||
       this.sleepSoon != null || this.pcOn || (rep != null && (rep.busy || rep.box.length > 0)) ||
@@ -1416,10 +1422,10 @@ export class Conductor {
       return
     }
     const quiet = now - this.usedAt
-    if (quiet < this.idleSleepS) return
-    if ((this.userTalking || this.handling > 0 || this.halfSaid || this.lineQueued()) && quiet < this.idleSleepS + IDLE_TALK_S) return
+    if (quiet < idleS) return
+    if ((this.userTalking || this.handling > 0 || this.halfSaid || this.lineQueued()) && quiet < idleS + IDLE_TALK_S) return
     this.usedAt = now
-    this.spawn(() => this.sleeper('idle'))
+    this.spawn(() => this.sleeper(this.inCall ? 'call' : 'idle'))
   }
 
   // ── brain mode ──────────────────────────────────────────────────────
@@ -1604,7 +1610,7 @@ export class Conductor {
 
   /** A moment to ask: nobody talks, nothing he said is being decided, no other line of Nandi's is on its way. */
   cardQuiet(now) {
-    if (this.asleep || !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) return false
+    if (this.asleep || this.voice.still || !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) return false
     if (this.voice.speaking || this.userTalking || this.thinking > 0 || this.handling > 0 || this.parked != null || this.halfSaid) return false
     if (this.pendingSave != null || this.lineQueued()) return false
     if (this.reporter != null && this.reporter.busy) return false
@@ -1785,11 +1791,11 @@ export class Conductor {
   /**
    * The brain's Dak offer (a dak_offer frame, from the page): said at his next quiet moment, then his answer.
    * o = { offer_id, text, lang, headlines: [{ id, text, then }], more, wait_s }. → false when this Live cannot take
-   * it (an older pack, asleep, awake only for a card, nothing to say): the page answers "no_answer" at once, and
+   * it (an older pack, asleep, awake only for a card, on a call, nothing to say): the page answers "no_answer" at once, and
    * the brain offers it at the next wake. A newer offer replaces one still open.
    */
   offer(o) {
-    if (this.dakPack == null || this.asleep || this.cardWake != null || o == null || typeof o !== 'object') return false
+    if (this.dakPack == null || this.asleep || this.inCall || this.cardWake != null || o == null || typeof o !== 'object') return false
     const id = String(o.offer_id ?? '').trim().slice(0, 80)
     const text = String(o.text ?? '').trim().slice(0, 300)
     if (!id || !text) return false
@@ -1820,7 +1826,7 @@ export class Conductor {
 
   /** Nobody is talking or thinking, no result is waiting to be told: the same pause a report waits for. */
   dakQuiet(now) {
-    if (this.asleep || !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) return false
+    if (this.asleep || this.voice.still || !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) return false
     if (this.voice.speaking || this.userTalking || this.thinking > 0 || this.handling > 0 || this.commandActive) return false
     if (this.pendingSave != null || this.sleepSoon != null || this.parked != null || now < this.doorAskUntil || this.lineQueued()) return false
     if (this.asking || this.halfSaid) return false               // spec L-017: one question at a time

@@ -223,6 +223,26 @@ test("the panel's buttons go to the server; its messages come back unchanged", a
   assert.deepEqual(r.server.json('token'), [{ t: 'token', token: 'jwt-2' }])
 })
 
+test('a call on this device (spec L-034) goes to Live on the server; one that does not know calls changes nothing', async () => {
+  const r = rig()
+  assert.equal(await r.engine.callState('on'), false, 'Live off')
+  await r.start()
+  const ws = r.server.ws
+  const told = r.engine.callState('on')
+  await settle()
+  const call = r.server.json('call').at(-1)
+  assert.deepEqual([call.method, call.args], ['callState', ['on']])
+  ws.recv({ t: 'result', id: call.id, value: true })
+  assert.equal(await told, true)
+  ws.recv({ t: 'm', m: { type: 'hello_ok', control: true, listening: true, asleep: false, link: 'ok', tasks: [] } })
+  ws.recv({ t: 'm', m: { kind: 'call', state: 'on', seq: 3, ts: 1 } })
+  assert.equal(r.engine.snapshot()[0].call, 'on', 'a page that follows sees it too')
+  const old = r.engine.callState('')
+  await settle()
+  ws.recv({ t: 'result', id: r.server.json('call').at(-1).id, error: 'unknown call callState' })
+  assert.equal(await old, false)
+})
+
 test("a Dak offer (spec L-016) goes to Live on the server; a server without offers refuses it", async () => {
   const r = rig()
   assert.equal(await r.engine.offer({ offer_id: 'dak-0', text: 'Shall I show you?' }), false, 'Live off')

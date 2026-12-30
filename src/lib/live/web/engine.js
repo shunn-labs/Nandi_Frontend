@@ -376,6 +376,7 @@ export class LiveEngine {
    */
   sleeperVoice(s) {
     return {
+      setStill: on => s.voice.setStill(on),
       playPcm: (text, pcm, signal) => s.voice.playPcm(text, pcm, signal),
       say: (text, signal) => s.voice.say(text, signal),
       sound: async (pcm, signal) => {
@@ -483,6 +484,20 @@ export class LiveEngine {
     if (!s || !s.sleeper || s.sleeper.asleep) return false
     await s.sleeper.sleep(reason)
     return true
+  }
+
+  /**
+   * A phone or app call on this device (spec L-034): 'ringing' | 'on' | '' (over). Live sleeps through it (sleeper.js
+   * call()). → true when that is new to a Live that is on; one started in the middle of a call is told then.
+   */
+  async callState(state) {
+    const s = this.session
+    return s && s.sleeper ? s.sleeper.call(state === 'ringing' || state === 'on' ? state : '') : false
+  }
+
+  get inCall() {
+    const s = this.session
+    return s && s.sleeper ? s.sleeper.inCall : ''
   }
 
   get asleep() {
@@ -864,7 +879,7 @@ export class LiveEngine {
 
   /** The panel's opening message (control = this page drives Live). */
   hello(control) {
-    return { type: 'hello_ok', control, listening: this.session != null, asleep: this.asleep,
+    return { type: 'hello_ok', control, listening: this.session != null, asleep: this.asleep, call: this.inCall,
       link: this.link ? this.taskList.linkState : 'none', door: this.doorOn(), pc_mode: this.pcMode(), tasks: this.tasks() }
   }
 

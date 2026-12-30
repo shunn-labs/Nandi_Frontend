@@ -26,6 +26,11 @@
 //  A card the brain asks about on this device (spec L-017) wakes Live too: reason "card", without a chime,
 //  and it goes back to sleep without a word (the conductor decides when). It is no false wake.
 //
+//  A call on this device (spec L-034, call()): while it rings she says nothing and stays awake. Picked up: she sleeps
+//  without a word (reason "call"), the work goes on, and nothing is told, asked or offered. Hung up: awake again if
+//  the call had put her to sleep, and what waited is told. "hey Nandi" or a button in the middle of a call wakes her
+//  as always, for what he asks then: after half a quiet minute she sleeps again (the conductor decides).
+//
 //  The wake log (LiveStore.wake) counts false wakes: 30 s after each wake it
 //  notes whether anything was for Nandi ("suspect" if not), and at each wake it
 //  notes what was used while asleep. Any audio sent while asleep is a bug and
@@ -81,6 +86,10 @@ export class Sleeper {
     this.lastSleep = ''
     this.atSleep = {}
     this.outcomes = new Set()
+    /** A call on this device (spec L-034): '' | 'ringing' | 'on'; and whether she is awake again when it is over. */
+    this.inCall = ''
+    this.back = false
+    this.calls = Promise.resolve()
 
     conductor.sleeper = reason => this.sleep(reason)
   }
@@ -110,6 +119,10 @@ export class Sleeper {
     this.since = this.clock()
     this.conductor.wake(w.reason)
     if (this.reporter) this.reporter.asleep = false
+    if (this.inCall !== '') {                                    // he woke her in the middle of a call: she answers him,
+      if (this.reporter) this.reporter.setAside()                // and what waited for the end of the call still waits
+      this.voice.setStill(false)
+    }
     if (w.reason !== 'card') this.launch(sig => this.voice.sound(this.chime('wake'), sig))   // (a card's question comes at once)
     const used = this.usedSinceSleep()
     const rec = { type: 'wake', reason: w.reason, score: w.score, asleep_s: Math.round(asleepS), while_asleep: used }
@@ -122,7 +135,7 @@ export class Sleeper {
     this.wakes[w.reason] = (this.wakes[w.reason] ?? 0) + 1
     this.lastWake = w
     this.bus.emit('sleep', { asleep: false, reason: w.reason, score: w.score, wakes: { ...this.wakes } })
-    if (w.reason !== 'card') {
+    if (w.reason !== 'card' && w.reason !== 'call') {
       const before = { ...this.conductor.counts }
       const j = this.launch(sig => this.outcome(w, before, sig))
       this.outcomes.add(j)
@@ -136,8 +149,15 @@ export class Sleeper {
     return true
   }
 
-  /** A wake from a button or a command; pass it to wake(). */
+  /**
+   * A wake from a button or a command; pass it to wake(). On a call (spec L-034) only he wakes her: a card's question
+   * does not, and a device that was connected again meanwhile ("auto": she was awake there) gets her back after it.
+   */
   wakeNow(reason = 'manual') {
+    if (this.inCall !== '' && (reason === 'card' || reason === 'auto')) {
+      if (reason === 'auto') this.back = true
+      return null
+    }
     return this.asleepEars.wakeNow(reason)
   }
 
@@ -157,14 +177,52 @@ export class Sleeper {
     this.store.wake(liveData({ type: 'wake_outcome', reason: w.reason, score: w.score, heard, for_nandi: forNandi, suspect: sus }))
   }
 
+  // ── a call on this device (spec L-034) ──────────────────────────────
+  /**
+   * 'ringing' | 'on' | '' (over). One after the other: a call may be over while she still falls asleep for it.
+   * → true when that is new.
+   */
+  call(state) {
+    const done = this.calls.then(() => this.callNow(state))
+    this.calls = done.catch(() => {})
+    return done
+  }
+
+  async callNow(state) {
+    if (state === this.inCall) return false
+    this.inCall = state
+    this.conductor.inCall = state === 'on'
+    this.bus.emit('call', { state })
+    if (state === '') {
+      const back = this.back
+      this.back = false
+      this.voice.setStill(false)
+      if (this.reporter) this.reporter.afterCall()
+      const w = back && this.asleep ? this.wakeNow('call') : null
+      if (w) await this.wake(w)
+    } else if (this.asleep || state === 'ringing') this.voice.setStill(true)
+    else {
+      // not when she was awake only to ask about a card, or was to sleep after his last command anyway
+      this.back = this.conductor.cardWake == null && this.conductor.sleepSoon == null
+      await this.sleep('call')
+    }
+    return true
+  }
+
   // ── sleep ───────────────────────────────────────────────────────────
   /**
    * The owner said so (the conductor calls this: "rule", "asked" or "then"), or a button: with a goodbye. By herself,
-   * after quiet minutes ("idle") or when a "card" is over: without a sound.
+   * after quiet minutes ("idle"), when a "card" is over, or on a call ("call", or any other in the middle of one):
+   * without a sound.
    */
   async sleep(reason) {
     if (this.asleep) return
-    await this.toSleep(reason, reason !== 'card' && reason !== 'idle')
+    const inCall = this.inCall !== ''
+    if (inCall) {
+      this.voice.setStill(true)
+      if (reason !== 'call') this.back = false                   // he sent her to sleep: she stays asleep after the call
+    }
+    await this.toSleep(reason, !inCall && reason !== 'card' && reason !== 'idle')
   }
 
   async toSleep(reason, speak) {
@@ -172,7 +230,8 @@ export class Sleeper {
     const awakeS = this.clock() - this.since
     this.since = this.clock()
     this.lastSleep = reason
-    await this.conductor.fallAsleep({ stopVoice: reason !== 'then' })      // "lights off and sleep": let it answer
+    // "lights off and sleep": let it answer; cut off by a call, it is told after it
+    await this.conductor.fallAsleep({ stopVoice: reason !== 'then', told: reason !== 'call' })
     this.asleepEars.sleep()
     await this.ears.stop()
     this.gate.reset()
