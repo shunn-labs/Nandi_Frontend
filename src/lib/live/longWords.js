@@ -261,11 +261,16 @@ export class LongWords {
     return has(this.yes) ? 'start' : ''
   }
 
-  /** "Nandi, cancel it", "cancel this command": nothing else in the line, and it is about all he said (not a part of what he tells). */
+  /** "Cancel this", and nothing else. It may still belong to what he tells ("the meeting at five … cancel it"). */
+  cancels(text) {
+    const line = new Line(text)
+    return line.n > 0 && this.cancel.within(line.ws, 0, line.n) && this.cover(line, this.answers) === line.n
+  }
+
+  /** "Nandi, cancel it", "cancel this command": it is about all he said. */
   drops(text) {
     const line = new Line(text)
-    return line.n > 0 && this.cancel.within(line.ws, 0, line.n) && (this.whole.within(line.ws, 0, line.n) || this.rules.hasName(text)) &&
-      this.cover(line, this.answers) === line.n
+    return this.cancels(text) && (this.whole.within(line.ws, 0, line.n) || this.rules.hasName(text))
   }
 
   /** "Remove the last one": the piece before goes. */

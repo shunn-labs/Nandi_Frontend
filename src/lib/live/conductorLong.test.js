@@ -156,6 +156,27 @@ test('nothing told: his ending words just end it', () => runTest(async (s) => {
   assert.deepEqual([last(m.voice.clips), m.did(), m.notices()], ['ok', [], []])
 }))
 
+test('"cancel this" while he tells it: dropped at once when the small AI too takes it for all of it, a part of the command when not', () => runTest(async (s) => {
+  let is = 'drop'
+  const m = make(s, { read: x => ({ is: /cancel/i.test(x.piece ?? x) ? is : 'task', ending: '' }) })
+  await m.hear(ON)
+  await m.hear('Write a letter to the bank about the wrong charge.')
+  await m.hear('Cancel this.')
+  assert.equal(m.c.mode, LiveMode.TALKING)
+  assert.deepEqual([last(m.voice.clips), m.asked(), m.did()], ['discarded', 0, []], 'no "Shall I start?" after a cancel')
+  await m.hear('Nandi, do that long command.')
+  assert.deepEqual(m.did(), ['Write a letter to the bank about the wrong charge.'], 'a slip can be mended, without the cancel in it')
+
+  is = 'task'
+  await m.hear(ON)
+  await m.hear('Look in my calendar for the meeting at five, and')
+  await m.hear('cancel it.')
+  await m.hear("That's it.")
+  await m.quiet(3)
+  await m.hear('Yes')
+  assert.equal(last(m.did()), 'Look in my calendar for the meeting at five, and cancel it.')
+}))
+
 test('cancel drops it, but a slip can be mended; "remove the last one" takes a piece back; "one minute" is not kept', () => runTest(async (s) => {
   const m = make(s)
   await m.hear(ON)

@@ -1,5 +1,5 @@
 {
- "hash": "bafe69cc6fa9",
+ "hash": "813be7b3d0a6",
  "pack_version": 29,
  "models": {
   "stt": "scribe_v3_live",
@@ -2443,7 +2443,23 @@
     "bhool jao",
     "mat karo",
     "kuch mat karo",
-    "zaroorat nahi"
+    "zaroorat nahi",
+    "ये cancel करो",
+    "ये cancel कर दो",
+    "इसे cancel करो",
+    "इसे cancel कर दो",
+    "इसको cancel करो",
+    "इसको cancel कर दो",
+    "ये कैंसल करो",
+    "ये कैंसल कर दो",
+    "इसे कैंसल करो",
+    "इसे कैंसल कर दो",
+    "ye cancel karo",
+    "ye cancel kar do",
+    "ise cancel karo",
+    "ise cancel kar do",
+    "isko cancel karo",
+    "isko cancel kar do"
    ],
    "whole": [
     "the command",

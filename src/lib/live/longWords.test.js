@@ -107,6 +107,8 @@ test('"do that long command" asks for the one that was not started', () => {
 test('dropping all of it, taking back the last piece, a moment to think', () => {
   all(t => L.drops(t), [['Nandi, cancel it', true], ['cancel this command', true], ['forget everything', true], ['cancel it', false],
     ['cancel the meeting with Rahul', false], ['Nandi, cancel the Friday meeting', false]])
+  all(t => L.cancels(t), [['cancel this', true], ['Cancel it.', true], ['ये cancel कर दो', true], ['इसे cancel करो', true], ['रहने दो', true],
+    ['cancel the meeting', false], ['cancel this meeting and book a new one', false]])
   all(t => L.removes(t), [['remove the last one', true], ['पिछला हटा दो', true], ['scratch that', true], ['delete last 3 emails', false],
     ['remove the last line from the file', false]])
   all(t => L.nothing(t), [['hmm', true], ['one minute', true], ['the second minute', false]])

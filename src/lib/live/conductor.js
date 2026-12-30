@@ -2285,7 +2285,7 @@ export class Conductor {
     this.switchMode(LiveMode.LONG)
     this.setHang(this.t.hangDictationMs)
     if (first !== '') this.longPiece(first, line.ended)
-    if (this.long.ending == null) this.clip('dictation_start')
+    if (this.long.ending == null) this.clip(first !== '' ? 'go_on' : 'dictation_start')
     this.done(rec, 'nandi', 'long listening on', 'rule')
     this.lastActed = rec
     this.showLong()
@@ -2405,7 +2405,10 @@ export class Conductor {
       }
       if (this.long !== lt || piece !== lt.pieces.at(-1) || r == null) return
       if (r.is === 'done') lt.ends(piece, r.ending)
-      else if (r.is === 'drop') lt.ending = { at: lt.last }      // not dropped on a guess: she asks
+      else if (r.is === 'drop' && this.longWords.cancels(text)) { // "cancel this", and the AI has seen that it means all of it
+        lt.removeLast()
+        return this.dropLong()
+      } else if (r.is === 'drop') lt.ending = { at: lt.last }    // other words for it: not dropped on a guess, she asks
       this.showLong()
     })
   }
@@ -2457,8 +2460,8 @@ export class Conductor {
   }
 
   /** "Cancel it": kept all the same for half an hour, should that have been a mistake. */
-  dropLong(rec) {
-    this.done(rec, 'nandi', 'long listening: dropped', 'rule')
+  dropLong(rec = null) {
+    if (rec != null) this.done(rec, 'nandi', 'long listening: dropped', 'rule')
     const lt = this.endLong()
     this.clip('discarded')
     this.keepLong(lt)
