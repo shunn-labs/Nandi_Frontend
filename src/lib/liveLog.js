@@ -9,8 +9,12 @@
 //  `to` is how Live took a line of his: nandi (sent), skip, ignored (room
 //  talk), error. `what: 'screen'`: a command about the cards on the screen,
 //  done by the brain's client control (spec L-025), and what Nandi says about
-//  it. Plain logic (tests: liveLog.test.js).
+//  it. `what: 'long'`: a piece of something long (spec L-038) and what is said
+//  around it: the Nandi box gets the whole of it, once it is started.
+//  Plain logic (tests: liveLog.test.js).
 // ═══════════════════════════════════════════════════════════
+
+import { longListening } from './liveWords.js'
 
 export const KEEP = 300
 /** What Nandi says about a command that was about the cards comes within this time. */
@@ -19,6 +23,8 @@ export const HUSH_MS = 20000
 export function initialLiveLog() {
   return { entries: [], seen: new Set(), said: '' }
 }
+
+const LONG_LINE = /^(long listening|remove last)/
 
 const asText = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 
@@ -32,7 +38,7 @@ export function liveLogStep(log, s, now = Date.now()) {
     const text = asText(l && l.text).trim()
     if (!id || !text || seen.has(id)) continue
     add.push({ id: `live-heard-${id}`, role: 'live', who: 'you', text, to: asText(l.to) || 'ignored', ts: now,
-      ...(l.what === 'screen' ? { what: 'screen' } : {}) })
+      ...(l.what === 'screen' ? { what: 'screen' } : LONG_LINE.test(asText(l.what)) ? { what: 'long' } : {}) })
     seen.add(id)
   }
   const said = asText(s.said).trim()
@@ -42,7 +48,7 @@ export function liveLogStep(log, s, now = Date.now()) {
     const his = [...log.entries, ...add].findLast(e => e.who === 'you' && e.to === 'nandi')
     const about = his?.what === 'screen' && now - his.ts < HUSH_MS
     add.push({ id: `live-said-${now}-${log.entries.length}`, role: 'live', who: 'nandi', text: said, to: '', ts: now,
-      ...(about ? { what: 'screen' } : {}) })
+      ...(about ? { what: 'screen' } : longListening(s) ? { what: 'long' } : {}) })
     lastSaid = said
   }
   if (!add.length) return lastSaid === log.said ? log : { ...log, said: lastSaid }

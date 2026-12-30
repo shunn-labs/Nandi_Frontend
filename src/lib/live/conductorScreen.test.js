@@ -108,13 +108,13 @@ test('his voice: someone else never; too short to know is enough for the cards',
   assert.equal(m.tl.tasks.length, 0)
 }))
 
-test('not in a dictation; in busy only with her name', () => runTest(async (s) => {
+test('not in long listening; in busy only with her name', () => runTest(async (s) => {
   const m = make(s, () => onScreen())
-  m.c.startDictation('note this')
+  await m.hear('Nandi, long listening mode')
   await m.hear('next the second card')
   assert.equal(m.door.calls.length, 0)
-  assert.deepEqual(m.c.draft, ['note this', 'next the second card'])
-  m.c.endDictation()
+  assert.equal(m.c.long.text, 'next the second card')
+  m.c.endLong()
   m.c.switchMode(LiveMode.BUSY)
   m.c.busyLast = m.clock.t
   await m.hear('close the second card')

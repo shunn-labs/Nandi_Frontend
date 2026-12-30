@@ -124,12 +124,12 @@ test('a risky word or a high risk is never harmless, whatever the judge says', (
   assert.deepEqual(m.voice.clips, ['closer', 'closer'])
 }))
 
-test('small talk, status and sleep need no sure voice; a dictation and the PC agent do', () => runTest(async (s) => {
-  const m = make(s, { verdicts: [['how are you', vv('chat', '', { say: 'All good.' })], ['write down a plan', vv('long_plan', '', { say: 'Go on.' })]] })
+test('small talk, status and sleep need no sure voice; something to write down and the PC agent do', () => runTest(async (s) => {
+  const m = make(s, { verdicts: [['how are you', vv('chat', '', { say: 'All good.' })], ['my plan for tomorrow is gym at six, then the review', vv('long_plan', '', { say: 'Go on.' })]] })
   m.c.openTalk()
   await m.hear('how are you')
   assert.deepEqual(m.voice.said, ['All good.'])
-  assert.equal((await m.hear('Nandi, write down a plan')).what, 'not sure enough to act: asked to say it again')
+  assert.equal((await m.hear('Nandi, my plan for tomorrow is gym at six, then the review')).what, 'not sure enough to act: asked to say it again')
   assert.equal(m.c.mode, LiveMode.TALKING)
 }))
 
@@ -280,16 +280,16 @@ test('nobody goes on: the half is judged as it is, 1.6 s later', () => runTest(a
   assert.equal(lines(m.c).length, 1)
 }))
 
-test('stop, sleep and "Nandi?" never wait; a dictation takes every line at once', () => runTest(async (s) => {
+test('stop, sleep and "Nandi?" never wait; long listening takes every line at once', () => runTest(async (s) => {
   const m = flow(s, {})
   const slept = []
   m.c.sleeper = async (why) => { slept.push(why); await m.c.fallAsleep() }
   await m.give('Nandi...', 1000, 1001)
   assert.deepEqual(m.voice.clips, ['presence'])
-  m.c.startDictation('note this')
+  await m.give('Nandi, long listening mode', 1005, 1006)
   await m.give('milk, bread and', 1010, 1012)
-  assert.deepEqual(m.c.draft, ['note this', 'milk, bread and'])
-  m.c.endDictation()
+  assert.equal(m.c.long.text, 'milk, bread and')
+  m.c.endLong()
   await m.give('Nandi, you can sleep now...', 1020, 1022)
   assert.deepEqual(slept, ['rule'])
 }))

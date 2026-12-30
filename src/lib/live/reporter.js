@@ -5,7 +5,7 @@
 //
 //  Finished tasks gather in one box. Nandi tells them in ONE report, at your next pause:
 //    - you have been quiet report_quiet_s (it never starts while you talk), Nandi is not already
-//      speaking or still judging a line you just said, and it is not dictation or busy mode;
+//      speaking or still judging a line you just said, and it is not long listening or busy mode;
 //    - the newest result is at least report_batch_s old, so results that finish together are
 //      told together (only while another task still waits or runs: with nothing else open, no
 //      other result can come, so it is told without that wait: spec L-004);

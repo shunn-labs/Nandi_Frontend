@@ -4,14 +4,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { pyRound } from './pyfmt.js'
 import { LiveRules, Similarity } from './rules.js'
-import { JudgeContext, Tidy, Verdict, judgeRequest } from './types.js'
+import { JudgeContext, Verdict, judgeRequest } from './types.js'
 import { parsePack } from './pack.js'
 import { cases, pack, packText } from './test/testRig.js'
 
 const rules = new LiveRules(pack.words, pack.thresholds)
 
 test('pack_reads_the_agents_numbers', () => {
-  assert.equal(pack.version, 28)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18); 11: dictation ends when he says so (2026-12-18); 12: quicker turns (2026-12-19); 13: Dak offers (2026-12-20); 14: cards asked aloud (2026-12-23); 15: three roads, day 1 — the phone and WhatsApp are not risky words by themselves, a task's own speed marks (2026-12-26); 16: early judge on stable partial words, short acks, clips.job_started, verbatim 12 (2026-12-26); 17: Chetana picks the quick action — `action` in both brain verdicts, the brain's QUICK ACTIONS list in the judge's context (2026-12-26); 18: four tasks at once — `effort` in both brain verdicts, brain.timing.max_running (2026-12-26); 19: a quick action only for his whole line — `covers` in both brain verdicts (2026-12-26); 20: bursts, short acks, the long road by the work (2026-12-26); 21: the PC agent mode (2026-12-27); 22: the cards on his screen (2026-12-29); 23: dictated plans are written in English (2026-12-29); 24: hearing him from farther away — volume, languages, cut sentences, the unsure voice, `harmless` in both brain verdicts (2026-12-30); 25: several things in one line, sleep without asking, five quiet minutes (2026-12-30); 26: more ways to answer a Dak offer, now that it says what came (2026-12-30); 27: whom a line was for, by rule — words.whom instead of two phrase lists (2026-12-30); 28: the line he means — words.back, judge.find_* (2026-12-31)
+  assert.equal(pack.version, 29)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18); 11: dictation ends when he says so (2026-12-18); 12: quicker turns (2026-12-19); 13: Dak offers (2026-12-20); 14: cards asked aloud (2026-12-23); 15: three roads, day 1 — the phone and WhatsApp are not risky words by themselves, a task's own speed marks (2026-12-26); 16: early judge on stable partial words, short acks, clips.job_started, verbatim 12 (2026-12-26); 17: Chetana picks the quick action — `action` in both brain verdicts, the brain's QUICK ACTIONS list in the judge's context (2026-12-26); 18: four tasks at once — `effort` in both brain verdicts, brain.timing.max_running (2026-12-26); 19: a quick action only for his whole line — `covers` in both brain verdicts (2026-12-26); 20: bursts, short acks, the long road by the work (2026-12-26); 21: the PC agent mode (2026-12-27); 22: the cards on his screen (2026-12-29); 23: dictated plans are written in English (2026-12-29); 24: hearing him from farther away — volume, languages, cut sentences, the unsure voice, `harmless` in both brain verdicts (2026-12-30); 25: several things in one line, sleep without asking, five quiet minutes (2026-12-30); 26: more ways to answer a Dak offer, now that it says what came (2026-12-30); 27: whom a line was for, by rule — words.whom instead of two phrase lists (2026-12-30); 28: the line he means — words.back, judge.find_* (2026-12-31)
   assert.equal(pack.hash.length, 12)
   assert.equal(pack.models.stt, 'scribe_v3_live')
   assert.equal(pack.models.judge, 'claude-haiku-5-5')
@@ -71,9 +71,6 @@ test('every_rule_answers_like_the_python', async (t) => {
       assert.equal(rules.isFiller(text), c.is_filler, `is_filler: ${text}`)
       assert.equal(rules.isStop(text), c.is_stop, `is_stop: ${text}`)
       assert.equal(rules.isPresence(text), c.is_presence, `is_presence: ${text}`)
-      assert.equal(rules.isDictationEnd(text), c.is_dictation_end, `is_dictation_end: ${text}`)
-      assert.equal(rules.isRemoveLast(text), c.is_remove_last, `is_remove_last: ${text}`)
-      assert.equal(rules.isCancelPlan(text), c.is_cancel_plan, `is_cancel_plan: ${text}`)
       assert.equal(rules.isBusyOn(text), c.is_busy_on, `is_busy_on: ${text}`)
       assert.equal(rules.isBusyOff(text), c.is_busy_off, `is_busy_off: ${text}`)
       assert.equal(rules.isNotForYou(text), c.is_not_for_you, `is_not_for_you: ${text}`)
@@ -84,28 +81,6 @@ test('every_rule_answers_like_the_python', async (t) => {
     })
   }
   assert.ok(lines.filter(c => c.is_sleep).length >= 15)
-})
-
-test('dictation_ends_when_he_says_so', async (t) => {               // spec L-014 (pack v11)
-  assert.ok(cases.dictation_end.length >= 15)
-  assert.equal(pack.thresholds.dictationEndMaxWords, 12)
-  for (const c of cases.dictation_end) {
-    await t.test(c.text, () => {
-      assert.equal(rules.isDictationEnd(c.text), c.end, `end: ${c.text}`)
-      assert.equal(rules.dictationEndAsk(c.text), c.ask, `ask: ${c.text}`)
-      assert.equal(rules.isMore(c.text), c.more, `more: ${c.text}`)
-    })
-  }
-  // the four closings of his 2026-12-18 test that the 5-word rule missed or took
-  assert.equal(rules.isDictationEnd('No, that\'s it. इतना ही बोलना था।'), true)
-  assert.equal(rules.isDictationEnd('Yeah, that\'s it complete. Please note that.'), true)
-  assert.equal(rules.isDictationEnd('Nandi? Are you note that point?'), false)
-  assert.equal(rules.isDictationEnd('யா, தட்ஸ் இட். நாட் மோர் தான் தட்.'), false)   // English in Tamil letters: no list can match it
-  // an older pack without the closers keeps the short-line rule
-  const old = parsePack({ ...JSON.parse(packText), words: Object.fromEntries(Object.entries(JSON.parse(packText).words).filter(([k]) => k !== 'dictation_end_tail' && k !== 'more')) })
-  const oldRules = new LiveRules(old.words, old.thresholds)
-  assert.equal(oldRules.isDictationEnd('bas'), true)
-  assert.equal(oldRules.isMore('more'), false)
 })
 
 test('echo_scores_match_rapidfuzz', async (t) => {
@@ -139,7 +114,7 @@ test('partial_ratio_edges', () => {
   assert.equal(Similarity.partialRatio(long, `zz${long}`), 100.0)
 })
 
-test('verdict_and_tidy_parse', () => {
+test('verdict_parse', () => {
   const v = Verdict.parse('{"to":"nandi","kind":"quick_command","confidence":0.9,"say":"Okay sir.","command":"lights off","lang":"mixed"}',
     900, { in: 5 })
   assert.equal(v.to, 'nandi')
@@ -150,8 +125,6 @@ test('verdict_and_tidy_parse', () => {
   assert.equal(missing.to, 'unclear')
   assert.equal(missing.kind, 'none')
   assert.equal(missing.lang, 'en')
-  const t = Tidy.parse('{"title":"Tomorrow","points":["gym","review"],"say":"Sir, 2 points."}')
-  assert.deepEqual(t.points, ['gym', 'review'])
 })
 
 test('verdict_action_is_read_as_the_pack_schema_sends_it', () => {

@@ -29,7 +29,7 @@ import { Reporter } from '../reporter.js'
 import { createScheduler, deferred, launch, throwIfCancelled } from '../scheduler.js'
 import { LiveStore } from '../store.js'
 import { TaskList } from '../tasks.js'
-import { HeardLine, Tidy, Verdict } from '../types.js'
+import { HeardLine, Verdict } from '../types.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -202,7 +202,9 @@ export class FakeJudge {
     this.calls = []
     /** The signal of each judge call (spec L-015: an early call nobody used is cancelled). */
     this.signals = []
-    this.tidyCalls = []
+    /** spec L-038: the pieces of something long that got a look, and what the small AI made of each (null: nothing). */
+    this.longs = []
+    this.read = () => null
     this.finds = []
     this.found = () => []
     /** Brain mode: the facts each report call got, and the line it answers with. */
@@ -225,9 +227,9 @@ export class FakeJudge {
     return this.found(lines, words)
   }
 
-  async tidy(lines) {
-    this.tidyCalls.push([...lines])
-    return new Tidy('Tomorrow', lines.slice(1), `Sir, ${lines.length - 1} points. Save कर दूँ?`)
+  async long(ask) {
+    this.longs.push(ask)
+    return this.read(ask)
   }
 
   async report(facts) {
@@ -423,6 +425,9 @@ export function verdictMap(pairs) {
 export function heard(text, at = 1000) {
   return new HeardLine(text, 'en', at - 1, at, 200)
 }
+
+/** She is listening to something long (spec L-038). */
+export const listening = (m, first = '', at = 1000) => m.c.handle(heard(`Nandi, activate long listening mode. ${first}`.trim(), at))
 
 export function lines(c) {
   return c.bus.history.filter(e => e.kind === 'line')

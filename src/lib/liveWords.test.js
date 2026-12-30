@@ -1,7 +1,7 @@
 // What he is saying right now, above the typing box (lib/liveWords.js).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { liveWordsMemory, liveWordsStep } from './liveWords.js'
+import { LONG_NOTE, liveWordsMemory, liveWordsStep, longListening } from './liveWords.js'
 
 const awake = (extra = {}) => ({ on: true, listening: true, asleep: false, partial: '', lines: [], ...extra })
 
@@ -72,4 +72,32 @@ test('he stopped and nothing came of it: the words go', () => {
   const out = run([awake(), awake({ partial: 'umm' }), awake({ partial: '' })])
   assert.equal(out[1].text, 'umm')
   assert.equal(out[2], null)
+})
+
+test('something long (spec L-038): all of it stays through his pauses and each line, until it is over', () => {
+  const long = (extra) => awake({ mode: 'dictation', ...extra })
+  const l1 = { id: '1', text: 'activate long listening mode', to: 'nandi', what: 'long listening on' }
+  const l2 = { id: '2', text: 'Open the sheet.', to: 'nandi', what: 'long listening' }
+  const l3 = { id: '3', text: 'the news at nine', to: 'skip', what: "not the owner's voice" }
+  const out = run([
+    awake(),
+    awake({ partial: 'activate long listening mode' }),
+    long({ partial: 'activate long listening mode' }),
+    long({ lines: [l1] }),
+    long({ lines: [l1], partial: 'Open the' }),
+    long({ lines: [l1], partial: 'Open the sheet.' }),
+    long({ lines: [l1, l2] }),                                     // the line came: his text follows at once
+    long({ lines: [l1, l2], partial: 'Open the sheet.' }),
+    long({ lines: [l1, l2, l3] }),                                 // a TV: his words stay as they are
+    long({ lines: [l1, l2, l3], partial: 'Open the sheet. And add' }),
+    awake({ mode: 'talking', lines: [l1, l2, l3], partial: '' }),
+  ])
+  assert.deepEqual(out.map(w => w && w.text), [null, 'activate long listening mode', 'activate long listening mode', 'activate long listening mode', 'Open the', 'Open the sheet.',
+    'Open the sheet.', 'Open the sheet.', 'Open the sheet.', 'Open the sheet. And add', null])
+  assert.ok(out.slice(2, -1).every(w => w.long && !w.final))
+  assert.equal(out[7], out[5], 'no redraw in between')
+  const first = run([long()])
+  assert.deepEqual(first, [{ text: '', final: false, to: '', long: true }], 'a page opened in the middle: the note at least')
+  assert.equal(longListening({ on: true, listening: true, asleep: true, mode: 'dictation' }), false)
+  assert.match(LONG_NOTE, /that’s it/)
 })

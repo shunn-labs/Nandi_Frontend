@@ -57,7 +57,7 @@ class Judge {
   }
 
   async judge() { return null }
-  async tidy() { return null }
+  async long() { return null }
 
   async report(facts) {
     this.facts.push(facts)

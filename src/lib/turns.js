@@ -184,6 +184,7 @@ export function buildTurns({ messages = [], liveLines = [], cards = [], liveTask
     if (!l) continue
     if (l.who === 'you' && l.to === 'merged') continue          // its words are in the next line, joined (spec L-015)
     const ts = Number(l.ts) || now
+    if (l.what === 'long') { single(l, asText(l.id) || `live:${ts}`, ts); continue }      // a piece of something long (spec L-038)
     const key = norm(l.text)
     let hit = null
     if (l.who === 'you' && l.to === 'nandi') {
@@ -217,14 +218,15 @@ export function buildTurns({ messages = [], liveLines = [], cards = [], liveTask
  * The turns the Nandi box shows, newest first (as buildTurns gives them): those that began, or were
  * answered, since the box came up (`since`), and any still moving. Of the lines that stand alone, only
  * Live's own conversation — what she said, what it heard for her — belongs in the box; notifications
- * and room talk have their own places. What was about the cards is seen on the stage, not here; a
+ * and room talk have their own places. Something long (spec L-038) is here as one command, once it is
+ * started, not piece by piece. What was about the cards is seen on the stage, not here; a
  * line that may be (`held`) waits until the brain has said so.
  */
 export function boxTurns(turns, since) {
   return turns.filter(t => {
     const { single, you, card } = t
     if (single) {
-      return t.ts >= since && single.role === 'live' && single.what !== 'screen'
+      return t.ts >= since && single.role === 'live' && single.what !== 'screen' && single.what !== 'long'
         && (single.who === 'nandi' || single.to === 'nandi')
     }
     if (you && (you.cards || (you.held && t.pending && !card))) return false

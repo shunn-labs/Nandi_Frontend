@@ -309,7 +309,7 @@ export class TaskList {
    * L-024): a sentence of the PC agent mode; the same words again are a second command there ("next tab", "next tab").
    */
   add(text, words, lang, { lineId = '', holdS = this.defaultHoldS, heardAt = 0, quick = null, effort = '', kind = '', pc = false,
-    speaker = null, partOf = '', after = null } = {}) {
+    speaker = null, partOf = '', dictated = false, after = null } = {}) {
     const now = this.clock()
     const key = norm(text)
     for (const t of pc ? [] : this.tasks) {
@@ -328,6 +328,7 @@ export class TaskList {
     t.pc = pc
     t.speaker = speaker
     t.partOf = pyStrip(partOf)
+    t.dictated = dictated
     t.after = after
     this.tasks.push(t)
     this.trim()

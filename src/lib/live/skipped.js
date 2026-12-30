@@ -25,6 +25,8 @@ export const MAX = 40
 export const KEEP_S = 1800
 /** What a line of his is called when nothing came of it. */
 export const NOTHING_DONE = 'nothing done'
+/** … and a long command he told and that was never started (spec L-038; its record has long: true). */
+export const LONG_KEPT = 'long listening: not started'
 /** A few words the voice check dropped are nobody's command. */
 const VOICE_WORDS = 3
 
@@ -33,7 +35,7 @@ export function wasSkipped({ to, what, source, text }) {
   const why = String(what ?? '')
   const words = LiveRules.words(String(text ?? '')).length
   if (words < 2 || to === 'echo' || to === 'merged') return false
-  if (to === 'nandi') return why === NOTHING_DONE || why.startsWith('not sure enough')
+  if (to === 'nandi') return why === NOTHING_DONE || why === LONG_KEPT || why.startsWith('not sure enough')
   if (source === 'rule') return why.startsWith('busy:') || why.startsWith('asleep')
   return source !== 'voice id' || words >= VOICE_WORDS
 }
@@ -56,7 +58,7 @@ export class SkippedLines {
 
   /** A line that was just decided, heard at `at`: kept when it led to nothing. */
   add(rec, at = this.clock()) {
-    if (!wasSkipped(rec) || this.pointsBack(rec.text)) return
+    if (!wasSkipped(rec) || (!rec.long && this.pointsBack(rec.text))) return
     this.all = [...this.list().filter(x => x.rec !== rec), { rec, at }].slice(-this.max)
   }
 
@@ -87,7 +89,7 @@ export class SkippedLines {
     const marked = new Set(records.filter(r => r.type === 'label').map(r => r.id))
     const now = this.clock()
     this.all = [...records
-      .filter(r => r.type === 'line' && typeof r.text === 'string' && !isBlank(r.text) && !marked.has(r.id) && wasSkipped(r) && !this.pointsBack(r.text))
+      .filter(r => r.type === 'line' && typeof r.text === 'string' && !isBlank(r.text) && !marked.has(r.id) && wasSkipped(r) && (r.long || !this.pointsBack(r.text)))
       .map(r => ({ rec: r, at: now - (wallMs - parseInt(r.id, 10)) / 1000 }))              // an id begins with the time
       .filter(x => x.at <= now && x.at >= now - this.keepS), ...this.all].slice(-this.max)
   }

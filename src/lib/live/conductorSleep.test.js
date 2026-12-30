@@ -9,7 +9,7 @@ import { LiveGate } from './gate.js'
 import { parsePack } from './pack.js'
 import { LiveRules } from './rules.js'
 import { JudgeContext, Verdict } from './types.js'
-import { Clock, brainMode, heard, lines, makeConductor, pack, packText, runTest, v, verdictMap } from './test/testRig.js'
+import { Clock, brainMode, heard, lines, listening, makeConductor, pack, packText, runTest, v, verdictMap } from './test/testRig.js'
 
 const t = pack.timing
 const th = pack.thresholds
@@ -275,7 +275,7 @@ test('the_minutes_stand_still_while_something_is_open', () => runTest(async (s) 
   const open = {
     'a task runs': (m) => { const x = m.tl.add('make a report', 'make a report', 'en', { holdS: 0 }); x.status = 'running'; return () => m.tl.finish(x, 'cancelled', { notify: false }) },
     'a card asks him': (m) => { m.c.cardAsked = { id: 'c1', words: 'x', from: 0, until: Infinity, listenS: 20 }; return () => { m.c.cardAsked = null } },
-    'a plan is dictated': (m) => { m.c.startDictation('a plan'); m.c.finishing = true; return () => { m.c.finishing = false; m.c.endDictation() } },
+    'he tells something long': (m) => { m.c.beginLong({ id: 'x' }, l('x')); m.c.long.reading = true; return () => { m.c.endLong() } },
     'he is in a meeting': (m) => { m.c.setBusy(true); m.c.busyLast = Infinity; return () => m.c.setBusy(false) },
     'she speaks': (m) => { m.voice.speaking = true; return () => { m.voice.speaking = false; m.c.onVoiceChange(false) } },
   }
@@ -333,7 +333,7 @@ test('a_verdict_that_comes_back_after_sleep_is_dropped', () => runTest(async (s)
       await c.fallAsleep()
       return v('nandi', 'quick_command', 0.95, 'Okay sir.', 'lights off')
     },
-    async tidy() { return null },
+    async long() { return null },
   }
   sleepy(c)
   await c.handle(l('Nandi lights off kar do'))
@@ -342,25 +342,23 @@ test('a_verdict_that_comes_back_after_sleep_is_dropped', () => runTest(async (s)
   assert.equal(last(lines(c)).what, 'asleep before the answer came')
 }))
 
-test('sleep_keeps_a_dictated_plan_and_never_cancels_tasks', () => runTest(async (s) => {
+test('sleep_keeps_a_long_command_and_never_cancels_tasks', () => runTest(async (s) => {
   const clock = new Clock()
-  const m = make(s, clock, verdictMap([['Nandi mujhe kal ka plan likhwana hai', v('nandi', 'long_plan', 0.95, 'हाँ sir')]]))
+  const m = make(s, clock)
   const b = brainMode(s, m, clock)
   sleepy(m.c)
   const running = b.tl.add('send the report to Rahul', 'send the report to Rahul', 'en', { holdS: 0 })
   running.status = 'running'
-  await m.c.handle(l('Nandi mujhe kal ka plan likhwana hai'))
-  await s.advanceUntilIdle()
-  assert.equal(m.c.mode, LiveMode.DICTATION)
+  await listening(m)
+  assert.equal(m.c.mode, LiveMode.LONG)
   await m.c.handle(l('subah gym jaana hai'))
   await m.c.handle(l('Nandi so jao'))
   await s.advanceUntilIdle()
   assert.ok(m.c.asleep)
   assert.equal(m.c.mode, LiveMode.IDLE)
-  assert.equal(m.judge.tidyCalls.length, 0)                       // no Haiku for the plan
-  assert.ok(m.store.notes().some(n => n.name.endsWith('.md')))
   assert.equal(running.status, 'running')                         // sleep is not "ruko"
-  assert.ok(b.tl.tasks.some(x => x.text.startsWith('I dictated this to you, starting with: "Nandi mujhe kal ka plan likhwana hai"')))
+  assert.equal(b.tl.tasks.length, 1)                              // not started …
+  assert.deepEqual(m.c.skipped.list().map(x => x.rec.text), ['subah gym jaana hai'])   // … and not lost (spec L-038)
 }))
 
 // ── waking ──────────────────────────────────────────────────────────────

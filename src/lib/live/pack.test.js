@@ -39,8 +39,8 @@ test('every_section_the_core_needs_is_there', () => {
   assert.ok(pack.brain.needsYou.en.includes('{title}') && pack.brain.needsYou.hi.includes('{title}'))
   for (const key of ['presence', 'ok', 'go_on', 'dictation_start', 'cancelled', 'done', 'sorry', 'busy_on', 'busy_off',
     'removed', 'saved', 'discarded', 'my_mistake', 'end_ask', 'job_started']) assert.ok(pack.clips[key].length >= 1, `clip ${key}`)
-  assert.ok(pack.judge.system && pack.judge.tidySystem && pack.brain.reportSystem)
-  assert.equal(pack.judge.tidySchema.type, 'object')
+  assert.ok(pack.judge.system && pack.judge.long.system && pack.brain.reportSystem)
+  assert.equal(pack.judge.long.schema.type, 'object')
   assert.equal(pack.brain.reportSchema.type, 'object')
 })
 
@@ -128,7 +128,7 @@ test('pack_v5_one_personality_in_every_prompt_and_no_sir', () => {
   assert.equal(pack.persona.voiceTags, true)
   assert.equal(pack.persona.recentChatLines, 6)
   for (const [name, system] of Object.entries({ judge: pack.judge.system, brain: pack.brain.system, sleep: pack.sleep.system,
-    sleepBrain: pack.sleep.brainSystem, report: pack.brain.reportSystem, tidy: pack.judge.tidySystem })) {
+    sleepBrain: pack.sleep.brainSystem, report: pack.brain.reportSystem })) {
     assert.ok(system.includes(persona), `${name} carries the persona word for word`)
     assert.ok(!/Jarvis/.test(system), `${name}: no Jarvis`)
     assert.ok(!/sir\b/i.test(system.split(persona).join('')), `${name}: no "sir" outside the persona's own rule`)
