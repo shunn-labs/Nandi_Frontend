@@ -3,7 +3,7 @@
 //
 //  Spec L-028. From the chair the webcam hears him at -35 to -40 dBFS, from
 //  across the room below -50; the speech gate, the transcriber and the voice
-//  check want about -23. Every awake frame goes through here before all three:
+//  check want about -26. Every awake frame goes through here before all three:
 //
 //    clean    the microphone's constant offset and the low hum go (80 Hz high-pass);
 //             the C270's offset alone reads as -38 dBFS of "room"
