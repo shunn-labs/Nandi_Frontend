@@ -382,11 +382,11 @@ export class TaskList {
     return n
   }
 
-  /** Stops every running task and drops every waiting one. Returns how many. */
-  async cancelAll() {
+  /** Stops every open task, or only those `which` picks. Returns how many. */
+  async cancelAll(which = () => true) {
     let n = 0
     for (const t of this.tasks) {
-      if (t.status === 'waiting') {
+      if (t.status === 'waiting' && which(t)) {
         this.finish(t, 'cancelled', { error: 'stopped before it started', notify: false })
         n++
       }
@@ -394,7 +394,7 @@ export class TaskList {
     const l = this.link
     if (l != null) {
       for (const t of [...this.running]) {
-        if (!RUNNING.has(t.status)) continue
+        if (!RUNNING.has(t.status) || !which(t)) continue
         this.stoppedByYou.add(t.id)
         await l.cancel(t)
         n++

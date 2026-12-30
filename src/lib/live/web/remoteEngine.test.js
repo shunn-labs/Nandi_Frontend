@@ -318,6 +318,7 @@ test('a connection that drops while awake: tried again until it is back, then aw
   assert.equal(r.engine.on, true)
   assert.equal(r.msgs.at(-1).text, 'Live is back.')
   assert.deepEqual(calls(r), [['wake', 'auto']])
+  r.server.ws.recv(asleep(false, 'auto'))
   assert.equal(r.timers.pending.size, 0, 'nothing is tried any more')
   assert.equal(r.mic.opened, 1)
 })
@@ -467,6 +468,29 @@ test('a connection that died without a word is found out by the sign of life', a
   assert.deepEqual(r.msgs.at(-1), { kind: 'again', why: 'the voice server went silent' })
   await tryAgain(r, BACK)
   assert.equal(r.engine.on, true)
+})
+
+test('he calls her and no answer comes: connected again after 4 s, and awake there', async () => {
+  for (const how of ['word', 'tap']) {
+    const r = rig()
+    await r.start()
+    if (how === 'word') {
+      r.wakes[0].armed = true
+      await r.frames(0.5, true)
+      await r.frames(0.1)
+      assert.equal(r.server.json('wake_word').length, 1)
+    } else {
+      r.engine.wake('tap').catch(() => {})
+      await settle()
+    }
+    assert.deepEqual([...r.timers.pending.values()].map(t => t.ms ?? t[1]), [4000], how)
+    r.timers.fire()
+    assert.deepEqual(r.msgs.at(-1), { kind: 'again', why: 'the voice server went silent' })
+    await tryAgain(r, BACK)
+    assert.deepEqual(calls(r).at(-1), ['wake', 'auto'], how)
+    r.server.ws.recv(asleep(false, 'auto'))
+    assert.equal(r.timers.pending.size, 0, 'she answered')
+  }
 })
 
 test('Live that was on before (a reload, the app started again) waits for a voice server that is not there yet', async () => {
