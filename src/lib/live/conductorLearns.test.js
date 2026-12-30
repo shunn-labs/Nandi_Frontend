@@ -137,3 +137,29 @@ test('without her name it counts in an open conversation, right after she did so
   assert.equal((await m.hear('not you')).source, 'rule')
   assert.equal(m.tl.tasks[0].status, 'cancelled')
 }))
+
+test('his word counts, also when the judge still thinks the line was for somebody else, or cannot be reached', () => runTest(async (s) => {
+  for (const judged of [LEFT, v('person', 'chat', 0.95), null]) {
+    const m = make(s, [[FAN, judged ?? LEFT]])
+    await m.hear(FAN)
+    m.judge.fail = judged == null
+    assert.equal((await m.hear('Nandi, I was talking to you')).to, 'nandi')
+    assert.deepEqual([m.tl.tasks.length, m.tl.tasks[0]?.text, m.taught()], [1, FAN, [[FAN, 'nandi']]], 'his own words go to the brain')
+    m.clock.advance(100)
+    m.c.tick()
+    assert.equal(m.c.mode, LiveMode.IDLE)
+    assert.equal((await m.hear(FAN)).to, 'nandi', 'and the next time without asking')
+    assert.equal(m.tl.tasks.length, 2)
+  }
+}))
+
+test('such a sentence in a voice that is not surely his: she asks for it once more, and does nothing', () => runTest(async (s) => {
+  const LONG = 'turn off the fan in the small room upstairs'
+  const m = make(s, [[LONG, LEFT], [`Nandi, ${LONG}`, LEFT]], { [`Nandi, ${LONG}`]: { verdict: 'short', score: 0.35 } })
+  await m.hear(LONG)
+  await m.hear('Nandi, I was talking to you')
+  m.clock.advance(100)
+  m.c.tick()
+  await m.hear(`Nandi, ${LONG}`)
+  assert.deepEqual([m.tl.tasks.length, last(m.voice.clips)], [1, 'closer'])
+}))

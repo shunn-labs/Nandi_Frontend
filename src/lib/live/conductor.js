@@ -974,8 +974,10 @@ export class Conductor {
         judgedText = text
       }
     }
-    if (replaced && (v == null || !this.directed(v, true, now))) {    // the card is gone for these words: they do run
-      v = new Verdict('nandi', 'quick_command', 1, '', judgedText, line.lang === 'en' ? 'en' : 'hi')
+    // the card is gone for these words, or he has said that they are for Nandi (spec L-035): they do run, whatever Haiku thinks
+    const his = missed != null || (joined == null && this.whose(text) === 'nandi')
+    if ((replaced || his) && (v == null || v.kind === 'none' || !this.directed(v, true, now))) {
+      v = new Verdict('nandi', 'quick_command', 1, '', judgedText, line.lang === 'en' ? 'en' : 'hi', v?.ms ?? 0, v?.tokens ?? {})
     }
     if (v == null) {
       if (named) this.clip('sorry')

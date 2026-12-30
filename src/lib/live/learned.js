@@ -9,7 +9,8 @@
 //    { text, to: nandi | not_nandi, mode: idle | talking, at }
 //
 //  The same sentence again, in the same situation, goes his way without a
-//  guess: whose() → the conductor leaves it out, or takes it as said by name.
+//  guess: whose() → the conductor leaves it out, or does it, also when the judge
+//  thinks otherwise.
 //  With her name in it a line is always for Nandi, whatever is kept here.
 //
 //  It is a rule and not a list the judge reads: shown to Haiku, such a list did
