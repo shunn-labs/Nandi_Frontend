@@ -321,11 +321,12 @@ export function parsePack(input) {
        */
       voiceDoor: voiceDoorOf(b),
       /**
-       * Pack v13 (spec L-016), Dak: the brain offers what waits in the owner's Dak ("I have something for you
-       * from the backend. Shall I show you?"). The longest line that answers it, the extra words for yes and
-       * for later (besides words.yes / words.no), "and {n} more", how long his answer is waited for after the
-       * question (answerS) and how long an offer may wait for a quiet moment (waitS). Null in an older pack:
-       * Live takes no offers (the page answers "no_answer").
+       * Pack v13 (spec L-016), Dak: the brain offers what waits in the owner's Dak ("The weather report for
+       * tomorrow is in. Want to hear it?"). The longest line that answers it, the extra words for yes and for
+       * later (besides words.yes / words.no), "and {n} more", how long his answer is waited for after the
+       * question (answerS) and how long an offer may wait for a quiet moment (waitS). Pack v26 (spec L-032):
+       * the words that answer "Want to hear it / open it / read it?" (show) and the small words that may stand
+       * beside any of them (beside). Null in an older pack: Live takes no offers (the page answers "no_answer").
        */
       dak: dakOf(b, bt, clips),
       /**
@@ -399,6 +400,8 @@ function dakOf(b, bt, clips) {
   return {
     answerMaxWords: int(d, 'answer_max_words', 'brain.dak.'),
     yes: list(d, 'yes', 'brain.dak.'),
+    show: listOr(d, 'show', 'brain.dak.'),                         // spec L-032 (pack v26)
+    beside: new Set(listOr(d, 'beside', 'brain.dak.')),
     later: list(d, 'later', 'brain.dak.'),
     more,
     answerS: dbl(bt, 'dak_answer_s', 'brain.timing.'),

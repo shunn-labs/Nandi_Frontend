@@ -224,6 +224,18 @@ export class LiveRules {
     return null
   }
 
+  /**
+   * His words beyond a short answer (spec L-032): without her name, the fillers, every yes and no, these phrases and the
+   * words that may stand beside them. "haan zara dikhao" → [], "haan light band karo" → ["light", "band"].
+   */
+  beyond(text, phrases, beside) {
+    let rest = ` ${this.withoutName(text).join(' ')} `
+    for (const p of [...phrases, ...this.w.yesPhrases].map(x => LiveRules.norm(x)).sort((a, b) => b.length - a.length)) {
+      while (p !== '' && rest.includes(` ${p} `)) rest = rest.replace(` ${p} `, ' ')
+    }
+    return rest.split(' ').filter(x => x !== '' && !beside.has(x) && !this.w.fillers.has(x) && !this.w.yes.has(x) && !this.w.no.has(x))
+  }
+
   /** 0..1: how much of what was heard is something Nandi itself said. */
   echoScore(heard, spoken) {
     const h = LiveRules.norm(heard)
