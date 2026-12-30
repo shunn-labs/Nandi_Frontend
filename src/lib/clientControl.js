@@ -18,6 +18,7 @@
 //    ui_snapshot              all of the above when this socket registers
 //    notification(s)          a reminder or scheduled-task result; on register,
 //                             the unread ones that arrived while away
+//    call_state               he is on a call on this PC (state "on"), or it is over ("")
 //    tasks_changed            a scheduled task was created, changed or ran
 //    routines_changed         a routine was saved, run, switched off or deleted
 //    navigate / ui_set        the brain opens a part of the app or changes a setting
@@ -59,6 +60,7 @@ import { getClientId, getDeviceName } from './clientId.js'
 import { CLIENT_CONTROL_WS } from './endpoints.js'
 import { modelReady, registerFields, sendPresence, setPresenceSender, setServerFeatures } from './presence.js'
 import { takeRules } from './stage/rules.ts'
+import { UI_ACTIONS } from './uiActions.js'
 
 
 // Close codes meaning "your token is not acceptable". Retrying is pointless.
@@ -91,18 +93,6 @@ const WAKE_HOLD_MS = 800
 
 // Frames for the chat's cards (see the header). `ui_disconnected` is synthesised
 // here when the socket drops, so device status never shows stale.
-const UI_ACTIONS = new Set([
-  'prompt', 'prompt_ask', 'prompt_closed', 'prompt_invalid', 'activity', 'activity_stop_ack',
-  'work', 'work_stop_ack',   // task cards: the brain's work as it happens (lib/work.js)
-  'devices', 'event', 'ui_snapshot', 'notification', 'notifications', 'tasks_changed',
-  'routines_changed',
-  'card_do',       // the brain acts on this screen's cards: "remove this image", "close card 2", "clear the screen"
-  'close_cards', 'window',   // the same from an older brain
-  'navigate', 'ui_set',   // the brain driving this app (ChatView applies them)
-  'talk_say', 'talk_cancel', 'talk_closed',   // talk mode (ChatView → lib/talk.js)
-  'dak_state', 'dak_offer',   // the owner's Dak: the bell's count, and an offer for Live (lib/dak.js)
-  'show_secret',   // a key's value after his Allow tap: SecretCard, never a chat message
-])
 const uiListeners = new Set()
 
 function emitUi(frame) {

@@ -387,7 +387,38 @@ test('awake only to ask about a card, or about to sleep anyway: not awake after 
   assert.ok(q.allAsleep())
 }))
 
-test('"hey Nandi" in the middle of a call: she answers that, older results wait, and she sleeps again after half a minute', () => runTest(async (s) => {
+test('"hey Nandi" on a call does not wake her (spec L-036); a tap does, and the word works again after the call', () => runTest(async (s) => {
+  const r = await asleepRig(s)
+  const hey = async () => {
+    r.asleepEars.word = new Word([3])
+    let w = null
+    for (let k = 0; k < 5; k++) w = r.asleepEars.feed(fr(k, 300))[1] ?? w
+    const woke = await r.s.wake(w)
+    await s.advanceUntilIdle()
+    return woke
+  }
+  await r.s.call('ringing')
+  assert.ok(await hey(), 'it only rings: he may still say something')
+  await r.s.call('on')
+  await s.advanceUntilIdle()
+  assert.ok(r.allAsleep())
+  const heard = r.heard.length
+  const told = r.c.bus.history.length
+  for (let i = 0; i < 2; i++) assert.equal(await hey(), false)
+  assert.ok(r.allAsleep())
+  assert.equal(r.ears.started, 1)
+  assert.equal(r.heard.length, heard, 'nothing of it reaches Live')
+  assert.deepEqual(r.c.bus.history.slice(told).map(e => [e.kind, e.asleep, e.reason]),
+    [['sleep', true, 'call'], ['sleep', true, 'call']], 'a device that streams after its wake word is told to stop')
+  assert.ok(await r.s.wake(r.s.wakeNow('tap')))
+  await r.s.sleep('rule')
+  await r.s.call('')
+  await s.advanceUntilIdle()
+  assert.ok(r.allAsleep())
+  assert.ok(await hey(), 'after the call')
+}))
+
+test('a tap in the middle of a call: she answers that, older results wait, and she sleeps again after half a minute', () => runTest(async (s) => {
   const r = await awakeRig(s)
   await r.s.call('on')
   result(r, ANSWER)

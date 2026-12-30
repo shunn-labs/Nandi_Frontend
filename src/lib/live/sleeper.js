@@ -28,8 +28,8 @@
 //
 //  A call on this device (spec L-034, call()): while it rings she says nothing and stays awake. Picked up: she sleeps
 //  without a word (reason "call"), the work goes on, and nothing is told, asked or offered. Hung up: awake again if
-//  the call had put her to sleep, and what waited is told. "hey Nandi" or a button in the middle of a call wakes her
-//  as always, for what he asks then: after half a quiet minute she sleeps again (the conductor decides).
+//  the call had put her to sleep, and what waited is told. In the middle of a call only a touch or his key wakes her,
+//  never "hey Nandi" (spec L-036), for what he asks then: after half a quiet minute she sleeps again (the conductor decides).
 //
 //  The wake log (LiveStore.wake) counts false wakes: 30 s after each wake it
 //  notes whether anything was for Nandi ("suspect" if not), and at each wake it
@@ -108,6 +108,11 @@ export class Sleeper {
   /** Hands the mic to Live. False if Live is awake already or the wake came too late. */
   async wake(w) {
     if (!this.asleep) return false
+    if (w.reason === 'word' && this.inCall === 'on') {           // spec L-036: said in a call, by him or the other side
+      this.asleepEars.sleep()                                    // the kept audio is dropped, and
+      this.bus.emit('sleep', { asleep: true, reason: this.lastSleep })   // a device that streams after its wake word stops
+      return false
+    }
     this.gate.reset(this.asleepEars.floorHint())
     this.ears.start()
     this.asleep = false                                          // frames handed over from here are Live's
