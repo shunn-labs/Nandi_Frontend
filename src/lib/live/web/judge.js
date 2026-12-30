@@ -21,7 +21,8 @@
 //  OPTIONS of a judge call, never in the Messages body: the brain prepares his
 //  memory for them meanwhile (spec L-019), and looks whether they are about the
 //  cards on his screen: its answer then has `screen: true` beside the message
-//  (spec L-025, Verdict.screen). The SDK path gets neither.
+//  (spec L-025, Verdict.screen). The SDK path gets neither. One that declares
+//  `warms` gets a tiny call at a wake after a quiet while (warm(), spec L-031).
 // ═══════════════════════════════════════════════════════════
 
 import { cancelReason, errMessage, guard, isCancel, monotonicNow } from '../scheduler.js'
@@ -29,6 +30,8 @@ import { Tidy, Verdict, judgeRequest, parseReportSay, reportRequest, tidyRequest
 
 export const TIMEOUT_MS = 15000
 export const MAX_RETRIES = 1
+/** After this long without a call the first one is slower: worth loading the instructions at a wake (spec L-031). */
+export const WARM_AFTER_S = 240
 
 /** The SDK's own constructor, loaded on first use (a separate chunk of the page). */
 export async function loadAnthropic() {
@@ -81,6 +84,8 @@ export class ClaudeJudge {
     this.loadSdk = loadSdk
     this.now = now
     this.lastError = ''
+    /** When a line was judged last, or warm() called: the instructions are still loaded for a while. */
+    this.lastJudged = -1e9
   }
 
   async getClient() {
@@ -108,9 +113,26 @@ export class ClaudeJudge {
     }
   }
 
+  /**
+   * At a wake (spec L-031): the call a line would make, with an answer of one token, so that the instructions are
+   * loaded when his first command comes. Only for a client that wants it, and only after a quiet while. → sent
+   */
+  async warm(ctx, signal) {
+    const t = this.now()
+    if (t - this.lastJudged < WARM_AFTER_S || (await guard(this.getClient(), signal)).warms !== true) return false
+    this.lastJudged = t
+    try {
+      this.meter.llm(usageOf(await this.call({ ...messageParams(judgeRequest(this.pack, ctx)), max_tokens: 1 }, signal)), 0)
+    } catch (e) {
+      if (isCancel(e)) throw e
+    }
+    return true
+  }
+
   /** One unclear line → a Verdict, or null (lastError says why). */
   async judge(ctx, signal) {
     const t0 = this.now()
+    this.lastJudged = t0
     let m
     try {
       const req = judgeRequest(this.pack, ctx)

@@ -15,6 +15,9 @@
 //  has (live/level.js, spec L-028): a quiet or distant voice goes out at a normal level. The
 //  browser's own automatic volume stays off: it turns the computer's microphone level up and
 //  down for every program, and leaves it where it was last. The languages are Live's too.
+//  His names and hard words come from the brain, as for Live (live/words.js, spec L-031): asked for
+//  beside the ticket, so they never hold up the words. A word known to be misheard ("Brinki") is
+//  put right when a phrase is fixed.
 //  Without a ticket (an older voice server, no key, the day's minutes used up), or when the
 //  socket drops, the audio is kept and goes to /v1/stt as one clip when you stop, the old way
 //  (with the voice check).
@@ -22,15 +25,17 @@
 //  Live dictation has no voice check: you see the words before you press Enter.
 // ═══════════════════════════════════════════════════════════
 
-import { AUDIO_BASE } from './endpoints.js'
+import { API_BASE, AUDIO_BASE } from './endpoints.js'
 import { authHeaders } from './audioApi.js'
 import { transcribe as transcribeClip } from './audioRecorder.js'
 import { LiveGate } from './live/gate.js'
 import { ScribeProtocol, pcmBytes } from './live/ears.js'
 import { LiveLevel } from './live/level.js'
+import { WordsFeed } from './live/words.js'
 import { ScribeSession } from './live/web/scribe.js'
 
 export const MIC_RATE = 16000
+/** The key words without his word list (signed out, an older brain). */
 export const KEYTERMS = ['Nandi']
 /** What he speaks, the main one first: the Live pack's stt_languages. */
 export const LANGUAGES = ['hi', 'en', 'bn']
@@ -118,6 +123,9 @@ export async function fetchTicket({ fetch = globalThis.fetch, base = AUDIO_BASE,
   return { token, model: (typeof body.model === 'string' && body.model) || DEFAULT_MODEL }
 }
 
+/** His word list on this page, kept from one dictation to the next. */
+const pageWords = new WordsFeed({ fetch: (...a) => globalThis.fetch(...a), httpUrl: API_BASE, getToken: () => localStorage.getItem('user_token') })
+
 /**
  * When to fix the words so far: after some speech, a pause (700 ms under the room's level + 10 dB);
  * in a long sentence, after 12 s at the next quieter moment (between words), or at 15 s anyway.
@@ -196,7 +204,7 @@ const openPageMic = (opts) => import('./live/web/mic.js').then(m => m.openMic({ 
  *   onText(text)     the words so far (fixed ones and the live tail), on every change
  *   onLevel(0..1)    the voice's loudness, ten times a second
  *   onNotice(text)   something worth a line under the box (the live words stopped)
- * deps (tests): openMic, fetchTicket, transcribe, WebSocket; finalWaitMs (tests).
+ * deps (tests): openMic, fetchTicket, words, transcribe, WebSocket; finalWaitMs (tests).
  */
 export class Dictation {
   constructor({ onText = () => {}, onLevel = () => {}, onNotice = () => {}, deps = {}, finalWaitMs = FINAL_WAIT_MS } = {}) {
@@ -204,7 +212,7 @@ export class Dictation {
     this.onText = onText
     this.onLevel = onLevel
     this.onNotice = onNotice
-    this.deps = { openMic: openPageMic, fetchTicket, transcribe: transcribeClip, WebSocket: globalThis.WebSocket, ...deps }
+    this.deps = { openMic: openPageMic, fetchTicket, words: pageWords, transcribe: transcribeClip, WebSocket: globalThis.WebSocket, ...deps }
     this.fixed = ''
     this.tail = ''                  // the newest raw guess (kept for a stop with no final answer)
     this.steady = new SteadyWords()
@@ -231,6 +239,11 @@ export class Dictation {
     return joinWords(this.fixed, this.steady.text)
   }
 
+  /** One more phrase is fixed, with the right words where his list knows them misheard. */
+  keep(words) {
+    this.fixed = joinWords(this.fixed, this.deps.words.correct(words))
+  }
+
   /** Opens the mic at once; the live words follow as soon as the ticket and socket are there. */
   async start() {
     this.mic = await this.deps.openMic({
@@ -244,10 +257,13 @@ export class Dictation {
 
   async connect() {
     try {
+      const { words } = this.deps
+      words.refresh()                       // not waited for: the ticket takes longer, and the last list does too
       const { token, model } = await this.deps.fetchTicket()
       if (this.stopped) return
       const s = new ScribeSession({
-        url: ScribeProtocol.buildUrl(model, KEYTERMS, true, MIC_RATE, { languages: LANGUAGES }),
+        url: ScribeProtocol.buildUrl(model, words.terms(KEYTERMS), true, MIC_RATE, { languages: LANGUAGES }),
+        before: words.context,
         tokens: { take: async () => token },
         onMessage: (m) => this.message(m),
         micRate: MIC_RATE,
@@ -327,7 +343,7 @@ export class Dictation {
       this.tail = String(m.text || '').trim()
       if (this.steady.partial(this.tail)) this.onText(this.text)
     } else if (kind === 'committed_transcript_with_timestamps') {
-      this.fixed = joinWords(this.fixed, this.steady.finish(m.text))
+      this.keep(this.steady.finish(m.text))
       this.tail = ''
       this.commitsOut = Math.max(0, this.commitsOut - 1)
       this.onText(this.text)
@@ -359,7 +375,7 @@ export class Dictation {
         })
       }
       // no final answer in time: the shown words stand, and the rest of the newest guess follows them
-      this.fixed = joinWords(this.fixed, this.steady.finish(this.tail))
+      this.keep(this.steady.finish(this.tail))
       this.tail = ''
     }
     this.session?.close()
@@ -368,7 +384,7 @@ export class Dictation {
       const words = await this.deps.transcribe(wavBlob(joinFrames(this.kept)), { micLabel: this.micLabel })
       this.kept = []
       this.keptSamples = 0
-      this.fixed = joinWords(this.fixed, words)
+      this.keep(words)
     }
     this.onText(this.text)
     return this.text

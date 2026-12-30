@@ -124,13 +124,17 @@ export const ScribeProtocol = {
     return `${ScribeProtocol.URL}?${params.map(([k, v]) => `${formEncode(k)}=${formEncode(v)}`).join('&')}`
   },
 
-  /** One audio message (bytes: Uint8Array of PCM16); commit = the empty "now transcribe" message. */
-  chunkMessage(bytes, commit = false, micRate = 16000) {
+  /**
+   * One audio message (bytes: Uint8Array of PCM16); commit = the empty "now transcribe" message.
+   * before (spec L-031): what was said before, to tune the transcriber to his words; only a connection's first message may have it.
+   */
+  chunkMessage(bytes, commit = false, micRate = 16000, before = '') {
     return JSON.stringify({
       message_type: 'input_audio_chunk',
       audio_base_64: bytes.length ? base64(bytes) : '',
       commit,
       sample_rate: micRate,
+      ...(before ? { previous_text: before } : {}),
     })
   },
 }
@@ -172,6 +176,8 @@ export class LiveEars {
     this.signal = signal
     this.onError = onError
     this.multilang = true
+    /** His word list goes along (spec L-031), until the transcriber refuses a request. */
+    this.withWords = true
     this.queue = new Queue()
     this.session = null
     this.buf = []
@@ -266,7 +272,7 @@ export class LiveEars {
     for (let attempt = 0; attempt <= 1; attempt++) {
       const s = this.sessionFactory(this.multilang, (msg) => {
         launch(() => this.onMessage(msg), { signal: this.signal, onError: this.onError })
-      })
+      }, this.withWords)
       try {
         await guard(s.open(signal), signal)
         this.session = s
@@ -362,6 +368,10 @@ export class LiveEars {
     } else if (ScribeProtocol.ERRORS.has(kind)) {
       const err = str(msg, 'error') || str(msg, 'message') || kind
       this.onNotice(`Transcriber: ${kind}: ${err}`)
+      if (kind === 'invalid_request' && this.withWords) {
+        this.withWords = false                                    // the next line goes without: a word never keeps her deaf
+        this.onNotice('The next lines go without the word list')
+      }
     }
   }
 }

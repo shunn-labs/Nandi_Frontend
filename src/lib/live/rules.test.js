@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { pyRound } from './pyfmt.js'
 import { LiveRules, Similarity } from './rules.js'
-import { JudgeContext, Tidy, Verdict } from './types.js'
+import { JudgeContext, Tidy, Verdict, judgeRequest } from './types.js'
 import { parsePack } from './pack.js'
 import { cases, pack, packText } from './test/testRig.js'
 
@@ -210,6 +210,14 @@ test('the_judge_context_carries_the_brains_quick_actions_before_recent', () => {
   }
   const long = new JudgeContext({ mode: 'idle', line: 'x', quickActions: 'a'.repeat(7000) }).render()
   assert.ok(long.includes(`quick_actions:\n${'a'.repeat(6000)}\nrecent:`), 'cut at 6000 code points')
+})
+
+test('the_judge_reads_the_line_with_its_known_mishearings_put_right', () => {
+  // spec L-031: his words as heard stay in `line` (the brain prepares his memory for those)
+  const ctx = new JudgeContext({ mode: 'idle', line: 'Open Brinki.', read: 'Open Bhringi.' })
+  assert.equal(ctx.render(), 'mode: idle\nnandi_last_spoke: never\ncommand_running: no\nrecent:\n(nothing)\nNEW LINE: "Open Bhringi."')
+  assert.equal(judgeRequest(pack, ctx).line, 'Open Brinki.')
+  for (const none of ['', null, undefined]) assert.ok(new JudgeContext({ mode: 'idle', line: 'x', read: none }).render().endsWith('NEW LINE: "x"'))
 })
 
 test('risky_commands_by_the_pack_word_list', () => {

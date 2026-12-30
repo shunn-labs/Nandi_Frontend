@@ -11,7 +11,7 @@ import { readFile } from 'node:fs/promises'
 import { register } from 'node:module'
 
 const BASE = 'https://voice.example'
-const STUB = `export const AUDIO_BASE = ${JSON.stringify(BASE)}`
+const STUB = `export const AUDIO_BASE = ${JSON.stringify(BASE)}; export const API_BASE = 'https://brain.example'`
 register(`data:text/javascript,${encodeURIComponent(`
   export async function resolve(specifier, context, next) {
     if (specifier === './endpoints.js') return { url: 'stub:endpoints', shortCircuit: true }
@@ -59,7 +59,7 @@ class FakeSocket {
   get commits() { return this.sent.filter(m => m.commit) }
 }
 
-function rig({ ticket = async () => ({ token: 'tkt-1', model: 'scribe_v3_live' }), clip = async () => 'from the clip', finalWaitMs = 200 } = {}) {
+function rig({ ticket = async () => ({ token: 'tkt-1', model: 'scribe_v3_live' }), clip = async () => 'from the clip', finalWaitMs = 200, words = null } = {}) {
   const r = { texts: [], notices: [], mic: null, clips: [] }
   r.d = new Dictation({
     onText: (t) => r.texts.push(t),
@@ -70,6 +70,7 @@ function rig({ ticket = async () => ({ token: 'tkt-1', model: 'scribe_v3_live' }
       fetchTicket: ticket,
       transcribe: async (blob, opts) => { r.clips.push({ blob, opts }); return clip() },
       WebSocket: FakeSocket,
+      ...(words ? { words } : {}),
     },
   })
   return r
@@ -115,6 +116,33 @@ test('live: what was said while the socket opened goes first', async () => {
   await r.d.connecting
   assert.equal(FakeSocket.last.chunks.length, 3)            // 100 + 100 + 50 ms
   assert.match(FakeSocket.last.url, /model_id=m/)
+})
+
+test('his word list helps here too: its key words and its sentence, never waited for; a known mishearing is put right (spec L-031)', async () => {
+  const words = { asked: 0, focus: [], context: '', refresh() { this.asked++; return new Promise(() => {}) }, terms(own) { return this.focus.length ? this.focus : own },
+    correct: t => t.replace('Brinki', 'Bhringi') }
+  const dictate = async () => {
+    const r = rig({ words })
+    await r.d.start()
+    await r.d.connecting
+    r.mic.onFrames(frames(LOUD, 300))
+    const ws = FakeSocket.last
+    r.d.stop()
+    return [new URL(ws.url).searchParams.getAll('keyterms'), ws.sent.map(m => m.previous_text).filter(Boolean), 'previous_text' in ws.sent[0]]
+  }
+  assert.deepEqual(await dictate(), [['Nandi'], [], false], 'the list has not come yet: as before')
+  Object.assign(words, { focus: ['Nandi', 'Bhringi'], context: 'Nandi, मेरा Bhringi खोलो।' })
+  assert.deepEqual(await dictate(), [['Nandi', 'Bhringi'], ['Nandi, मेरा Bhringi खोलो।'], true])
+  assert.equal(words.asked, 2, 'asked for at each dictation')
+
+  const r = rig({ words })
+  await r.d.start()
+  await r.d.connecting
+  r.mic.onFrames(frames(LOUD, 600))
+  r.mic.onFrames(frames(QUIET, 800))
+  FakeSocket.last.hear({ message_type: 'committed_transcript_with_timestamps', text: 'Open Brinki.' })
+  assert.equal(r.texts.at(-1), 'Open Bhringi.')
+  r.d.cancel()
 })
 
 test('no answer to the last commit in time: the words stay as they were shown', async () => {

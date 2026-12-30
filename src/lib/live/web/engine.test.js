@@ -721,6 +721,55 @@ test('signed out at start: no quick-actions call until the sign-in the page time
   assert.equal(r.engine.quickFeed.text, QUICK_ACTIONS_TEXT)
 })
 
+// ── spec L-031: his word list ────────────────────────────────────────────
+const WORDS = { focus: ['Nandi', 'Dak', 'PC agent'], context: 'Nandi, मेरा Dak खोलो।', pairs: [['Brinki', 'Bhringi']], count: 3, version: 'w1' }
+
+test('his word list: fetched like the quick actions; its words go to the transcriber, and the judge reads the right ones (L-031)', async () => {
+  const r = engineRig()
+  r.net.words = WORDS
+  await r.engine.start()
+  await settle()
+  assert.deepEqual(r.net.wordsCalls, [{ url: `${BRAIN_HTTP_URL}/api/live/words`, auth: 'Bearer jwt-test' }])
+  const line = 'Nandi, open Brinki.'
+  for (const l of [line, 'Nandi, open Bhringi.']) r.verdicts.set(l, { to: 'nandi', kind: 'quick_command', confidence: 0.95, say: '', command: 'Open Bhringi', lang: 'en', risk: 'low' })
+  await r.say(line)
+  await r.feed(5)
+  assert.deepEqual(r.errors, [])
+  const [ws] = r.net.scribeSockets
+  assert.deepEqual(new URL(ws.url).searchParams.getAll('keyterms'), WORDS.focus)
+  assert.deepEqual(ws.sent.map(m => m.previous_text).filter(Boolean), [WORDS.context], 'once, with the first sound')
+  assert.equal(ws.sent[0].previous_text, WORDS.context)
+  assert.ok(r.claude.calls[0].params.messages[0].content.endsWith('\nNEW LINE: "Nandi, open Bhringi."'))
+
+  r.token = ''                                                    // signed out: the pack's own word, the line as heard
+  r.engine.refreshLink()
+  await settle()
+  await r.feed(20)
+  await r.say(line)
+  assert.deepEqual(new URL(r.net.scribeSockets.at(-1).url).searchParams.getAll('keyterms'), pack.models.sttKeyterms)
+  assert.ok(r.claude.calls.at(-1).params.messages[0].content.endsWith(`\nNEW LINE: "${line}"`))
+  r.engine.stop()
+  assert.deepEqual([r.engine.quickFeed.running, r.engine.wordsFeed.running], [false, false])
+  r.engine.dispose()
+  assert.equal(r.timers.repeats.size, 0)
+})
+
+test('switched off, or a brain without a list: the transcriber gets the pack\'s own key word, as before (L-031)', async () => {
+  for (const off of [true, false]) {
+    const r = engineRig({ words: !off })
+    if (off) r.net.words = WORDS
+    await r.engine.start()
+    await r.say(LINE)
+    await r.feed(5)
+    assert.deepEqual(r.errors, [])
+    assert.equal(r.net.wordsCalls.length, off ? 0 : 1)
+    assert.equal(r.engine.wordsFeed === null, off)
+    assert.deepEqual(r.net.scribeSockets.map(s => s.url), [`${SCRIBE_BASE}&token=tok-1`])
+    assert.ok(r.net.scribeSockets[0].sent.every(m => !('previous_text' in m)))
+    assert.equal(r.net.quickCalls.length, 1)
+  }
+})
+
 test('a risky verdict\'s pick never reaches the brain, and a verdict without one sends no key (L-020)', async () => {
   const r = engineRig()
   await r.engine.start()

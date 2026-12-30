@@ -2,8 +2,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CancelledError } from '../scheduler.js'
-import { JudgeContext } from '../types.js'
-import { ClaudeJudge, MAX_RETRIES, TIMEOUT_MS, errorText, messageParams, textOf, usageOf } from './judge.js'
+import { JudgeContext, judgeRequest } from '../types.js'
+import { ClaudeJudge, MAX_RETRIES, TIMEOUT_MS, WARM_AFTER_S, errorText, messageParams, textOf, usageOf } from './judge.js'
 import { FakeClaude, message, pack } from './test/fakes.js'
 
 function meter() {
@@ -94,6 +94,44 @@ test('brain mode: the brain instructions and schema', async () => {
   assert.equal(p.output_config.format.schema, pack.brain.verdictSchema)
   assert.ok(p.messages[0].content.includes('brain: connected\ntasks: none open\n'))
   assert.equal(fake.calls[0].options, undefined, 'no signal, no request options')
+})
+
+test('warm: the request of a line with an answer of one token; only for a client that wants it, after a quiet while (spec L-031)', async () => {
+  let t = 1000
+  const answer = () => message('{"to":"nandi","kind":"chat","confidence":0.9,"say":"","command":"","lang":"en"}', { usage: { cache_read_input_tokens: 0, cache_creation_input_tokens: 13000 } })
+  const fake = new FakeClaude(answer)
+  fake.warms = true
+  const m = meter()
+  const judge = new ClaudeJudge({ apiKey: 'unused', pack, meter: m, client: fake, now: () => t })
+  const nothing = new JudgeContext({ mode: 'talking', line: '', tasks: 'none' })
+  assert.equal(await judge.warm(nothing), true)
+  const { params, options } = fake.calls[0]
+  assert.equal(params.max_tokens, 1)
+  const his = messageParams(judgeRequest(pack, brainCtx))
+  assert.deepEqual([params.model, params.system, params.output_config], [his.model, his.system, his.output_config], 'as his line will send them')
+  assert.equal(options, undefined)
+  assert.deepEqual([m.calls.length, m.calls[0][0].cache_write, m.calls[0][1]], [1, 13000, 0], 'counted as cost, not as a speed')
+
+  t += WARM_AFTER_S - 1
+  assert.equal(await judge.warm(nothing), false, 'woken twice in a row: still loaded')
+  await judge.judge(brainCtx)
+  t += WARM_AFTER_S - 1
+  assert.equal(await judge.warm(nothing), false, 'he just talked with her')
+  t += 2
+  assert.equal(await judge.warm(nothing), true)
+  assert.equal(fake.calls.length, 3)
+
+  t += WARM_AFTER_S
+  fake.answer = () => { throw new Error('HTTP 503') }
+  assert.equal(await judge.warm(nothing), true, 'a failure is nobody\'s business: his line tells it if it lasts')
+  assert.equal(judge.lastError, '')
+
+  for (const warms of [undefined, 'yes']) {                       // the SDK path, an older server
+    const plain = new FakeClaude(answer)
+    plain.warms = warms
+    assert.equal(await new ClaudeJudge({ apiKey: 'unused', pack, meter: meter(), client: plain }).warm(nothing), false)
+    assert.equal(plain.calls.length, 0)
+  }
 })
 
 test('tidy and report: their own instructions, schemas and token limits', async () => {

@@ -277,7 +277,7 @@ export class Tidy {
 /** What the judge is told about one line (agent: judge.Context). render() must match the Python text exactly. */
 export class JudgeContext {
   constructor({ mode, sinceNandiSpoke = null, nandiLastSaid = '', commandRunning = false, recent = [], line, tasks = null, canSleep = false,
-    ownerName = '', earlier = [], quickActions = '' }) {
+    ownerName = '', earlier = [], quickActions = '', read = '' }) {
     this.mode = mode
     /** Seconds since Nandi last spoke; null = not recently. */
     this.sinceNandiSpoke = sinceNandiSpoke
@@ -298,6 +298,8 @@ export class JudgeContext {
      * out, or a brain without a quick road). In the user context, not the cached system text: the list changes.
      */
     this.quickActions = String(quickActions ?? '')
+    /** spec L-031: the line as the judge reads it, its known mishearings put right (WordsFeed.correct); '' = as it was heard. */
+    this.read = String(read ?? '')
   }
 
   /** Nandi's brain is connected: the judge gets the brain-mode instructions and may answer "status". */
@@ -316,7 +318,7 @@ export class JudgeContext {
       ? `earlier_in_chat (before this conversation, oldest first):\n${this.earlier.map(x => cpTake(x, 200)).join('\n')}\n` : ''
     const quickText = this.quickActions.trim() ? `quick_actions:\n${cpTake(this.quickActions, 6000)}\n` : ''
     return `mode: ${this.mode}\nnandi_last_spoke: ${spoke}\ncommand_running: ${this.commandRunning ? 'yes' : 'no'}\n` +
-      `${nameText}${brainText}${earlierText}${quickText}recent:\n${recentText}\nNEW LINE: "${this.line}"`
+      `${nameText}${brainText}${earlierText}${quickText}recent:\n${recentText}\nNEW LINE: "${this.read || this.line}"`
   }
 }
 

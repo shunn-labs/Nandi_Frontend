@@ -45,8 +45,9 @@ function rig(s, { failFirst = false, keepAudio = false, keepRaw = false } = {}) 
     meter, timing: fast(pack.timing), signal: s.backgroundSignal, onError: s.onError, scheduler: s.sched,
     onPartial: (x) => { partials.push(x) }, onLine: (x) => { lines.push(x) }, onNotice: (x) => { notices.push(x) },
     clock: s.clock, keepAudio, keepRaw,
-    sessionFactory: (multilang, onMessage) => {
+    sessionFactory: (multilang, onMessage, withWords) => {
       const f = new FakeSession(multilang, onMessage, failFirst && sessions.length === 0)
+      f.withWords = withWords
       sessions.push(f)
       return f
     },
@@ -133,6 +134,8 @@ test('chunk_message', () => {
   const c = JSON.parse(ScribeProtocol.chunkMessage(new Uint8Array(0), true))
   assert.equal(c.commit, true)
   assert.equal(c.audio_base_64, '')
+  assert.ok(!('previous_text' in m) && !('previous_text' in c))
+  assert.equal(JSON.parse(ScribeProtocol.chunkMessage(Uint8Array.of(0, 1), false, 16000, 'Nandi, मेरा Dak खोलो।')).previous_text, 'Nandi, मेरा Dak खोलो।')   // spec L-031
 })
 
 test('one_connection_per_stretch_and_lines_come_back', () => runTest(async (s) => {
@@ -188,6 +191,27 @@ test('errors_become_notices', () => runTest(async (s) => {
   r.sessions[0].onMessage(liveData({ message_type: 'quota_exceeded', error: 'out of credits' }))
   await s.runCurrent()
   assert.ok(r.notices.length > 0 && r.notices[0].includes('quota_exceeded'))
+  await r.ears.stop()
+}))
+
+test('a_refused_word_list_is_left_out_from_the_next_line_on', () => runTest(async (s) => {        // spec L-031
+  const r = rig(s)
+  const speak = async (message) => {
+    r.ears.feed(out({ start: true, frames: 10 }))
+    await s.runCurrent()
+    r.sessions.at(-1).onMessage(liveData(message))
+    r.sessions.at(-1).isClosed = true                              // the transcriber closes after an error
+    r.ears.feed(out({ end: true }))
+    await s.advanceUntilIdle()
+  }
+  await speak({ message_type: 'quota_exceeded', error: 'out of credits' })
+  assert.equal(r.ears.withWords, true, 'only a refused request is about the words')
+  await speak({ message_type: 'invalid_request', error: 'Too many keyterms.' })
+  await speak({ message_type: 'invalid_request', error: 'something else' })
+  r.ears.feed(out({ start: true, frames: 10 }))
+  await s.runCurrent()
+  assert.deepEqual([r.sessions[0].withWords, r.sessions.at(-1).withWords], [true, false])
+  assert.equal(r.notices.filter(n => n === 'The next lines go without the word list').length, 1, 'told once')
   await r.ears.stop()
 }))
 
