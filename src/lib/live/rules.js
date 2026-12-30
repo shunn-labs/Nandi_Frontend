@@ -16,6 +16,9 @@ import { codePoints, kept, pySplit } from './pyfmt.js'
 /** The sleep phrases that can only mean Nandi herself (the others, "shut down" or "quit", may be about a program). */
 const SLEEP_OR_REST = /(^| )(sleep|rest|so|sone|sojao|aaram|aram)( |$)|सो|आराम|स्लीप/
 
+/** Between two clauses of a line. */
+const CLAUSE = /[.,!?;:।॥—–-]+/
+
 export class LiveRules {
   /** words: pack.words, th: pack.thresholds. */
   constructor(words, th) {
@@ -29,6 +32,11 @@ export class LiveRules {
     this.sleepSet = new Set(sleepPhrases.map(x => LiveRules.norm(x)))
     this.sleepMulti = sleepFillers.filter(x => LiveRules.norm(x).includes(' '))
       .sort((a, b) => b.length - a.length).map(x => LiveRules.norm(x))      // stable, by the raw length (Kotlin)
+    const whom = words.whom ?? {}
+    const set = k => new Set((whom[k] ?? []).map(x => LiveRules.norm(x)))
+    this.whomSets = { you: set('you'), youAlone: set('you_alone'), before: set('before'), after: set('after'), other: set('other'),
+      not: set('not'), saying: set('saying'), said: set('said'), was: set('was'), small: set('small'), no: words.no ?? new Set(),
+      else: (whom.else ?? []).map(x => LiveRules.norm(x)) }
     this.sleepSingle = new Set(sleepFillers.filter(x => !LiveRules.norm(x).includes(' ')).map(x => LiveRules.norm(x)))
   }
 
@@ -173,8 +181,59 @@ export class LiveRules {
   isCancelPlan(text) { return this.hasName(text) && this.hasPhrase(text, this.w.cancelPlan) }
   isBusyOn(text) { return this.hasName(text) && this.hasPhrase(text, this.w.busyOn) }
   isBusyOff(text) { return this.hasName(text) && this.hasPhrase(text, this.w.busyOff) }
-  isNotForYou(text) { return this.hasName(text) && this.hasPhrase(text, this.w.notForYou) }
-  isWasForYou(text) { return this.hasName(text) && this.hasPhrase(text, this.w.wasForYou) }
+
+  /**
+   * Spec L-035: a line that says whom another line was for, and nothing else: 'nandi' ("I was talking to you", "तुमसे ही
+   * बोला था", "it wasn't for anyone else"), 'not_nandi' ("not you", "वो तुम्हारे लिए नहीं था", "I was talking to my wife") or ''.
+   * Every word must be one of pack words.whom, but for one name; every clause that says it must say the same. "I was
+   * talking to you, turn on the fan" and "not that light" have other words in them: they go to the judge.
+   */
+  whom(text) {
+    let found = ''
+    for (const clause of text.split(CLAUSE)) {
+      const says = this.whomClause(this.withoutName(clause))
+      if (says == null || (found !== '' && says !== '' && says !== found)) return ''
+      found = says || found
+    }
+    return found
+  }
+
+  /** One clause of it: nandi | not_nandi | '' (says nothing about whom) | null (it is about something else). */
+  whomClause(ws) {
+    const w = this.whomSets
+    while (ws.length > 1 && w.not.has(ws[0]) && w.no.has(ws[0])) ws = ws.slice(1)     // "नहीं मैं तुमसे …": a no, not a "not"
+    if (ws.length && w.was.has(ws[0]) && !w.not.has(ws[0])) return null               // "was I talking to you?"
+    const has = { you: false, alone: false, other: false, person: false, else: false, not: false, saying: false, said: false, was: false }
+    const line = ` ${ws.join(' ')} `
+    has.else = w.else.some(p => line.includes(` ${p} `))
+    const rest = w.else.reduce((x, p) => x.replaceAll(` ${p} `, ' '), line).split(' ').filter(x => x !== '')
+    for (const [i, x] of rest.entries()) {
+      const led = w.before.has(rest[i - 1])
+      const followed = w.after.has(rest[i + 1])
+      if (w.was.has(x)) has.was = true
+      if (w.you.has(x) || (w.youAlone.has(x) && (led || followed))) has.you = true
+      else if (w.youAlone.has(x)) has.alone = true
+      else if (w.not.has(x)) has.not = true
+      else if (w.saying.has(x)) has.saying = true
+      else if (w.said.has(x)) has.said = true
+      else if (w.other.has(x)) has.other = true
+      else if (w.small.has(x) || w.was.has(x) || w.before.has(x) || w.after.has(x)) continue
+      else if (!has.person && (followed || (led && (rest[i - 1] !== 'to' || w.saying.has(rest[i - 2]))))) has.person = true    // a name, "my wife"; not "to close this"
+      else return null
+    }
+    const told = has.saying || has.said || has.was
+    const you = has.you || (has.alone && has.not && !has.saying && !has.said)
+    const other = has.else || has.other || has.person
+    if ((has.you || has.alone) && other) return null
+    if (you) return has.not ? 'not_nandi' : told ? 'nandi' : ''
+    if (!other) return ''
+    if (has.not) return told ? 'nandi' : ''
+    if (has.person || has.other) return has.saying || (has.other && has.was) ? 'not_nandi' : ''     // "I told Rahul" says it only beside "not you"
+    return told ? 'not_nandi' : ''
+  }
+
+  isNotForYou(text) { return this.whom(text) === 'not_nandi' }
+  isWasForYou(text) { return this.whom(text) === 'nandi' }
 
   /**
    * "Nandi, you can sleep now", "Nandi ek kaam karo tum so jao", "नंदी, अब सो जाओ": the name and

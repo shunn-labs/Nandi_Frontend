@@ -38,6 +38,8 @@ export const START_S = 20
 export const TOKEN_EVERY_MS = 60000
 /** That sign must come within this. A sleeping page sends nothing, so it would not notice a dead connection by itself. */
 export const BEAT_S = 10
+/** … and this soon after a wake: he is waiting. */
+export const WAKE_BEAT_S = 4
 /** A connection or a microphone that went away is tried again after these waits; the last one repeats. */
 export const AGAIN_S = [1, 2, 5, 10, 30]
 /** After this many failed tries he is told, once. */
@@ -443,14 +445,17 @@ export class RemoteEngine {
     if (s.ready) this.again(s, 'the microphone is gone')           // still starting, or already trying: the next step finds it missing
   }
 
-  /** Is the server still there? Asked now and then; any message from it is the answer. */
-  beat(s) {
-    if (s.closed || !s.ready || s.beat != null) return
+  /** Is the server still there? Asked now and then, and at every wake (`woken`); any message from it is the answer. */
+  beat(s, woken = false) {
+    if (s.closed || !s.ready || (s.beat != null && !woken)) return
+    this.beatHeard(s)
     s.beat = this.deps.setTimer(() => {
       s.beat = null
-      if (s.ready) this.again(s, 'the voice server went silent')
-    }, BEAT_S * 1000)
-    this.call('snapshot').catch(() => {})
+      if (!s.ready) return
+      if (woken) s.owed = true                                     // he called her: awake as soon as she is back
+      this.again(s, 'the voice server went silent')
+    }, (woken ? WAKE_BEAT_S : BEAT_S) * 1000)
+    if (!woken) this.call('snapshot').catch(() => {})
   }
 
   beatHeard(s) {
@@ -607,6 +612,7 @@ export class RemoteEngine {
       this.sendFrames(s, s.ring.splice(0))
       this.sendJson(s, { t: 'wake_word', score, recent: s.recent })
       s.streaming = true
+      this.beat(s, true)
       const rest = frames.slice(i + 1)
       if (rest.length) this.sendFrames(s, rest)
       return
@@ -679,6 +685,7 @@ export class RemoteEngine {
     const s = this.s
     if (!s || !s.ready) return false
     s.recent = await this.recent()
+    this.beat(s, true)
     return !!(await this.call('wake', [reason, s.recent]))
   }
 

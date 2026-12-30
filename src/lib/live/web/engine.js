@@ -64,6 +64,7 @@ import { LiveLevel } from '../level.js'
 import { LiveMeter } from '../meter.js'
 import { QuickActionsFeed } from '../quickActions.js'
 import { WordsFeed } from '../words.js'
+import { Learned } from '../learned.js'
 import { Reporter } from '../reporter.js'
 import { CancelledError, cancelReason, childController, createScheduler, errMessage, isCancel, launch, monotonicNow } from '../scheduler.js'
 import { Sleeper } from '../sleeper.js'
@@ -160,6 +161,8 @@ export class LiveEngine {
     this.bus = new LiveBus({ wallMs, onError })
     this.meter = new LiveMeter({ storage, prices: pack.prices, micRate: pack.micRate, frameMs: pack.frameMs })
     this.store = new LiveStore({ storage })
+    /** What he corrected (spec L-035). The voice server gives one storage for all devices of an owner. */
+    this.learned = new Learned({ storage: deps.learned ?? storage, wallMs, onError })
     this.sched = createScheduler({ now: clock, onError })
     this.root = new AbortController()
     this.clipStore = deps.clips || new MemoryClipStore()
@@ -319,7 +322,7 @@ export class LiveEngine {
     s.conductor = new Conductor({ voice: s.voice, judge: s.judge, executor: s.executor, store: this.store, bus: this.bus,
       meter: this.meter, pack, scheduler: sched, setHang: ms => s.gate.setHang(ms), clock, signal: sig, onError: this.onError,
       wallMs: this.wallMs, quickActions: () => (this.quickFeed ? this.quickFeed.text : ''),
-      correct: t => (this.wordsFeed ? this.wordsFeed.correct(t) : t) })
+      correct: t => (this.wordsFeed ? this.wordsFeed.correct(t) : t), learned: this.learned })
     s.ears = new LiveEars({ meter: this.meter, timing: pack.timing, scheduler: sched, clock, signal: sig, onError: this.onError,
       keepAudio: deps.voiceGate != null, micRate: pack.micRate,                     // voice ID keeps each line's audio (L-011)
       keepRaw: deps.keepClip != null,                                              // … and a recording as the mic gave it (L-028)

@@ -205,8 +205,9 @@ export function parsePack(input) {
       presence: list(w, 'presence', 'words.'),
       busyOn: list(w, 'busy_on', 'words.'),
       busyOff: list(w, 'busy_off', 'words.'),
-      notForYou: list(w, 'not_for_you', 'words.'),
-      wasForYou: list(w, 'was_for_you', 'words.'),
+      /** v27 (spec L-035): the words a line is made of that only says whom another line was for; see LiveRules.whom. */
+      whom: Object.fromEntries(['you', 'you_alone', 'before', 'after', 'other', 'else', 'not', 'saying', 'said', 'was', 'small']
+        .map(k => [k, listOr(w.whom ?? {}, k, 'words.whom.')])),
       yes: new Set(list(w, 'yes', 'words.')),
       no: new Set(list(w, 'no', 'words.')),
       yesPhrases: list(w, 'yes_phrases', 'words.'),

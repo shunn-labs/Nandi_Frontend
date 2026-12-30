@@ -10,7 +10,7 @@ Android app's Kotlin core (`core/live/`, itself a port of the agent's Python,
 |---|---|
 | `pack.js` | reads the pack; throws on a missing value (LivePack / pack.py) |
 | `pyfmt.js` | Python's habits: spaces, `\w`, code-point slicing, half-even rounding, `f"{x:.nf}"` |
-| `rules.js` | free checks: name, fillers, stop words, presence, busy, echo score (LiveRules / rules.py) |
+| `rules.js` | free checks: name, fillers, stop words, presence, busy, echo score (LiveRules / rules.py); `whom(text)`: a line that only says whom another one was for ("that wasn't for you", spec L-035) |
 | `types.js` | HeardLine, Verdict, Tidy, JudgeContext, the judge's request builders (LiveTypes / judge.py) |
 | `level.js` | the automatic volume, before the speech detector: a quiet or distant voice at a normal level, never louder while Nandi talks (spec L-028); the typing box's dictation uses it too (`../dictation.js`) |
 | `gate.js` | speech gate (LiveGate / gate.py) |
@@ -21,6 +21,7 @@ Android app's Kotlin core (`core/live/`, itself a port of the agent's Python,
 | `tasks.js` | brain-mode task list (TaskList / brain.py); a task carries the judge's quick-action pick to the brain as `quick` (spec L-020; only a pick that covers his whole line, spec L-022) and its effort level as `effort`; up to `brain.timing.max_running` tasks run at once, each in its own job, a held one never blocking the others; a card names its task by request id (spec L-021); of several commands in one line one may wait for the one before it (`after`), and the brain gets the whole line beside each (`partOf`, spec L-029) |
 | `feed.js` | a list the brain keeps for Live, fetched with the login at start, every 5 min and at a new sign-in; the two below |
 | `quickActions.js` | the brain's quick actions (the one-step commands it runs by rule), from `GET /api/live/quick-actions`, for the judge's context (spec L-020) |
+| `learned.js` | sentences he corrected ("that wasn't for you", "I was talking to you", or the same words again with her name): the same one again goes his way without a guess (spec L-035; `conductor.js` `corrects`, `whose`, `notForHer`, `takeMissed`) |
 | `words.js` | his word list, from `GET /api/live/words` (spec L-031): key words and one sentence for the transcriber, and `correct(text)`, a line with its known mishearings put right ("Brinki" → "Bhringi"): the judge reads that one, the brain still gets his words as heard. The dictation button uses it too |
 | `reporter.js` | one spoken report at your pause (Reporter / report.py) |
 | `screenLine.js` | may this line be about the cards on his screen? (spec L-025): the pack's `screen` words, no decision. The rest is in `conductor.js` (`aboutScreen`, `askDoor`, `screenDone`: the brain does it at once, the line is finished with a sound) and `tasks.js` (`screen`, `onScreen`: a task that turned out to be one gets no report and no answer card); the word rules and the small AI are in the brain (`manager/client_control/`) |
@@ -115,7 +116,7 @@ sends, so each one can go straight into `liveReduce` in `../live.js`:
 | `call` | `{ state }`, state = ringing / on / '' (over): a call on this device (spec L-034; `engine.callState`), also in `hello_ok.call` |
 | `partial` | `{ text }` |
 | `said` | `{ text, how }`, how = voice / clip / error |
-| `line` | `{ id, text, lang, mode, stt_ms, to, what, source, conf?, llm_ms?, tokens?, say?, command?, risk?, quick?, effort?, db?, gain?, sure?, unclear?, pieces?, unsure?, garbled?, load? }` (from `db` on: how it was heard, spec L-028); `to: "echo"` clears the partial; `quick` names the quick action that went to the brain ('' = none, spec L-020 and L-022); `effort` is the judge's level for a command, quick / auto / deep (spec L-021) |
+| `line` | `{ id, text, lang, mode, stt_ms, to, what, source, conf?, llm_ms?, tokens?, say?, command?, risk?, quick?, effort?, since?, db?, gain?, sure?, unclear?, pieces?, unsure?, garbled?, load? }` (from `db` on: how it was heard, spec L-028); `to: "echo"` clears the partial; `since`: seconds since Nandi last spoke; `source: "learned"`: he had corrected that sentence before (spec L-035); `quick` names the quick action that went to the brain ('' = none, spec L-020 and L-022); `effort` is the judge's level for a command, quick / auto / deep (spec L-021) |
 | `task` | `{ id, text, words, status, step, answer, shown, error, told }` |
 | `link` | `{ state, why }`, state = none / ok / down / refused |
 | `door` | `{ on }`: he can answer cards by voice here — the brain has the voice door and this Live has voice ID (spec L-013; sent by `web/engine.js`, also in `hello_ok.door`) |
