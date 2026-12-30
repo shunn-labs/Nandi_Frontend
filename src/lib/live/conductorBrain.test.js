@@ -540,6 +540,25 @@ test('the_judge_sees_the_brains_quick_actions_in_its_context', () => runTest(asy
   assert.equal(m.judge.calls.length, 3)
 }))
 
+test('the_judge_reads_the_right_words_and_the_brain_gets_his_as_heard', () => runTest(async (s) => {        // spec L-031
+  const clock = new Clock()
+  const m = make(s, clock, () => vr('', 'Open Bhringi', 'low'))
+  const b = brainMode(s, m, clock)
+  m.c.correct = text => text.replace('Brinki', 'Bhringi')
+  await m.c.handle(heard('Nandi open Brinki'))
+  clock.advance(5)
+  await m.c.handle(heard('Nandi show me the fan'))
+  m.c.correct = () => { throw new Error('no list') }
+  clock.advance(5)
+  await m.c.handle(heard('Nandi open Brinki again'))
+  assert.deepEqual(m.judge.calls.map(c => /NEW LINE: "(.*)"$/.exec(c.render())[1]),
+    ['Nandi open Bhringi', 'Nandi show me the fan', 'Nandi open Brinki again'], 'a failing list never loses the line')
+  assert.deepEqual(m.judge.calls.map(c => c.line), ['Nandi open Brinki', 'Nandi show me the fan', 'Nandi open Brinki again'])
+  assert.deepEqual(lines(m.c).map(r => [r.text, r.read]),
+    [['Nandi open Brinki', 'Nandi open Bhringi'], ['Nandi show me the fan', undefined], ['Nandi open Brinki again', undefined]], 'the record has both')
+  assert.equal(b.tl.tasks[0].words, 'Nandi open Brinki')
+}))
+
 // ── spec L-021: the judge's effort level, several tasks at once ─────────
 const ve = (command, effort, { risk = 'low', say = '' } = {}) => new Verdict('nandi', 'quick_command', 0.95, say, command, 'en', 0, {}, false, risk, null, effort)
 

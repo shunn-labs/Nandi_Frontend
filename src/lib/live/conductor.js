@@ -224,7 +224,7 @@ export class Conductor {
     signal,
     onError = (e) => console.error('[live] conductor job failed:', e),
     wallMs = () => Date.now(),
-    quickActions = () => '',
+    quickActions = () => '', correct = t => t,
   }) {
     this.voice = voice
     this.judge = judge
@@ -285,6 +285,8 @@ export class Conductor {
      * web engine's QuickActionsFeed keeps it fresh). The judge names one in its verdict when it does the whole command.
      */
     this.quickActions = quickActions
+    /** (text) → the line with its known mishearings put right (spec L-031, WordsFeed.correct): what the judge reads. */
+    this.correct = correct
     /** (heard, said, lang): a line for Nandi that Haiku answered itself, for Nandi's memory (spec L-008). */
     this.onExchange = () => {}
     this.lastIgnored = null
@@ -894,6 +896,8 @@ export class Conductor {
       if (named) this.clip('sorry')
       return this.done(rec, 'error', cpTake(this.judge.lastError, 80), 'judge')
     }
+    const read = this.corrected(judgedText)
+    if (read !== judgedText) rec.read = read                     // spec L-031: a word of it was put right
     rec.conf = pyRound(v.confidence, 2)
     rec.llm_ms = roundHalfEven(v.ms)
     rec.tokens = v.tokens
@@ -952,7 +956,17 @@ export class Conductor {
       ownerName: this.ownerName(),
       earlier: this.earlier,
       quickActions: this.quickText(),
+      read: this.corrected(text),
     })
+  }
+
+  /** The line with the right words in it, as far as the word list knows them; as it was heard when that fails. */
+  corrected(text) {
+    try {
+      return this.correct(text) || text
+    } catch {
+      return text
+    }
   }
 
   /** The brain's quick-actions text for the judge: '' when none is known, or when the getter fails (never a lost line). */

@@ -25,7 +25,7 @@ export const LINE = 'Nandi, turn off the lights.'
 export const REPORT = 'Sir, the lights are off.'
 
 export function engineRig({ brain = true, keys = true, voice = true, sleeps = false, wake = true, token = 'jwt-test', locks = null,
-  onMessage = null, storage = null, httpUrl = BRAIN_HTTP_URL, idleSleepMin = null } = {}) {
+  onMessage = null, storage = null, httpUrl = BRAIN_HTTP_URL, idleSleepMin = null, words = true } = {}) {
   const r = {}
   r.t = 1000
   r.clock = () => r.t
@@ -85,6 +85,7 @@ export function engineRig({ brain = true, keys = true, voice = true, sleeps = fa
     clearRepeat: r.timers.clearRepeat,
     online: () => r.online,
     idleSleepMin,                                        // null: the pack's number (spec L-029)
+    words,                                               // false: without his word list (spec L-031)
   }
   r.msgs = []
   r.levels = []

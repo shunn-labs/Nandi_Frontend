@@ -298,6 +298,38 @@ test('at each wake the judge gets the chat just before (spec L-005), and the nam
   assert.deepEqual(r.errors, [])
 })
 
+test('the judge wakes with her: one tiny call at a wake after a quiet while, when the server wants it (spec L-031)', async () => {
+  const plain = await awake()
+  assert.equal(plain.claude.calls.length, 0, 'a page with its own key: no call')
+
+  const r = await asleep()
+  r.claude.warms = true
+  const wake = async () => {
+    assert.equal(await r.engine.wake('tap'), true)
+    await settle()
+  }
+  await wake()
+  assert.equal(r.claude.calls.length, 1)
+  const { params } = r.claude.calls[0]
+  assert.equal(params.max_tokens, 1)
+  assert.equal(params.system[0].text, pack.sleep.brainSystem, 'the instructions his line will come with')
+  assert.ok(params.messages[0].content.endsWith('NEW LINE: ""'))
+  await r.say(LINE)
+  await r.feed(5)
+  assert.equal(r.claude.calls.length, 2)
+  assert.equal(r.claude.calls[1].params.max_tokens, 600)
+  await r.engine.sleep('tap')
+  await r.feed(60)
+  await wake()
+  assert.equal(r.claude.calls.length, 2, 'a minute later: still loaded')
+  await r.engine.sleep('tap')
+  await r.feed(240)
+  await wake()
+  assert.equal(r.claude.calls.length, 3)
+  assert.equal(r.claude.calls[2].params.max_tokens, 1)
+  assert.deepEqual(r.errors, [])
+})
+
 test('small talk goes into Nandi\'s conversation as a note when the brain takes notes (spec L-008)', async () => {
   const r = await asleep()
   r.net.brainFeatures = ['speech', 'notes']

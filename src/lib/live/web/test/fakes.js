@@ -3,8 +3,8 @@
 //
 //    FakeLocks     navigator.locks: request(name, {ifAvailable, signal}, cb)
 //    FakeNet       fetch + WebSocket: ElevenLabs tokens and voice, Scribe
-//                  sessions, Nandi's brain (/ws/chat, and its quick actions
-//                  over GET /api/live/quick-actions). Records every request.
+//                  sessions, Nandi's brain (/ws/chat, and over GET its quick
+//                  actions and his word list). Records every request.
 //    FakeClaude    an Anthropic client: messages.create(params, options)
 //    fakeMic, fakeVad, fakeWake, FakeSpeaker, FakeTimers
 //
@@ -263,6 +263,8 @@ export class FakeNet {
     this.quickStatus = 200             // GET /api/live/quick-actions: 200, or 404 for a brain without a quick road (spec L-020)
     this.quickActions = { text: QUICK_ACTIONS_TEXT, count: 1, version: 'abc123def456' }
     this.quickCalls = []               // each GET: { url, auth }
+    this.words = null                  // GET /api/live/words: the list, or null for a brain without one (404, spec L-031)
+    this.wordsCalls = []
     const net = this
     this.fetch = async (url, init = {}) => net.onFetch(String(url), init)
     this.WebSocket = class FakeWebSocket {
@@ -327,6 +329,10 @@ export class FakeNet {
       this.quickCalls.push({ url, auth: h.authorization || h.Authorization || '' })
       if (this.quickStatus !== 200) return response(this.quickStatus, { text: '{"detail":"Not Found"}' })
       return response(200, { json: this.quickActions })
+    }
+    if (url.endsWith('/api/live/words')) {
+      this.wordsCalls.push({ url, auth: (init.headers || {}).authorization || '' })
+      return this.words ? response(200, { json: this.words }) : response(404, { text: '{"detail":"Not Found"}' })
     }
     return response(404)
   }
