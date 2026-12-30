@@ -1,5 +1,5 @@
 {
- "hash": "d49882f820eb",
+ "hash": "4acccc63e9e2",
  "pack_version": 26,
  "models": {
   "stt": "scribe_v3_live",
@@ -606,7 +606,24 @@
    "कि",
    "अ",
    "उम",
-   "उम्म"
+   "उम्म",
+   "and then",
+   "and after that",
+   "and after this",
+   "and after then",
+   "and afterwards",
+   "and also",
+   "after then",
+   "then after that",
+   "और फिर",
+   "और तब",
+   "और उसके बाद",
+   "और इसके बाद",
+   "फिर उसके बाद",
+   "फिर इसके बाद",
+   "और बाद में",
+   "और साथ में",
+   "और साथ ही"
   ],
   "unfinished_open": [
    "to",
