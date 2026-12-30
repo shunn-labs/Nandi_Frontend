@@ -57,6 +57,7 @@ import { Conductor } from '../conductor.js'
 import { IllegalStateError, LiveEchoCheck } from '../echoCheck.js'
 import { LiveEars } from '../ears.js'
 import { LiveGate } from '../gate.js'
+import { LiveLevel } from '../level.js'
 import { LiveMeter } from '../meter.js'
 import { QuickActionsFeed } from '../quickActions.js'
 import { Reporter } from '../reporter.js'
@@ -123,6 +124,8 @@ export class LiveEngine {
    *             voiceGate: { check(line, signal) → { verdict, score } } checks each line's voice (spec L-011;
    *             only where a voiceprint exists: Live on the voice server)
    *             warmTts: true = open the voice's connection ahead of speech (spec L-015; the voice server)
+   *             spec L-028: level: false = no automatic volume; keepClip(id, line) keeps the recording of a line that is
+   *             surely his voice (line.raw, 16 kHz as the mic gave it); load() → how busy the machine is, for slow lines
    * storage     localStorage (keys, meter, day logs, task records), or a fake
    * brain       { getToken, url, httpUrl?, clientId, deviceName, recentChat? } – commands go to Nandi's brain; null =
    *             the test build's pretend commands (the lab). recentChat(n) → [{ who: owner|nandi, text }]:
@@ -287,6 +290,8 @@ export class LiveEngine {
     const { pack, clock, sched, deps } = this
     const sig = s.ctl.signal
     s.facade = syncVad(s.vad)
+    /** The automatic volume (spec L-028): every awake frame goes through it before the speech detector. */
+    s.level = pack.level && deps.level !== false ? new LiveLevel({ rate: pack.micRate, ...pack.level }) : null
     s.gate = new LiveGate({ vad: s.facade, prerollMs: pack.timing.prerollMs, hangMs: pack.timing.hangMs,
       echoTailS: pack.timing.echoTailS, clock, frameMs: pack.frameMs })
     s.tts = this.speaks
@@ -306,6 +311,7 @@ export class LiveEngine {
       wallMs: this.wallMs, quickActions: () => (this.quickFeed ? this.quickFeed.text : '') })
     s.ears = new LiveEars({ meter: this.meter, timing: pack.timing, scheduler: sched, clock, signal: sig, onError: this.onError,
       keepAudio: deps.voiceGate != null, micRate: pack.micRate,                     // voice ID keeps each line's audio (L-011)
+      keepRaw: deps.keepClip != null,                                              // … and a recording as the mic gave it (L-028)
       sessionFactory: scribeFactory({ pack, tokens: s.tokens, WebSocket: deps.WebSocket, setTimer: deps.setTimer,
         clearTimer: deps.clearTimer, now: clock }),
       onPartial: t => s.conductor.onPartial(t), onLine: l => s.conductor.onLine(l), onNotice: t => this.notice(t) })
@@ -319,6 +325,8 @@ export class LiveEngine {
     s.voice.onSaid = (text, how) => s.conductor.onSaid(text, how)
     s.conductor.ownerName = () => this.keys.value.name           // what Nandi calls the owner (Live settings)
     s.conductor.voiceGate = deps.voiceGate || null               // voice ID (spec L-011): the voice server's Live only
+    s.conductor.keepClip = deps.keepClip || null                 // spec L-028: likewise
+    s.conductor.load = deps.load || null
     if (this.link) {
       // small talk Haiku answered itself goes into Nandi's conversation too (spec L-008), in the background
       s.conductor.onExchange = (heard, said, lang) => {
@@ -338,7 +346,11 @@ export class LiveEngine {
       /** Asleep: the mic goes here (the wake word), not to the gate. */
       s.asleepEars = new AsleepEars({ word: s.wake, prerollMs: pack.timing.wakePrerollMs, ownVoiceTailS: pack.timing.ownVoiceTailS,
         clock, wall: () => this.wallMs() / 1000, frameMs: pack.frameMs })
-      s.sleeper = new Sleeper({ conductor: s.conductor, gate: s.gate, ears: s.ears, asleepEars: s.asleepEars,
+      // with the automatic volume the room level measured asleep (as the mic gives it) means nothing to the gate: it
+      // finds the room again in the kept 2 s; and "hey Nandi" in them sets the volume before the first sentence (L-028)
+      const gate = s.level ? { reset: () => s.gate.reset() } : s.gate
+      s.sleeper = new Sleeper({ conductor: s.conductor, gate, ears: s.ears, asleepEars: s.asleepEars,
+        onReplay: s.level ? frames => s.level.prime(frames) : null,
         voice: this.sleeperVoice(s), clips: key => s.clips.pick(key), store: this.store, meter: this.meter, bus: this.bus,
         feedAwake: f => this.feedAwake(s, f), reporter: this.reporter, scheduler: sched, signal: sig, onError: this.onError,
         chime: kind => s.chimes[kind], onFirstWake: g => this.firstWake(s, g), wakeOutcomeS: pack.timing.wakeOutcomeS, clock })
@@ -583,9 +595,10 @@ export class LiveEngine {
           this.replayStep(s)
           continue
         }
+        const x = s.level ? s.level.apply(f) : f
         let probs
         try {
-          probs = await s.vad.process(f)
+          probs = await s.vad.process(x)
         } catch (e) {
           probs = []
           if (!s.vadFailed) {
@@ -595,9 +608,13 @@ export class LiveEngine {
         }
         if (this.session !== s) break
         if (!(s.sleeper && s.sleeper.asleep)) {    // put to sleep meanwhile: the frame is never gated or sent
+          if (s.level) {
+            s.level.learn(probs, s.gate.guarding())  // never from Nandi's own voice
+            s.gate.gainDb = s.level.gainDb
+          }
           s.facade.set(probs)
           try {
-            this.awakeFrame(s, f)
+            this.awakeFrame(s, x)
           } catch (e) {
             this.onError(e)
           }

@@ -194,7 +194,8 @@ test('the factory builds the core URL (multilingual or not) and the pack mic rat
   const b = make(false, () => {})
   await a.open()
   await b.open()
-  assert.equal(net.sockets[0].url, `${BASE}&token=t1`)
+  const langs = { languages: pack.models.sttLanguages, times: true }                   // spec L-028
+  assert.equal(net.sockets[0].url, `${ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, true, pack.micRate, langs)}&token=t1`)
   assert.equal(net.sockets[1].url, `${ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, false, pack.micRate)}&token=t2`)
-  assert.ok(!net.sockets[1].url.includes('multilang_mode'))
+  assert.ok(!/multilang_mode|language_code|include_timestamps/.test(net.sockets[1].url), 'refused before: none of it')
 })

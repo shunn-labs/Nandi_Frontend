@@ -40,6 +40,26 @@ function run(g, vad, p, db, n) {
   return Array.from({ length: n }, () => g.feed(frame(db)))
 }
 
+test('while_nandi_talks_a_louder_volume_does_not_let_its_echo_through', () => {      // spec L-028
+  for (const gainDb of [0, 14]) {
+    const vad = new ScriptVad()
+    const clock = { t: 0 }
+    const g = gate(vad, clock)
+    run(g, vad, 0.05, -70, 100)
+    g.setBotActive(true)
+    g.gainDb = gainDb
+    // its echo reaches the microphone at -54 dBFS: under the limit, with 14 dB added still under it
+    assert.ok(!run(g, vad, 0.95, -54 + gainDb, 40).some(o => o.start), `+${gainDb} dB`)
+    assert.ok(run(g, vad, 0.95, -44 + gainDb, 40).some(o => o.start), 'he talks over it, as loud as today')
+    g.setBotActive(false)
+  }
+  const vad = new ScriptVad()
+  const g = gate(vad)
+  g.gainDb = 14
+  run(g, vad, 0.05, -70, 100)
+  assert.ok(run(g, vad, 0.95, -40, 40).some(o => o.start), 'when it is quiet, the louder voice counts')
+})
+
 test('silence_never_opens', () => {
   const vad = new ScriptVad()
   const g = gate(vad)

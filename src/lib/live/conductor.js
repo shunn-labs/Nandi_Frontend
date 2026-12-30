@@ -113,6 +113,15 @@
 //  to the same door, marked judged. "none" either way = an ordinary line. In the PC agent mode only a line that names a
 //  card, the screen, a key or Dak is asked about. Never in a dictation, nor in busy without the name.
 //
+//  Hearing him from farther away (spec L-028, pack v24):
+//    a sentence cut by a pause ("open the camera on… my tab") is put together before anything reads it (joiner.js);
+//    a line said to Nandi in a voice that may well be his, but too short or too weak to be sure (voice_id.unsure_min),
+//      is no longer dropped in silence: what is harmless is done (the judge's `harmless`: lights, volume, the screen,
+//      a camera's view; also sleep, stop, small talk), for anything else Nandi asks him to say it once more, closer.
+//      Such a task tells the brain so (speaker: unsure), and the brain lets only harmless tools through. The same
+//      words said again: both recordings together may be enough to know him;
+//    a line the transcriber itself could hardly read (heard_min) is not acted on either: "say that once more".
+//
 //  Injected (README.md): voice { speaking, overlaps, textsBetween, lastText,
 //  stop, say(text, signal), clip(key, signal) }, judge { lastError,
 //  judge(ctx, signal), tidy(lines, signal), report(facts, signal) }, executor
@@ -120,10 +129,11 @@
 //  scope.launch) under `signal`; not re-entrant: one caller at a time.
 // ═══════════════════════════════════════════════════════════
 
+import { LineJoiner, joinAudio } from './joiner.js'
 import { cpTake, fmt0, isBlank, pyRound, roundHalfEven } from './pyfmt.js'
 import { PcMode } from './pcMode.js'
 import { Queue } from './queue.js'
-import { LiveRules } from './rules.js'
+import { LiveRules, Similarity } from './rules.js'
 import { CancelledError, childController, errMessage, guard, isCancel, launch, monotonicNow, throwIfCancelled } from './scheduler.js'
 import { ScreenLine } from './screenLine.js'
 import { HeardLine, JudgeContext, Verdict, liveData } from './types.js'
@@ -150,7 +160,12 @@ const WORDS_COMING_S = 1
 const CARD_DONE_S = 6
 
 /** Voice ID's timings for a pack older than v8 (spec L-011). */
-export const VOICE_ID_DEFAULTS = Object.freeze({ followS: 20, refuseEveryS: 60, minSpeechS: 1.0 })
+export const VOICE_ID_DEFAULTS = Object.freeze({ followS: 20, refuseEveryS: 60, minSpeechS: 1.0, unsureMin: null, unsureConf: 1 })
+/** spec L-028: his second try after "say that once more" counts as one within this long, and when it is this alike (0-100). */
+const AGAIN_S = 15
+const AGAIN_LIKE = 60
+/** A line slower than this from the transcriber notes how busy the server was. */
+const SLOW_STT_MS = 3000
 
 /**
  * What the brain is told when a dictation ends (spec L-010). His own opening words come first, so a
@@ -307,6 +322,19 @@ export class Conductor {
     this.cardWake = null
     /** This line's voice for the door: { verdict, score, via } (null: no voice ID here, or not checked). */
     this.heardVoice = null
+    // hearing him from farther away (spec L-028)
+    /** A cut sentence waits here for its other half (null: an older pack, every line at once). */
+    this.joiner = this.t.joinWaitS > 0 ? new LineJoiner({
+      rules: this.rules, words: pack.words, waitS: this.t.joinWaitS, clock, noTarget: this.door?.noTargetWords,
+      alone: line => this.neverWaits(line), onLine: line => this.queue.send(['line', line]), onDrop: line => this.givenUp(line),
+    }) : null
+    /** When Nandi last asked him to say it again, closer; and the line it was about: { text, audio, at }. */
+    this.closerAt = -1e9
+    this.unsureLine = null
+    /** async (id, line): keeps the recording of a line that is surely his (null: nothing is kept). Set by the engine. */
+    this.keepClip = null
+    /** () → how busy the machine is (null: not known here). Set by the engine. */
+    this.load = null
     /** A "Nandi, stop …" whose first words came while Nandi was silent: the whole line decides. */
     this.stopDeferredAt = -1e9
     // quicker turns (spec L-015)
@@ -345,7 +373,27 @@ export class Conductor {
 
   // ── inputs ──────────────────────────────────────────────────────────
   onLine(line) {
-    this.queue.send(['line', line])
+    if (this.joiner != null) this.joiner.line(line)              // spec L-028: a cut sentence waits for its other half
+    else this.queue.send(['line', line])
+  }
+
+  /** spec L-028: a line that is never kept waiting for more: it is short work, or nothing may be put behind it. */
+  neverWaits(line) {
+    const text = line.text
+    if (this.asleep || this.mode === LiveMode.DICTATION) return true
+    if (this.rules.isStop(text) || this.rules.isSleep(text) || this.rules.isPresence(text)) return true
+    if (this.pcReady && this.pc.wants(text) !== '') return true
+    return this.voice.overlaps(line.started, line.ended) && this.rules.isEcho(text, this.voice.textsBetween(line.started, line.ended))
+  }
+
+  /** What he had begun when he said "no, stop" (spec L-028). */
+  givenUp(line) {
+    this.done({ id: `${this.wallMs()}-${++this.ids}`, text: line.text, lang: line.lang, mode: this.mode }, 'skip', 'he gave it up half way', 'rule')
+  }
+
+  /** Half a sentence of his waits for the rest. */
+  get halfSaid() {
+    return this.joiner != null && this.joiner.waiting
   }
 
   /**
@@ -360,6 +408,7 @@ export class Conductor {
 
   onPartial(text) {
     if (this.asleep) return
+    if (this.joiner != null) text = this.joiner.partial(text)    // spec L-028: with the half before it
     const now = this.clock()
     this.bus.emit('partial', { text })
     const speaking = this.voice.speaking
@@ -438,6 +487,8 @@ export class Conductor {
     this.wakeSkipUntil = 0
     this.talkOver = ''
     this.queue.clear()                                           // dropped
+    if (this.joiner != null) this.joiner.drop()
+    this.unsureLine = null
     this.partialEarly = null                                     // spec L-019: so is a call started on a partial
     if (this.earlyJudge != null && this.earlyJudge.fromPartial && !this.earlyJudge.used) this.dropEarly()
     if (stopVoice && this.voice.speaking) {
@@ -522,6 +573,7 @@ export class Conductor {
   /** Timers; called every 250 ms. */
   tick() {
     const now = this.clock()
+    if (this.joiner != null) this.joiner.tick(now, this.userTalking, this.lastUserEnd)   // spec L-028: nobody went on
     this.partialTick(now)                                        // spec L-019: the judge on a partial that settled
     if (this.mode === LiveMode.TALKING && now > this.talkUntil && !this.voice.speaking && !this.commandActive &&
       this.pendingSave == null) {
@@ -553,7 +605,7 @@ export class Conductor {
       this.bus.emit('notice', { text: 'No answer, so I stay awake' })
     }
     const p = this.parked                                        // spec L-015: no next line went on from it
-    if (p != null && this.handling === 0 && !this.lineQueued()) {
+    if (p != null && this.handling === 0 && !this.lineQueued() && !this.halfSaid) {
       const quiet = !this.userTalking && now - Math.max(this.lastUserEnd, p.at) >= this.t.mergeWaitS
       if (quiet || now - p.at >= this.t.mergeS + this.t.mergeWaitS) this.releaseParked()
     }
@@ -568,7 +620,7 @@ export class Conductor {
 
   /** No result is told now: a card asks, a line of his is being decided or waits for its next half, or it is not the time. */
   get reportHold() {
-    return this.asking || this.thinking > 0 || this.handling > 0 || this.parked != null || this.lineQueued() ||
+    return this.asking || this.thinking > 0 || this.handling > 0 || this.parked != null || this.halfSaid || this.lineQueued() ||
       this.mode === LiveMode.BUSY || this.mode === LiveMode.DICTATION || this.pendingSave != null
   }
 
@@ -596,7 +648,8 @@ export class Conductor {
     const now = this.clock()
     const text = line.text
     this.heardVoice = null
-    const rec = { id: `${this.wallMs()}-${++this.ids}`, text, lang: line.lang, mode: this.mode, stt_ms: roundHalfEven(line.sttMs) }
+    const rec = { id: `${this.wallMs()}-${++this.ids}`, text, lang: line.lang, mode: this.mode, stt_ms: roundHalfEven(line.sttMs),
+      ...this.howHeard(line) }
 
     if (this.voice.overlaps(line.started, line.ended) && this.rules.isEcho(text, this.voice.textsBetween(line.started, line.ended))) {
       this.meter.add('echo_dropped')
@@ -660,27 +713,41 @@ export class Conductor {
     }
 
     // spec L-011: past the stop and sleep words (anyone may say those), only the owner's voice acts
+    /** spec L-028: it may well be his voice, but that is not sure: only what is harmless is done. */
+    let unsure = false
     if (voiceCheck != null) {
-      const who = await this.whoSpoke(voiceCheck, rec, now)
+      const who = await this.whoSpoke(voiceCheck, rec, now, line, signal)
       if (who !== 'owner' && !replaced) {
-        if (who !== 'short') this.dropEarly()
+        unsure = this.maybeHis(who, named)
+        const near = who === 'short' || unsure
+        // the brain's door is told so: his cards move for such a voice, and to a question it may only say no
+        if (unsure && who === 'other') this.heardVoice = { ...this.heardVoice, verdict: 'unsure' }
+        if (!near) this.dropEarly()
         this.releaseParked()                                     // not his voice: his waiting command goes as it is
-        if (who === 'other' && named && !stopCard) return this.refuse(rec)
-        if (who === 'short' && this.doorAnswerable(text, now, line)) {  // spec L-013: "no" still counts, "yes" is told to tap
+        if (!near && named && !stopCard) return this.refuse(rec)
+        if (near && this.doorAnswerable(text, now, line)) {      // spec L-013: "no" still counts, "yes" is told to tap
           const r = await this.askDoor(text, line.lang, this.heardVoice, signal, line)
-          if (r != null && r.status !== 'none') return this.doorDone(r, rec)
+          if (r != null && r.status !== 'none') {
+            if (unsure && r.status === 'ask') this.unsureLine = { text: line.text, audio: line.audio ?? null, at: this.clock() }
+            return this.doorDone(r, rec)                         // ("once more, a bit closer?": both tries count together)
+          }
           replaced = r != null
-        } else if (who === 'short' && this.aboutScreen(text, named)) {  // spec L-025: "next", "clear screen": nothing it could harm
+        } else if (near && this.aboutScreen(text, named)) {      // spec L-025: "next", "clear screen": nothing it could harm
           const r = await this.askDoor(text, line.lang, this.heardVoice, signal, line, { only: true })
           if (r != null && r.status === 'screen') return this.doorDone(r, rec)
         }
-        if (!replaced) {
-          this.dropEarly()
+        if (replaced) unsure = false                             // (the brain read his answer to the card: it decided)
+        else {
+          if (!unsure) this.dropEarly()
           if (stopCard && await this.stopLine(line, rec, named, speaking, now, signal, false) === 'done') return undefined
           // spec L-016: a bare "haan" to "Shall I show you?" is too short to know the voice; it only shows his Dak
-          if (who === 'short' && this.dak != null && this.dak.phase === 'asked' && this.dakAnswer(text, rec, false)) return undefined
-          this.meter.add('voice_skipped')
-          return this.done(rec, 'skip', who === 'other' ? "not the owner's voice" : 'too short to know the voice', 'voice id')
+          if (near && this.dak != null && this.dak.phase === 'asked' && this.dakAnswer(text, rec, false)) return undefined
+          if (!unsure) {
+            this.meter.add('voice_skipped')
+            return this.done(rec, 'skip', who === 'other' ? "not the owner's voice" : 'too short to know the voice', 'voice id')
+          }
+          rec.unsure = true
+          this.meter.add('voice_unsure')
         }
       }
     }
@@ -694,7 +761,7 @@ export class Conductor {
       }
     }
 
-    if (this.dak != null && this.dak.phase !== 'waiting' && this.dakAnswer(text, rec)) return undefined   // spec L-016
+    if (!unsure && this.dak != null && this.dak.phase !== 'waiting' && this.dakAnswer(text, rec)) return undefined   // spec L-016
 
     if (this.voice.speaking) {                                   // you talked over Nandi
       const nod = this.rules.isFiller(text) && !named            // ("haan" over a card's own question answers it: L-017)
@@ -732,6 +799,7 @@ export class Conductor {
     }
     const pcWants = this.pcReady ? this.pc.wants(text) : ''       // spec L-024: past the voice check: his voice only
     if (pcWants !== '') {
+      if (pcWants === 'on' && unsure) return this.askCloser(rec, line, named)
       if (pcWants === 'on') this.startPc()
       else this.clip('pc_off')                                   // it was off already
       return this.done(rec, 'nandi', `pc agent ${pcWants}`, 'rule')
@@ -753,8 +821,8 @@ export class Conductor {
     }
 
     // spec L-013: while a card waits for him (or just after "which one?"), a short line may answer it,
-    // a bare "haan" too: the brain's voice door decides (only his voice approves there)
-    if (!forced && this.doorAnswerable(text, now, line) && (named || !this.cardKnown(line) || !this.nodsElsewhere(line))) {
+    // a bare "haan" too: the brain's voice door decides (only his voice approves there); an unsure one asked it above
+    if (!unsure && !forced && this.doorAnswerable(text, now, line) && (named || !this.cardKnown(line) || !this.nodsElsewhere(line))) {
       // spec L-017: the brain may need a second to read it; should it say "not about a card", Haiku's answer is there
       if (this.earlyJudge == null && !stop && !this.pcOn && this.cardLine(line) && this.rules.wordCount(text) > DOOR_ALONE_WORDS) {
         this.startEarly(line, named, now)
@@ -763,7 +831,7 @@ export class Conductor {
       if (r != null && r.status !== 'none') return this.doorDone(r, rec)
       if (r != null) forced = replaced = true
       else if (stopCard && await this.stopLine(line, rec, named, speaking, now, signal, false) === 'done') return undefined
-    } else if (!forced && !stop && this.aboutScreen(text, named)) {
+    } else if (!unsure && !forced && !stop && this.aboutScreen(text, named)) {
       // spec L-025: about the cards on his screen? The brain knows at once; Haiku is at work meanwhile, in case it is not
       if (this.earlyJudge == null && this.mayJudgeEarly(line, named, stop, now)) this.startEarly(line, named, now)
       const r = await this.askDoor(text, line.lang, this.heardVoice, signal, line, { only: true })
@@ -824,7 +892,7 @@ export class Conductor {
     rec.conf = pyRound(v.confidence, 2)
     rec.llm_ms = roundHalfEven(v.ms)
     rec.tokens = v.tokens
-    if (!this.directed(v, namedJ || forced, now)) {
+    if (!this.directed(v, namedJ || forced, now, unsure)) {
       if (v.to === 'phone' && v.confidence >= this.th.callSuspectConf && this.mode === LiveMode.IDLE) {
         this.callSuspectUntil = now + this.t.callSuspectS
         this.bus.emit('notice', { text: "Looks like a phone call: I'll need my name for a while. " +
@@ -838,8 +906,27 @@ export class Conductor {
       const r = await this.askDoor(judgedText, line.lang, this.heardVoice, signal, line, { only: true, judged: true })
       if (r != null && r.status === 'screen') return this.doorDone(r, rec)
     }
+    // spec L-028: not surely his voice, or hardly readable: harmless things are done, for the rest he says it once more
+    const garbled = !forced && joined == null && line.sure != null && line.sure < this.th.heardMin
+    if ((unsure || garbled) && !this.harmless(v)) {
+      if (garbled) rec.garbled = true
+      return this.askCloser(rec, line, namedJ || forced)
+    }
+    this.unsureLine = null
     this.meter.add('acted')
     await this.act(v, judgedText, rec, line)
+  }
+
+  /** How a line was heard (spec L-028), for its record: loudness as the mic gave it, what was added, how readable it was. */
+  howHeard(line) {
+    const out = {}
+    if (line.db != null) out.db = roundHalfEven(line.db)
+    if (line.gainDb != null) out.gain = roundHalfEven(line.gainDb)
+    if (line.sure != null) out.sure = pyRound(line.sure, 2)
+    if (line.unclear != null && line.unclear.length) out.unclear = line.unclear.slice(0, 6)
+    if (line.pieces > 1) out.pieces = line.pieces
+    if (line.sttMs > SLOW_STT_MS && this.load != null) out.load = this.load()
+    return out
   }
 
   /** What the judge is told about a line (its words, and whether the name was said). */
@@ -956,7 +1043,8 @@ export class Conductor {
     this.partialEarly = null
     if (this.pcOn) return this.pcEarly(p.text)                   // spec L-024: the brain starts on it, no judge
     // the line as the final will most likely come: his words, begun when the gate heard him start
-    const line = new HeardLine(p.text, '', this.userStartedAt > 0 ? this.userStartedAt : now, now, 0, null)
+    const began = this.halfSaid ? this.joiner.held.line.started : this.userStartedAt > 0 ? this.userStartedAt : now
+    const line = new HeardLine(p.text, '', began, now, 0, null)
     const named = this.rules.hasName(p.text)
     if (this.mayJudgeEarly(line, named, false, now)) this.startEarly(line, named, now, true)
   }
@@ -1037,7 +1125,7 @@ export class Conductor {
    * not confirmed in the last follow_s). Unknown (not enrolled, voice ID off, the check failed) counts as
    * the owner: without a voiceprint Live behaves as before.
    */
-  async whoSpoke(check, rec, now) {
+  async whoSpoke(check, rec, now, line = null, signal = this.signal) {
     let r = null
     const t0 = this.clock()
     try {
@@ -1048,9 +1136,16 @@ export class Conductor {
     }
     if (typeof check.ms === 'function' && check.ms() != null) rec.vid_ms = check.ms()
     rec.vid_wait_ms = roundHalfEven((this.clock() - t0) * 1000)   // how long the line waited for it here
-    const verdict = r && typeof r.verdict === 'string' ? r.verdict : 'unknown'
-    const score = r && typeof r.score === 'number' ? r.score : null
+    let verdict = r && typeof r.verdict === 'string' ? r.verdict : 'unknown'
+    let score = r && typeof r.score === 'number' ? r.score : null
     rec.voice = score != null ? `${verdict} ${pyRound(score, 2)}` : verdict
+    if ((verdict === 'short' || verdict === 'other') && line != null) {
+      const both = await this.bothTries(line, now, signal)       // spec L-028: he said it again, closer
+      if (both != null) {
+        ({ verdict, score } = both)
+        rec.voice += ` → owner ${pyRound(score ?? 0, 2)} (both tries)`
+      }
+    }
     // for the voice door (spec L-013): a short line inherits a recent owner match; "unknown" stays
     // unknown there, so the brain approves nothing on it (Live itself acts on it, as before)
     const follows = verdict === 'short' && now - this.ownerHeardAt <= this.vid.followS
@@ -1062,11 +1157,68 @@ export class Conductor {
     this.heardVoice = { verdict: follows ? 'owner' : verdict, score, via: follows ? 'follow' : 'voice' }
     if (verdict === 'owner') {
       this.ownerHeardAt = now
+      if (this.keepClip != null && line != null && line.raw != null) {      // spec L-028: only what is surely his voice
+        const keep = this.keepClip
+        this.spawn(async () => keep(rec.id, line))
+      }
       return 'owner'
     }
     if (verdict === 'other') return 'other'
     if (verdict === 'short') return follows ? 'owner' : 'short'
     return 'owner'
+  }
+
+  /**
+   * spec L-028: the same words again, soon after Nandi asked for them: the two recordings together, when they are
+   * enough to know his voice (a short command stays short however close he comes), else null.
+   */
+  async bothTries(line, now, signal) {
+    const before = this.unsureLine
+    if (before == null || now - before.at > AGAIN_S || before.audio == null || line.audio == null) return null
+    if (Similarity.partialRatio(LiveRules.norm(before.text), LiveRules.norm(line.text)) < AGAIN_LIKE) return null
+    this.unsureLine = null
+    try {
+      const r = await this.voiceGate.check({ audio: joinAudio(before.audio, line.audio) }, signal)
+      return r != null && r.verdict === 'owner' ? { verdict: 'owner', score: typeof r.score === 'number' ? r.score : null } : null
+    } catch (e) {
+      if (isCancel(e)) throw e
+      this.meter.add('voice_check_failed')
+      return null
+    }
+  }
+
+  /**
+   * spec L-028: not surely his voice, yet it may well be (too little speech to tell, or a score just under the mark),
+   * and it was said to Nandi: by name, or while they talk. Never in the PC agent mode, whose sentences no judge reads,
+   * nor with an older brain, which would not check once more what such a voice may do.
+   */
+  maybeHis(who, named) {
+    const min = this.vid.unsureMin
+    if (min == null || this.pcOn || !(named || this.mode === LiveMode.TALKING)) return false
+    if (this.tasks != null && !this.tasks.canUnsure) return false
+    return who === 'short' || (this.heardVoice.score != null && this.heardVoice.score >= min)
+  }
+
+  /** spec L-028: may this be done for a voice that is not surely his? Answers and Nandi's own state yes; work only when harmless. */
+  harmless(v) {
+    if (this.makesTask(v)) return v.harmless && v.risk === 'low' && !this.rules.isRisky(v.command)
+    return v.kind !== 'long_plan'
+  }
+
+  /** "Say that once more, a bit closer?" (spec L-028): always when he said her name, else at most every closer_every_s. */
+  askCloser(rec, line, named) {
+    const now = this.clock()
+    this.unsureLine = { text: line.text, audio: line.audio ?? null, at: now }
+    if (!named && now - this.closerAt < this.t.closerEveryS) {
+      this.lastIgnored = rec
+      return this.done(rec, 'skip', 'not sure enough to act (asked lately)', 'voice id')
+    }
+    this.lastActed = rec
+    this.closerAt = now
+    this.meter.add('asked_closer')
+    this.clip('closer')
+    this.openTalk()
+    return this.done(rec, 'nandi', 'not sure enough to act: asked to say it again', 'voice id')
   }
 
   /** Someone else said the name: one short line that Nandi takes only the owner's commands, at most every refuse_every_s. */
@@ -1082,9 +1234,10 @@ export class Conductor {
     return this.done(rec, 'skip', "refused: not the owner's voice", 'voice id')
   }
 
-  directed(v, named, now) {
+  directed(v, named, now, unsure = false) {
     if (named) return !(v.to !== 'nandi' && v.to !== 'unclear' && v.confidence >= this.th.nameOverrideConf)
     if (v.to !== 'nandi' || now < this.callSuspectUntil) return false
+    if (unsure && v.confidence < this.vid.unsureConf) return false            // spec L-028: a weaker voice needs a surer judge
     if (this.mode === LiveMode.TALKING || this.commandActive) return v.confidence >= this.th.talkingConf
     return v.confidence >= this.th.idleConf
   }
@@ -1194,8 +1347,11 @@ export class Conductor {
     // spec L-021: how hard the brain should work, from the judge's reading of his words; '' (an older pack, a Dak action) = auto
     const effort = v.effort || ''
     rec.effort = effort || 'auto'
+    // spec L-028: a voice that is not surely his: the brain checks once more what such a command may do
+    const hv = this.heardVoice
+    const speaker = rec.unsure ? { verdict: 'unsure', score: hv ? hv.score : null, via: hv ? hv.via : 'voice' } : null
     const task = tl.add(v.command, text, v.lang, { lineId: rec.id, holdS: risky ? this.t.holdS : this.t.holdLowS,
-      heardAt: line ? line.ended : 0, quick, effort, kind: v.kind })
+      heardAt: line ? line.ended : 0, quick, effort, kind: v.kind, speaker })
     // the ack (spec L-006): never while you talk; a risky one always (it names what will happen; with no words
     // from the judge it is simply held); a low-risk one only for the first command of a burst, and never the
     // same words as a line just said. spec L-019: a low-risk one with no words gets a clips.ok line (LiveClips
@@ -1320,7 +1476,7 @@ export class Conductor {
   /** A moment to ask: nobody talks, nothing he said is being decided, no other line of Nandi's is on its way. */
   cardQuiet(now) {
     if (this.asleep || !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) return false
-    if (this.voice.speaking || this.userTalking || this.thinking > 0 || this.handling > 0 || this.parked != null) return false
+    if (this.voice.speaking || this.userTalking || this.thinking > 0 || this.handling > 0 || this.parked != null || this.halfSaid) return false
     if (this.pendingSave != null || this.pendingSleep > 0 || this.lineQueued()) return false
     if (this.reporter != null && this.reporter.busy) return false
     return now - this.lastUserEnd >= this.cardQuietS
@@ -1534,7 +1690,7 @@ export class Conductor {
     if (this.asleep || !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) return false
     if (this.voice.speaking || this.userTalking || this.thinking > 0 || this.handling > 0 || this.commandActive) return false
     if (this.pendingSave != null || this.pendingSleep > 0 || this.parked != null || now < this.doorAskUntil || this.lineQueued()) return false
-    if (this.asking) return false                                // spec L-017: one question at a time
+    if (this.asking || this.halfSaid) return false               // spec L-017: one question at a time
     const r = this.reporter
     if (r != null && (r.busy || r.box.length || r.notes.length)) return false
     return now - this.lastUserEnd >= this.dakQuietS

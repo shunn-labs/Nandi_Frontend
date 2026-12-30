@@ -91,6 +91,11 @@ export function parsePack(input) {
     models: {
       stt: str(m, 'stt', 'models.'),
       sttKeyterms: list(m, 'stt_keyterms', 'models.'),
+      /**
+       * v24 (spec L-028): the languages he speaks, his main one first; the transcriber chooses among these only ("Hi
+       * Nandi" was written as Turkish, "Hello" as Italian). An older pack: none, any language as before.
+       */
+      sttLanguages: listOr(m, 'stt_languages', 'models.'),
       tts: str(m, 'tts', 'models.'),
       ttsFallback: str(m, 'tts_fallback', 'models.'),
       judge: str(m, 'judge', 'models.'),
@@ -108,6 +113,8 @@ export function parsePack(input) {
     micRate: int(a, 'mic_rate', 'audio.'),
     voiceRate: int(a, 'voice_rate', 'audio.'),
     frameMs: int(a, 'frame_ms', 'audio.'),
+    /** v24 (spec L-028): the automatic volume (level.js); null in an older pack: the sound as the device sends it. */
+    level: levelOf(a),
     timing: {
       prerollMs: int(t, 'preroll_ms', 'timing.'),
       hangMs: int(t, 'hang_ms', 'timing.'),
@@ -137,6 +144,10 @@ export function parsePack(input) {
       mergeWaitS: dblOr(t, 'merge_wait_s', 'timing.', 0),
       /** v16 (spec L-019): the judge starts on a partial transcript unchanged this long; 0 = only on the final line (older packs). */
       earlyJudgeMs: intOr(t, 'early_judge_ms', 'timing.', 0),
+      /** v24 (spec L-028): how long a cut sentence ("open the camera on…") waits in quiet for its other half; 0 = not at all. */
+      joinWaitS: dblOr(t, 'join_wait_s', 'timing.', 0),
+      /** v24: "Say that once more, a bit closer?" at most this often, unless he said her name. */
+      closerEveryS: dblOr(t, 'closer_every_s', 'timing.', 20),
       pretendWorkS: dbl(t, 'pretend_work_s', 'timing.'),
       echoTailS: dbl(t, 'echo_tail_s', 'timing.'),
       keepDays: int(t, 'keep_days', 'timing.'),
@@ -170,6 +181,11 @@ export function parsePack(input) {
        */
       ackMaxWords: intOr(th, 'ack_max_words', 'thresholds.', Number.MAX_SAFE_INTEGER),
       ackRiskyMaxWords: intOr(th, 'ack_risky_max_words', 'thresholds.', Number.MAX_SAFE_INTEGER),
+      /**
+       * v24 (spec L-028): a line whose words the transcriber was less sure of than this (the mean of ln(probability))
+       * is not acted on, he is asked to say it again. An older pack: every line counts.
+       */
+      heardMin: dblOr(th, 'heard_min', 'thresholds.', -Infinity),
     },
     words: {
       name: new Set(list(w, 'name', 'words.')),
@@ -197,6 +213,9 @@ export function parsePack(input) {
       sleepFillers: listOr(w, 'sleep_fillers', 'words.'),
       /** v4: a command with one of these (sends, calls, deletes, pays, shuts down) is held, whatever the judge said. */
       risky: listOr(w, 'risky', 'words.'),
+      /** v24 (spec L-028): a line that ends in one of these is half a sentence (joiner.js); the second list only without a full stop. */
+      unfinishedLast: new Set(listOr(w, 'unfinished_last', 'words.')),
+      unfinishedOpen: new Set(listOr(w, 'unfinished_open', 'words.')),
     },
     /** Quick lines by key (presence, ok, go_on, …), each with one or more variants. */
     clips,
@@ -325,7 +344,7 @@ export function parsePack(input) {
      * confirmed within followS; Nandi says she takes only his commands at most every refuseEveryS; under
      * minSpeechS of speech is too short to tell. Null in an older pack (the conductor's defaults).
      */
-    voiceId: voiceIdOf(root),
+    voiceId: voiceIdOf(root, clips),
     /**
      * Pack v22 (spec L-025), the cards on his screen: the words that make a line worth asking the brain's client
      * control about, before Haiku decides (see screenLine.js). Null in an older pack: Live never asks.
@@ -401,14 +420,29 @@ function pcModeOf(b, clips) {
   }
 }
 
-function voiceIdOf(root) {
+function voiceIdOf(root, clips) {
   const v = root.voice_id
   if (v == null || typeof v !== 'object' || Array.isArray(v)) return null
+  if ('unsure_min' in v && !('closer' in clips)) throw new Error('conversation pack: missing clips.closer')
   return {
     followS: dbl(v, 'follow_s', 'voice_id.'),
     refuseEveryS: dbl(v, 'refuse_every_s', 'voice_id.'),
     minSpeechS: dbl(v, 'min_speech_s', 'voice_id.'),
+    /**
+     * v24 (spec L-028): from this score on a voice that was not recognised may still be his (the mark is 0.40): harmless
+     * things are done for it, when it spoke to Nandi. Unnamed, the judge must then be at least this sure it was for
+     * Nandi. Null in an older pack: such a line is dropped.
+     */
+    unsureMin: dblOr(v, 'unsure_min', 'voice_id.', null),
+    unsureConf: dblOr(v, 'unsure_conf', 'voice_id.', 1),
   }
+}
+
+function levelOf(a) {
+  const l = a.level
+  if (l == null || typeof l !== 'object' || Array.isArray(l)) return null
+  return { targetDb: dbl(l, 'target_db', 'audio.level.'), maxGainDb: dbl(l, 'max_gain_db', 'audio.level.'),
+    startDb: dbl(l, 'start_db', 'audio.level.') }
 }
 
 function screenOf(root) {

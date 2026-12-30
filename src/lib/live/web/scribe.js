@@ -257,11 +257,13 @@ export class ScribeSession {
 
 /**
  * The session factory the core's LiveEars (and LiveTestRun) takes: (multilang, onMessage) → session.
- * The URL is ScribeProtocol.buildUrl with the pack's model, key terms and mic rate.
+ * The URL is ScribeProtocol.buildUrl with the pack's model, key terms, languages and mic rate. A pack that names
+ * his languages (spec L-028) also gets each word's probability; multilang false (refused before): neither.
  */
 export function scribeFactory({ pack, tokens, WebSocket, setTimer, clearTimer, now }) {
   return (multilang, onMessage) => new ScribeSession({
-    url: ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, multilang, pack.micRate),
+    url: ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, multilang, pack.micRate,
+      multilang ? { languages: pack.models.sttLanguages, times: pack.models.sttLanguages.length > 0 } : {}),
     tokens, onMessage, micRate: pack.micRate, WebSocket, setTimer, clearTimer, now,
   })
 }

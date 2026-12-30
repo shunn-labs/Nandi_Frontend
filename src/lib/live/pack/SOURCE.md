@@ -149,6 +149,21 @@ Version history:
   the judge's answer), the line goes to the door once more (`judged`) instead of becoming a task. In the PC agent mode only
   a `named` word counts, because "close this window" is about the PC there. An older pack has no `screen`, and a brain that
   does not offer "screen" is never asked: both as before.
+- **23** (2026-12-29): a dictated plan's title and points are written in English, whatever language he spoke
+  (`brain.tidy_system`; spec L-026).
+- **24** (2026-12-30): hearing him from farther away (spec L-028).
+  - `audio.level` (`target_db` -26, `max_gain_db` 30, `start_db` -38): the automatic volume (`level.js`), before the speech
+    gate. `models.stt_languages` (`hi`, `en`, `bn`; the first is the main one): the transcriber no longer guesses among all
+    languages, and gives each word's certainty.
+  - `timing.join_wait_s` (1.6) with `unfinished_last` and `unfinished_open` (word lists): a line that ends in the middle of a
+    thought ("and", "then", "और", "फिर", a dash …) waits that long for the rest before it is judged; both halves are then one line.
+  - `voice_id.unsure_min` (0.3) and `unsure_conf` (0.7): a line too short to know the voice, or just under the voice check's
+    limit, is no longer dropped when it has her name or a conversation is open. `harmless` in both verdict schemas (with a
+    rule in both brain prompts): such a line may switch the lights, change what a screen shows, put her to sleep. For the
+    rest she asks once: `clips.closer` ("Say that once more, a bit closer?"), at most every `timing.closer_every_s` (20) s
+    unless he said her name.
+  - `thresholds.heard_min` (-1.1): a line whose words the transcriber was this unsure of counts as misheard; the same rule.
+  An older pack has none of these fields: everything as before.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.

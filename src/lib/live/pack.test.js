@@ -166,7 +166,7 @@ test('pack_v6_the_brainless_rule_only_applies_without_the_brain', () => {
 })
 
 test('pack_v8_voice_id_timings_and_the_refusal_lines', () => {
-  assert.deepEqual(pack.voiceId, { followS: 20, refuseEveryS: 60, minSpeechS: 1.0 })
+  assert.deepEqual(pack.voiceId, { followS: 20, refuseEveryS: 60, minSpeechS: 1.0, unsureMin: 0.3, unsureConf: 0.7 })
   const lines = pack.clips.not_owner
   assert.ok(lines.length >= 6 && lines.length <= 12, 'the refusal has 6 to 12 versions')
   assert.ok(lines.some(t => /[\u0900-\u097F]/.test(t)) && lines.some(t => /^[\x20-\x7E]+$/.test(t)), 'English and Hindi')
@@ -179,6 +179,40 @@ test('pack_v8_voice_id_timings_and_the_refusal_lines', () => {
   assert.equal(parsePack(old).voiceId, null, 'a pack before v8 has no voice ID section')
   old.voice_id = { follow_s: 20 }
   assert.throws(() => parsePack(old), /voice_id\.refuse_every_s/)
+})
+
+test('pack_v24_hearing_him_from_farther_away', () => {                     // spec L-028
+  assert.ok(pack.version >= 24)
+  assert.deepEqual(pack.models.sttLanguages, ['hi', 'en', 'bn'])
+  assert.deepEqual(pack.level, { targetDb: -26, maxGainDb: 30, startDb: -38 })
+  assert.deepEqual([pack.timing.joinWaitS, pack.timing.closerEveryS, pack.thresholds.heardMin], [1.6, 20, -1.1])
+  assert.ok(pack.words.unfinishedLast.has('and') && pack.words.unfinishedLast.has('और') && pack.words.unfinishedOpen.has('to'))
+  assert.ok(![...pack.words.unfinishedLast].some(w => pack.words.unfinishedOpen.has(w)), 'a word is in one list')
+  assert.ok(pack.clips.closer.length >= 6 && pack.clips.closer.some(t => /[\u0900-\u097F]/.test(t)))
+  for (const t of pack.clips.closer) assert.ok(!/nandi|नंदी/i.test(t), `never says the wake word: ${t}`)
+  for (const [system, schema] of [[pack.brain.system, pack.brain.verdictSchema], [pack.sleep.brainSystem, pack.sleep.brainVerdictSchema]]) {
+    assert.ok(system.includes('- harmless: true only when everything in "command" is one of these'))
+    assert.deepEqual(schema.properties.harmless, { type: 'boolean' })
+    assert.ok(schema.required.indexOf('harmless') === schema.required.indexOf('risk') + 1)
+    // every example with a risk has it, and what is risky is never harmless
+    const examples = system.split('\n').filter(l => l.startsWith('{"to":')).map(l => JSON.parse(l)).filter(o => 'risk' in o)
+    assert.ok(examples.length >= 15)
+    for (const o of examples) {
+      assert.equal(typeof o.harmless, 'boolean')
+      assert.ok(!(o.harmless && o.risk === 'high'))
+    }
+  }
+  assert.ok(!('harmless' in pack.judge.verdictSchema.properties), 'only the brain does things')
+
+  const old = JSON.parse(packText)
+  delete old.models.stt_languages; delete old.audio.level; delete old.timing.join_wait_s; delete old.timing.closer_every_s
+  delete old.thresholds.heard_min; delete old.words.unfinished_last; delete old.words.unfinished_open
+  delete old.voice_id.unsure_min; delete old.voice_id.unsure_conf; delete old.clips.closer
+  const p = parsePack(old)                                                 // a pack before v24: everything as it was
+  assert.deepEqual([p.models.sttLanguages, p.level, p.timing.joinWaitS, p.thresholds.heardMin, p.voiceId.unsureMin], [[], null, 0, -Infinity, null])
+  const broken = JSON.parse(packText)
+  delete broken.clips.closer
+  assert.throws(() => parsePack(broken), /clips\.closer/)
 })
 
 test('pack_v12_quicker_turns', () => {

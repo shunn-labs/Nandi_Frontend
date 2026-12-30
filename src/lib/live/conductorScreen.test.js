@@ -104,7 +104,7 @@ test('his voice: someone else never; too short to know is enough for the cards',
   assert.deepEqual([l.to, l.what], ['nandi', 'screen'])
   assert.equal(m.door.calls[0].speaker.verdict, 'short', 'the brain is told the truth')
   assert.deepEqual(m.sounds, ['ok'])
-  assert.equal((await m.hear('next song')).what, 'too short to know the voice', '"none": skipped as before')
+  assert.equal((await m.hear('next song')).what, 'none', '"none": the judge hears it, as a voice that is not surely his (L-028)')
   assert.equal(m.tl.tasks.length, 0)
 }))
 

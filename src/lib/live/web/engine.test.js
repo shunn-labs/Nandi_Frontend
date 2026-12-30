@@ -10,7 +10,7 @@ import { IDLE_PUMP_MS, LOCK_NAME, LiveEngine, MAX_BACKLOG, acquireLock, testKeys
 import { BRAIN_HTTP_URL, BRAIN_URL, LINE, engineRig } from './test/engineRig.js'
 import { FakeClaude, FakeLocks, FakeNet, FakeSpeaker, MemoryStorage, QUICK_ACTIONS_TEXT, frame, pack, settle } from './test/fakes.js'
 
-const SCRIBE_BASE = ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, true, pack.micRate)
+const SCRIBE_BASE = ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, true, pack.micRate, { languages: ['hi', 'en', 'bn'], times: true })
 const LIVE_ON = "Live is on (scribe_v3_live · eleven_v4_turbo · claude-haiku-5-5). Say “Nandi …”; commands go to Nandi's brain."
 
 test('a spoken command, as the panel sees it: heard, judged, "Okay sir", the brain, the result at your pause', async () => {

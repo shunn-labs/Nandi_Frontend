@@ -44,7 +44,7 @@ export const WATCHED = ['stt_sent_s', 'stt_sessions', 'llm_calls', 'tts_chars']
 export class Sleeper {
   constructor({
     conductor, gate, ears, asleepEars, voice, clips, store, meter, bus, feedAwake, reporter = null,
-    scheduler, signal, onError = (e) => console.error('[live] sleeper job failed:', e),
+    onReplay = null, scheduler, signal, onError = (e) => console.error('[live] sleeper job failed:', e),
     chime = kind => makeChime(kind), onFirstWake = null, wakeOutcomeS = 30.0,
     clock = () => Date.now() / 1000,
   }) {
@@ -59,6 +59,8 @@ export class Sleeper {
     this.bus = bus
     this.feedAwake = feedAwake
     this.reporter = reporter
+    /** The kept audio of a wake, all of it, just before it goes to Live frame by frame (spec L-028: the volume is set from it). */
+    this.onReplay = onReplay
     this.scheduler = scheduler
     this.signal = signal
     this.onError = onError
@@ -138,6 +140,7 @@ export class Sleeper {
   }
 
   replay(frames) {
+    if (this.onReplay != null && frames.length) this.onReplay(frames)
     for (const f of frames) this.feedAwake(f)
   }
 
