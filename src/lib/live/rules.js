@@ -16,6 +16,9 @@ import { codePoints, kept, pySplit } from './pyfmt.js'
 /** The sleep phrases that can only mean Nandi herself (the others, "shut down" or "quit", may be about a program). */
 const SLEEP_OR_REST = /(^| )(sleep|rest|so|sone|sojao|aaram|aram)( |$)|सो|आराम|स्लीप/
 
+/** A longer line that also speaks of "the last command" has something of its own to say. */
+const BACK_MAX_WORDS = 20
+
 /** Between two clauses of a line. */
 const CLAUSE = /[.,!?;:।॥—–-]+/
 
@@ -37,6 +40,11 @@ export class LiveRules {
     this.whomSets = { you: set('you'), youAlone: set('you_alone'), before: set('before'), after: set('after'), other: set('other'),
       not: set('not'), saying: set('saying'), said: set('said'), was: set('was'), small: set('small'), no: words.no ?? new Set(),
       else: (whom.else ?? []).map(x => LiveRules.norm(x)) }
+    const back = words.back ?? {}
+    const backSet = k => new Set((back[k] ?? []).map(x => LiveRules.norm(x)))
+    this.backSets = { which: backSet('which'), order: backSet('order'), line: backSet('line'), that: backSet('that'), do: backSet('do'),
+      no: backSet('no'), small: backSet('small'), past: backSet('past'), mine: backSet('mine'),
+      said: (back.said ?? []).map(x => LiveRules.norm(x)), about: (back.about ?? []).map(x => LiveRules.norm(x)) }
     this.sleepSingle = new Set(sleepFillers.filter(x => !LiveRules.norm(x).includes(' ')).map(x => LiveRules.norm(x)))
   }
 
@@ -201,6 +209,7 @@ export class LiveRules {
   /** One clause of it: nandi | not_nandi | '' (says nothing about whom) | null (it is about something else). */
   whomClause(ws) {
     const w = this.whomSets
+    const b = this.backSets
     while (ws.length > 1 && w.not.has(ws[0]) && w.no.has(ws[0])) ws = ws.slice(1)     // "नहीं मैं तुमसे …": a no, not a "not"
     if (ws.length && w.was.has(ws[0]) && !w.not.has(ws[0])) return null               // "was I talking to you?"
     const has = { you: false, alone: false, other: false, person: false, else: false, not: false, saying: false, said: false, was: false }
@@ -218,6 +227,7 @@ export class LiveRules {
       else if (w.said.has(x)) has.said = true
       else if (w.other.has(x)) has.other = true
       else if (w.small.has(x) || w.was.has(x) || w.before.has(x) || w.after.has(x)) continue
+      else if (b.which.has(x) || b.order.has(x) || b.line.has(x)) continue             // "the previous command was for you"
       else if (!has.person && (followed || (led && (rest[i - 1] !== 'to' || w.saying.has(rest[i - 2]))))) has.person = true    // a name, "my wife"; not "to close this"
       else return null
     }
@@ -230,6 +240,43 @@ export class LiveRules {
     if (has.not) return told ? 'nandi' : ''
     if (has.person || has.other) return has.saying || (has.other && has.was) ? 'not_nandi' : ''     // "I told Rahul" says it only beside "not you"
     return told ? 'not_nandi' : ''
+  }
+
+  /**
+   * Spec L-037: does this line point back to one he said before ("do the previous command", "that last sentence was for you",
+   * "जो मैंने बोला वो करो")? 'sure': it says nothing else, and that it is to be done; 'maybe': it says more, or something else about
+   * it ("what was the last line?", "the previous command, the one about the light", "वो balcony वाली बात"), so somebody has to
+   * read it; '' : no.
+   */
+  back(text) {
+    const b = this.backSets
+    const w = this.whomSets
+    const ws = this.withoutName(text)
+    const thing = x => b.order.has(x) || b.line.has(x)
+    const near = (from, to) => ws.slice(from, to).every(x => b.small.has(x) || b.that.has(x) || w.small.has(x))
+    const points = ws.some((x, i) => b.which.has(x) && ws.some((y, k) => thing(y) &&
+      ((k > i && k - i <= 3 && near(i + 1, k)) || (i > k && i - k <= 2 && near(k + 1, i)))))
+    const line = ` ${ws.join(' ')} `
+    const said = b.said.filter(p => line.includes(` ${p} `))
+    const order = ws.some(x => b.that.has(x)) && ws.some(x => b.order.has(x)) && ws.some(x => w.was.has(x) || x === 'is' || x === 'है' || x === 'hai')
+    if (ws.length > BACK_MAX_WORDS) return ''
+    if (!points && !said.length && !order) return this.hintsBack(ws, line) ? 'maybe' : ''
+    const rest = said.reduce((s, p) => s.replaceAll(` ${p} `, ' '), line).split(' ').filter(x => x !== '')
+    const known = x => b.which.has(x) || thing(x) || b.that.has(x) || b.do.has(x) || b.small.has(x) || w.small.has(x) ||
+      w.you.has(x) || w.youAlone.has(x) || w.before.has(x) || w.after.has(x) || w.said.has(x) || w.was.has(x)
+    const wanted = rest.some(x => b.do.has(x) || w.you.has(x) || w.youAlone.has(x)) || (order && !points) ||
+      rest.filter(thing).length > 1
+    return wanted && rest.every(known) && !ws.some(x => b.no.has(x) || w.not.has(x)) ? 'sure' : 'maybe'
+  }
+
+  /** Words that often go with pointing back: "the thing about …", "जो मैंने … बोला था", "वो … वाली बात", "that was for you, …". */
+  hintsBack(ws, line) {
+    const b = this.backSets
+    const w = this.whomSets
+    if (b.about.some(p => line.includes(` ${p} `))) return true
+    if (ws.some(x => b.past.has(x)) && ws.some(x => b.mine.has(x))) return true
+    const you = ws.some((x, i) => w.you.has(x) || (w.youAlone.has(x) && w.before.has(ws[i - 1])))
+    return you && ws.some(x => w.was.has(x) || w.said.has(x) || b.past.has(x))
   }
 
   isNotForYou(text) { return this.whom(text) === 'not_nandi' }

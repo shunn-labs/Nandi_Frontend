@@ -26,7 +26,7 @@
 // ═══════════════════════════════════════════════════════════
 
 import { cancelReason, errMessage, guard, isCancel, monotonicNow } from '../scheduler.js'
-import { Tidy, Verdict, judgeRequest, parseReportSay, reportRequest, tidyRequest } from '../types.js'
+import { Tidy, Verdict, findRequest, judgeRequest, parseFound, parseReportSay, reportRequest, tidyRequest } from '../types.js'
 
 export const TIMEOUT_MS = 15000
 export const MAX_RETRIES = 1
@@ -167,6 +167,23 @@ export class ClaudeJudge {
     }
     this.meter.llm(usageOf(m), 0)
     return Tidy.parse(textOf(m))
+  }
+
+  /** Which of the lines that were left out he means (spec L-037): their places in `lines`, [] = none; null when the call fails. */
+  async find(lines, words, signal) {
+    const req = findRequest(this.pack, lines, words)
+    if (req == null) return null
+    const t0 = this.now()
+    let m
+    try {
+      m = await this.call(messageParams(req), signal)
+    } catch (e) {
+      if (isCancel(e)) throw e
+      this.lastError = errorText(e)
+      return null
+    }
+    this.meter.llm(usageOf(m), (this.now() - t0) * 1000)
+    return parseFound(textOf(m), lines.length)
   }
 
   /** Brain mode: one spoken line for several finished tasks (or for "status?"); null when the call fails. */

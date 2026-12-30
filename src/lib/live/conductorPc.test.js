@@ -162,7 +162,7 @@ test('not for the PC: no sound, no words, no task on the screen; it can still be
   assert.equal(m.tl.tasks.length, 0)
   assert.equal(m.c.bus.history.filter(e => e.kind === 'task').length, 0)
   assert.equal(last(lines(m.c)).to, 'person')
-  assert.equal(m.c.lastIgnored.text, 'mummy is coming tomorrow')
+  assert.equal(m.c.skipped.last(60).rec.text, 'mummy is coming tomorrow')
 }))
 
 test('a refused card has its own sound; a question is answered at once in the brain\'s words', () => runTest(async (s) => {

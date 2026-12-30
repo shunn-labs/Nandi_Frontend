@@ -244,3 +244,30 @@ test('helpers: the first text block, usage with missing fields, error names', ()
   assert.deepEqual(messageParams({ model: 'm', maxTokens: 1, system: 's', user: 'u', schema: {}, effort: 'low', thinking: 'disabled' }).messages,
     [{ role: 'user', content: 'u' }])
 })
+
+test('find: which of the lines that were left out he means (spec L-037)', async () => {
+  const lines = [{ text: 'turn on the lamp', ago: 1200, other: false }, { text: 'news at nine', ago: 62, other: true }, { text: 'show me the camera', ago: 3, other: false }]
+  const HE = 'Nandi, do what I said about the lamp'
+  const answers = ['{"about":"the lamp","asks":[1,3],"lines":[1]}', '{"lines":[3,1,1,7,0]}', '{"lines":[]}', '{"line":1}', 'no', '{"lines":["1"]}']
+  const wants = [[0], [0, 2], [], null, null, []]
+  const fake = new FakeClaude(() => message(answers[fake.calls.length - 1]))
+  const m = meter()
+  const judge = new ClaudeJudge({ apiKey: 'unused', pack, meter: m, client: fake })
+  for (const want of wants) assert.deepEqual(await judge.find(lines, HE, new AbortController().signal), want)
+  assert.equal(m.calls.length, wants.length)
+  const { params } = fake.calls[0]
+  assert.deepEqual([params.system[0].text, params.max_tokens, params.output_config.format.schema],
+    [pack.judge.find.system, pack.judge.find.maxTokens, pack.judge.find.schema])
+  assert.equal(params.messages[0].content, 'Lines that were left out:\n1. [20 min ago] "turn on the lamp"\n' +
+    '2. [62 s ago, maybe not his voice] "news at nine"\n3. [just now] "show me the camera"\n\nHe says now: "Nandi, do what I said about the lamp"')
+
+  const down = new ClaudeJudge({ apiKey: 'unused', pack, meter: m, client: new FakeClaude(() => { throw new Error('503') }) })
+  assert.equal(await down.find(lines, HE, new AbortController().signal), null)
+  const old = { ...pack, judge: { ...pack.judge, find: null } }
+  assert.equal(await new ClaudeJudge({ apiKey: 'unused', pack: old, meter: m, client: fake }).find(lines, HE, new AbortController().signal), null)
+  assert.equal(fake.calls.length, wants.length, 'an older pack asks nobody')
+  const ctl = new AbortController()
+  const gone = new ClaudeJudge({ apiKey: 'unused', pack, meter: m, client: new FakeClaude(() => new Promise(() => {})) }).find(lines, HE, ctl.signal)
+  ctl.abort(new CancelledError('not needed'))
+  await assert.rejects(gone, CancelledError)
+})

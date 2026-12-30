@@ -147,6 +147,7 @@ import { Queue } from './queue.js'
 import { LiveRules, Similarity } from './rules.js'
 import { CancelledError, childController, errMessage, guard, isCancel, launch, monotonicNow, throwIfCancelled } from './scheduler.js'
 import { ScreenLine } from './screenLine.js'
+import { NOTHING_DONE, SkippedLines, otherVoice } from './skipped.js'
 import { HeardLine, JudgeContext, Verdict, liveData } from './types.js'
 
 export const LiveMode = Object.freeze({ IDLE: 'idle', TALKING: 'talking', DICTATION: 'dictation', BUSY: 'busy' })
@@ -187,8 +188,15 @@ const AGAIN_LIKE = 60
 /** spec L-035: he can say whom a line was for this long after it; the same words again, by name, this soon say it too. */
 const WHOM_S = 60
 const REPEAT_S = 30
-/** A line dropped for its voice is worth doing after all ("I was talking to you") from this many words. */
-const MISSED_WORDS = 3
+/** spec L-037: so long may the small AI take to find the line he means; else his words go the ordinary way. */
+const FIND_S = 2
+/** More lines than this at once means that it could not tell which. */
+const FIND_MANY = 3
+/** A line for Nandi that the judge had no work and no answer for goes to the brain from this many words, when it was this sure. */
+const PASS_WORDS = 3
+const PASS_CONF = 0.7
+/** "Okay, that one: …" names a command of up to this many words. */
+const BACK_SAY_WORDS = 14
 /** A line slower than this from the transcriber notes how busy the server was. */
 const SLOW_STT_MS = 3000
 
@@ -216,6 +224,11 @@ export class PendingSave {
     this.raw = raw
     this.deadline = deadline
   }
+}
+
+/** The lines he means, as one line for the judge: he may have given two commands, or one in two pieces. */
+function saidBefore(entries) {
+  return entries.map((x, i) => (i < entries.length - 1 ? sentence(x.rec.text.trim()) : x.rec.text.trim())).join(' ')
 }
 
 /** The task a card waits on (spec L-021): its request id as the page passes it, or '' (an older brain, no card). */
@@ -282,9 +295,13 @@ export class Conductor {
     this.cmdText = ''
     // corrections
     this.lastActed = null
-    this.lastIgnored = null
     /** The record of a line → when it was heard. */
     this.heardAt = new WeakMap()
+    /** What she heard and did nothing with (spec L-037), the lines of the last half hour from the day log included. */
+    this.skipped = new SkippedLines({ clock, pointsBack: t => this.rules.back(t) === 'sure' || this.rules.whom(t) !== '' })
+    this.skipped.restore(store.linesSince(this.wallMs() - this.skipped.keepS * 1000), this.wallMs())
+    /** Off (LIVE_SKIPPED=off): only the last left-out line, for a minute, as before. */
+    this.findsSkipped = pack.judge.find != null
     /** Sentences he corrected (spec L-035, learned.js); null = nothing is learned. */
     this.learned = learned
     /** When the last command was taken (only the first of a burst gets an ack, spec L-006). */
@@ -606,20 +623,61 @@ export class Conductor {
     return whom === 'nandi' || this.lately(this.lastActed, WHOM_S) || (this.sinceNandi(now) ?? Infinity) <= WHOM_S ? whom : ''
   }
 
-  /** "I was talking to you": the line that was left out, to be done after all; null when there is none lately. */
-  takeMissed(how) {
-    const missed = this.lastIgnored
-    if (!this.lately(missed, WHOM_S)) return null
-    this.lastIgnored = null
-    this.corrects(missed, 'nandi', how)
-    return missed
+  /** These lines that were left out are for Nandi after all: they are being done, or were said again. */
+  tookSkipped(entries, how) {
+    this.skipped.take(entries)
+    for (const x of entries) this.corrects(x.rec, 'nandi', how)
   }
 
   /** The words of a line that was just left out, said again with her name: that one was for Nandi too. */
   noteRepeat(text) {
-    const missed = this.lastIgnored
-    if (!this.lately(missed, REPEAT_S) || this.rules.wordCount(missed.text) < 2) return
-    if (alike(this.rules.withoutName(missed.text).join(' '), this.rules.withoutName(text).join(' ')) >= AGAIN_SAME) this.takeMissed('repeat')
+    const missed = this.skipped.last(REPEAT_S)
+    if (missed == null) return
+    const like = alike(this.rules.withoutName(missed.rec.text).join(' '), this.rules.withoutName(text).join(' '))
+    if (like >= AGAIN_SAME) this.tookSkipped([missed], 'repeat')
+  }
+
+  // ── the line he means (spec L-037) ──────────────────────────────────
+  /**
+   * Does he point back to a line she left out: 'sure' | 'maybe' | '' (LiveRules.back; "I was talking to you" counts as
+   * sure)? Without her name only in an open conversation, like every such word of his; and only while there is one.
+   */
+  pointsBack(text, named, whom) {
+    if (!(named || this.mode === LiveMode.TALKING) || !this.skipped.list().length) return ''
+    if (whom === 'nandi') return 'sure'
+    return this.findsSkipped ? this.rules.back(text) : ''
+  }
+
+  /**
+   * The left-out lines he means, as entries of `skipped` ([] = none). "I was talking to you" within a minute is the last one.
+   * Otherwise the only one there is, when he is sure to mean one; else a small AI call reads the list. Can that not be asked:
+   * the newest of the last minute, when he is sure to mean one.
+   */
+  async findSkipped(text, sure, plain, signal) {
+    const lately = this.skipped.last(WHOM_S)
+    if ((plain || !this.findsSkipped) && lately != null) return [lately]
+    if (!this.findsSkipped) return []
+    const list = this.skipped.list()
+    if (sure && list.length === 1 && lately != null) return list
+    const now = this.clock()
+    const lines = list.map(x => ({ text: cpTake(x.rec.text, 300), ago: now - x.at, other: otherVoice(x.rec) }))
+    const ctl = childController(signal)
+    let found = null
+    this.thinking++                                              // no report starts meanwhile
+    this.warmVoice()
+    try {
+      found = await Promise.race([this.judge.find(lines, text, ctl.signal), this.sleep(FIND_S, ctl.signal).then(() => null)])
+    } catch (e) {
+      if (signal.aborted) throw e
+    } finally {
+      this.thinking--
+      ctl.controller.abort(new CancelledError('not needed'))
+      ctl.dispose()
+    }
+    this.meter.add('looked_back')
+    if (found == null) return sure && lately != null ? [lately] : []
+    if (found.length > FIND_MANY) return []                      // it could not tell
+    return found.map(i => list[i])
   }
 
   /** "That wasn't for you": the last line was not; what it began is stopped, and Nandi no longer takes part. */
@@ -834,7 +892,6 @@ export class Conductor {
           if (!unsure) {
             this.others++
             this.meter.add('voice_skipped')
-            if (near && this.rules.wordCount(text) >= MISSED_WORDS) this.lastIgnored = rec      // it may have been his: L-035
             return this.done(rec, 'skip', who === 'other' ? "not the owner's voice" : 'too short to know the voice', 'voice id')
           }
           rec.unsure = true
@@ -900,9 +957,15 @@ export class Conductor {
 
     let judgedText = text
     let forced = replaced
-    const missed = !forced && whom === 'nandi' ? this.takeMissed('voice') : null
-    if (missed != null) {
-      judgedText = missed.text
+    /** spec L-037: the lines left out before that he wants done now. */
+    let missed = []
+    const back = forced ? '' : this.pointsBack(text, named, whom)
+    if (back !== '') {
+      missed = await this.findSkipped(text, back === 'sure', whom === 'nandi' && this.rules.back(text) === '', signal)
+      if (this.asleep) return this.done(rec, 'skip', 'asleep before the answer came', 'rule')
+    }
+    if (missed.length) {
+      judgedText = saidBefore(missed)
       forced = true
     }
 
@@ -937,9 +1000,7 @@ export class Conductor {
     }
 
     if (!named && !forced && this.whose(text) === 'not_nandi') { // spec L-035: he said so the last time
-      this.done(rec, 'person', 'not for Nandi: he said so before', 'learned')
-      this.lastIgnored = rec
-      return undefined
+      return this.done(rec, 'person', 'not for Nandi: he said so before', 'learned')
     }
 
     // spec L-015: a line that goes on from a command still waiting for it is judged together with it
@@ -947,18 +1008,19 @@ export class Conductor {
     if (joined != null) judgedText = `${joined.text} ${text}`
     const namedJ = this.byName(text, named, joined)
 
-    this.thinking++
-    let v
-    try {
-      const early = this.takeEarly(judgedText, namedJ)           // the call started early on these same words
-      if (early == null) this.warmVoice()
-      v = await guard(early ?? this.judge.judge(this.judgeContext(judgedText, namedJ, now), signal), signal)
-    } finally {
-      this.thinking--
-      this.dropEarly()
-    }
-    this.meter.add('judged')
+    let v = await this.askJudge(judgedText, namedJ, now, signal)
     if (this.asleep) return this.done(rec, 'skip', 'asleep before the answer came', 'rule')   // put to sleep while Haiku was thinking
+    // spec L-037: "no, that one was meant for you": the judge sees a correction, but not of what
+    if (back === '' && !forced && joined == null && v != null && v.kind === 'correction' && !v.command && !v.commands.length &&
+      this.findsSkipped && this.skipped.list().length && this.directed(v, named, now, unsure)) {
+      missed = await this.findSkipped(text, false, false, signal)
+      if (missed.length) {
+        judgedText = saidBefore(missed)
+        forced = true
+        v = await this.askJudge(judgedText, namedJ, now, signal)
+      }
+      if (this.asleep) return this.done(rec, 'skip', 'asleep before the answer came', 'rule')
+    }
     if (joined != null && this.parked !== joined) {               // "ruko" dropped it while this line was judged
       return this.done(rec, 'skip', 'its command was stopped meanwhile', 'rule')
     }
@@ -975,7 +1037,7 @@ export class Conductor {
       }
     }
     // the card is gone for these words, or he has said that they are for Nandi (spec L-035): they do run, whatever Haiku thinks
-    const his = missed != null || (joined == null && this.whose(text) === 'nandi')
+    const his = missed.length > 0 || (joined == null && this.whose(text) === 'nandi')
     if ((replaced || his) && (v == null || v.kind === 'none' || !this.directed(v, true, now))) {
       v = new Verdict('nandi', 'quick_command', 1, '', judgedText, line.lang === 'en' ? 'en' : 'hi', v?.ms ?? 0, v?.tokens ?? {})
     }
@@ -996,9 +1058,7 @@ export class Conductor {
         this.bus.emit('notice', { text: "Looks like a phone call: I'll need my name for a while. " +
           'Say "Nandi, I\'m on a call" to make me quiet.' })
       }
-      this.done(rec, v.to, v.kind, 'judge')
-      this.lastIgnored = rec
-      return
+      return this.done(rec, v.to, v.kind, 'judge')
     }
     // spec L-025: the brain knows what to do with the cards (with more commands in the line, each goes its own way: L-029)
     if (v.screen && this.tasks != null && this.tasks.canScreen && !v.commands.length) {
@@ -1008,16 +1068,52 @@ export class Conductor {
         return this.actRest(v, judgedText, rec, line, [], 'screen', 'door')
       }
     }
+    if (this.nothingFor(v)) {                                    // spec L-037: a line for her never just vanishes
+      if (!this.passOn(v, judgedText, named || forced)) {
+        this.openTalk()
+        return this.done(rec, 'nandi', NOTHING_DONE, 'judge')
+      }
+      v = new Verdict('nandi', v.kind === 'question' ? 'question' : 'quick_command', v.confidence, '', judgedText, v.lang, v.ms, v.tokens,
+        this.rules.isRisky(judgedText) ? 'high' : v.risk)
+    }
     // spec L-028: not surely his voice, or hardly readable: harmless things are done, for the rest he says it once more
     const garbled = !forced && joined == null && line.sure != null && line.sure < this.th.heardMin
     if ((unsure || garbled) && !this.harmless(v)) {
       if (garbled) rec.garbled = true
       return this.askCloser(rec, line, namedJ || forced)
     }
-    if (named && !forced) this.noteRepeat(judgedText)
+    if (missed.length) {
+      this.tookSkipped(missed, 'voice')
+      rec.back = missed.map(x => x.rec.id)
+    } else if (named && !forced) this.noteRepeat(judgedText)
+    this.skipped.settled(judgedText)                             // the same words left out before are done with this
     this.unsureLine = null
     this.meter.add('acted')
     await this.act(v, judgedText, rec, line, namedJ || forced || this.mode === LiveMode.TALKING)
+  }
+
+  /** One call to the judge about these words (the one started early on them, when there is one). */
+  async askJudge(text, named, now, signal) {
+    this.thinking++
+    try {
+      const early = this.takeEarly(text, named)
+      if (early == null) this.warmVoice()
+      return await guard(early ?? this.judge.judge(this.judgeContext(text, named, now), signal), signal)
+    } finally {
+      this.thinking--
+      this.dropEarly()
+      this.meter.add('judged')
+    }
+  }
+
+  /** The judge took a line for Nandi and gave neither work nor an answer for it (spec L-037). */
+  nothingFor(v) {
+    return this.tasks != null && TASK_KINDS.has(v.kind) && !v.command && !v.more.length && !v.screen && isBlank(v.say)
+  }
+
+  /** … and it is worth the brain's time: whole enough to be understood, and surely enough for her. */
+  passOn(v, text, named) {
+    return (named || v.confidence >= PASS_CONF) && this.rules.wordCount(text) >= PASS_WORDS && !/[-–—…,]\s*$/.test(text)
   }
 
   /** How a line was heard (spec L-028), for its record: loudness as the mic gave it, what was added, how readable it was. */
@@ -1083,7 +1179,7 @@ export class Conductor {
     if (this.rules.isPresence(text) || this.rules.isBusyOn(text)) return false
     if (this.mode === LiveMode.BUSY && (!named || this.rules.isBusyOff(text))) return false
     const whom = this.saysWhom(text, named, now)
-    if (whom === 'not_nandi' || (whom === 'nandi' && this.lastIgnored != null)) return false
+    if (whom === 'not_nandi' || this.pointsBack(text, named, whom) === 'sure') return false
     if (this.doorAnswerable(text, now, line) && !(this.cardLine(line) && this.rules.wordCount(text) > DOOR_ALONE_WORDS)) return false
     if (!named && (this.rules.isFiller(text) || (this.mode === LiveMode.IDLE && this.rules.wordCount(text) < 2))) return false
     return true
@@ -1338,7 +1434,6 @@ export class Conductor {
     const now = this.clock()
     this.unsureLine = { text: line.text, audio: line.audio ?? null, at: now }
     if (!named && now - this.closerAt < this.t.closerEveryS) {
-      this.lastIgnored = rec
       return this.done(rec, 'skip', 'not sure enough to act (asked lately)', 'voice id')
     }
     this.lastActed = rec
@@ -1580,10 +1675,11 @@ export class Conductor {
     this.lastCommandAt = now
     if (!given.length) return given
     const long = this.rules.wordCount(v.say || '') > (risky ? this.th.ackRiskyMaxWords : this.th.ackMaxWords)
-    const say = long ? '' : v.say || ''
+    const back = rec.back != null                                // spec L-037: she says which line she is doing now
+    const say = back ? this.backSay(given, risky && !long ? v.say : '') : long ? '' : v.say || ''
     const repeated = !risky && !!say && this.saidLately(say)
     const answered = !risky && (next === 'pc' || (next === 'sleep' && quickOnes))
-    const ack = !noAck && !answered && !this.userTalking && (risky ? !!v.say : (!burst && !repeated))
+    const ack = !noAck && !this.userTalking && (back || (!answered && (risky ? !!v.say : (!burst && !repeated))))
     if (!ack && (v.say || !risky)) {
       rec.ack = `skipped: ${noAck || (answered ? 'answered next' : this.userTalking ? 'talking' : burst ? 'burst' : 'repeat')}`
     }
@@ -1597,6 +1693,13 @@ export class Conductor {
       if (!say) rec.ack = long ? 'clip: too long' : 'clip'
     }
     return given
+  }
+
+  /** "Okay, that one: turn on the lab light." ('' = too long to say; own: the judge's words for something risky). */
+  backSay(tasks, own) {
+    if (own) return own
+    const what = tasks.map(t => t.text.trim().replace(/[\s.!।]+$/u, '')).join(', and ')
+    return this.rules.wordCount(what) <= BACK_SAY_WORDS ? sentence(`Okay, that one: ${what.charAt(0).toLowerCase()}${what.slice(1)}`) : ''
   }
 
   /** The ack, or a saved short line ('' = no words); not said when he is talking again by then (spec L-023). */
@@ -1839,7 +1942,6 @@ export class Conductor {
       const forPc = outcome !== 'ignored'
       this.done(rec, forPc ? 'nandi' : 'person', forPc ? `pc agent: ${outcome}` : 'not for the PC', 'pc agent')
       if (forPc) this.lastActed = rec
-      else this.lastIgnored = rec
     }
     // spec L-029: he also, or only, told Nandi to sleep or ended the mode
     if (task.then === 'off') this.endPc('asked')
@@ -2434,6 +2536,7 @@ export class Conductor {
     rec.to = to
     rec.what = what
     rec.source = source
+    this.skipped.add(rec, this.heardAt.get(rec))                 // spec L-037: when nothing comes of it
     this.counts[to] = (this.counts[to] ?? 0) + 1
     this.meter.decided(rec.id, to)
     this.remember({ t: this.clock(), who: 'heard', label: to, text: rec.text })

@@ -389,3 +389,29 @@ test('small talk goes into Nandi\'s conversation as a note when the brain takes 
   assert.deepEqual(notes[0].lines, [{ who: 'owner', text: chat, lang: 'hi' }, { who: 'nandi', text: 'बढ़िया! तुम बताओ?', lang: 'hi' }])
   assert.deepEqual(r.errors, [])
 })
+
+test('the line she left out is kept through a new session, and found again (spec L-037)', async () => {
+  const cam = 'show me the front camera'
+  const lamp = 'turn on the lamp near the window'
+  const start = async (opts) => {
+    const r = await awake(opts)
+    r.asked = []
+    r.finds = (text) => { r.asked.push(text); return [1] }
+    return r
+  }
+  const old = await start()
+  old.verdicts.set(lamp, { to: 'person', kind: 'none', confidence: 0.6, say: '', command: '', lang: 'en' })
+  await old.say(lamp)
+  await old.say(cam)
+  assert.equal(old.state.tasks.length, 0)
+
+  for (const [skipped, asked, tasks] of [[false, 0, []], [undefined, 1, ['Turn on the lamp near the window']]]) {
+    const r = await start({ storage: old.storage, skipped, t: old.t + 120 })
+    r.verdicts.set(lamp, { to: 'nandi', kind: 'quick_command', confidence: 0.9, say: '', command: 'Turn on the lamp near the window', lang: 'en' })
+    await r.say('Nandi, that earlier command about the lamp, do that')
+    assert.equal(r.asked.length, asked)
+    assert.deepEqual(r.state.tasks.map(t => t.text), tasks)
+    if (asked) assert.match(r.asked[0], new RegExp(`^Lines that were left out:\\n1\\. \\[.*\\] "${lamp}"\\n2\\. \\[.*\\] "${cam}"\\n\\nHe says now: "Nandi, that earlier`))
+    assert.deepEqual(r.errors, [])
+  }
+})

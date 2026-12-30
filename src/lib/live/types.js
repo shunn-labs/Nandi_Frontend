@@ -354,6 +354,29 @@ export function tidyRequest(pack, lines) {
   return request(pack, pack.judge.tidySystem, user, pack.judge.tidySchema, pack.judge.tidyMaxTokens)
 }
 
+/** How long ago, as the finder reads it: "just now", "40 s ago", "12 min ago". */
+function agoText(s) {
+  return s < 10 ? 'just now' : s < 90 ? `${Math.round(s)} s ago` : `${Math.round(s / 60)} min ago`
+}
+
+/**
+ * Which of the lines Nandi left out does he mean (spec L-037)? lines: [{ text, ago (seconds), other (perhaps not his voice) }],
+ * oldest first; words: what he says now. null with a pack that has no such instructions.
+ */
+export function findRequest(pack, lines, words) {
+  const f = pack.judge.find
+  if (f == null) return null
+  const list = lines.map((x, i) => `${i + 1}. [${agoText(x.ago)}${x.other ? ', maybe not his voice' : ''}] "${x.text}"`)
+  return request(pack, f.system, `Lines that were left out:\n${list.join('\n')}\n\nHe says now: "${words}"`, f.schema, f.maxTokens)
+}
+
+/** The finder's answer → the lines' places in the list (0 = the first), each once, in their order; null when it is unreadable. */
+export function parseFound(text, count) {
+  const d = jsonObj(text)
+  if (d == null || !Array.isArray(d.lines)) return null
+  return [...new Set(d.lines.filter(n => Number.isInteger(n) && n >= 1 && n <= count).map(n => n - 1))].sort((a, b) => a - b)
+}
+
 /**
  * The report's facts as the agent sends them: json.dumps(facts, ensure_ascii=False, indent=1).
  * JSON.stringify(…, null, 1) gives the same text because the facts hold only strings, booleans

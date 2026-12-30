@@ -163,6 +163,12 @@ export class LiveStore {
     return this.records('logs', localDay(this.now())).filter(r => r.type === 'line').slice(-n)
   }
 
+  /** The day log's records (lines and marks) of the days since `ms` (wall time), oldest first. */
+  linesSince(ms) {
+    const from = localDay(new Date(ms))
+    return [...this.days.logs.keys()].filter(day => day >= from).sort().flatMap(day => this.records('logs', day))
+  }
+
   /** [decided, marked]: line id → who it was judged for, line id → your last mark (today, as Maps). */
   todayMarks() {
     const decided = new Map()
