@@ -23,6 +23,7 @@ test('what happens then', () => {
   assert.equal(thenText(COPY), 'Then, after your yes: shut down the PC')
   assert.equal(thenText({ ...COPY, asks: false }), 'Then, without asking: shut down the PC')
   assert.equal(thenText(LATER), 'Then you are told')
+  assert.equal(thenText({ ...LATER, tell: 'Send the invoice.' }), 'Then you hear: Send the invoice.')
 })
 
 test('a job without steps does not break the page', () => {
