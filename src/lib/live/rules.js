@@ -278,15 +278,19 @@ export class LiveRules {
     return rest.split(' ').filter(x => x !== '' && !beside.has(x) && !this.w.fillers.has(x) && !this.w.yes.has(x) && !this.w.no.has(x))
   }
 
-  /** 0..1: how much of what was heard is something Nandi itself said. */
+  /** spec L-039: her words must be at least this part of the line's length: her "Okay." inside his "Okay, open my mail" is no echo. */
+  static ECHO_COVERS = 0.6
+
+  /** 0..1: how much of what was heard is something Nandi itself said (one thing, or all of it in a row). */
   echoScore(heard, spoken) {
     const h = LiveRules.norm(heard)
     if (h === '' || spoken.length === 0) return 0
     const hw = h.split(' ')
+    const said = spoken.map(s => LiveRules.norm(s)).filter(s => s !== '')
+    if (said.length > 1) said.push(said.join(' '))
     let best = 0
-    for (const s of spoken) {
-      const sn = LiveRules.norm(s)
-      if (sn === '') continue
+    for (const sn of said) {
+      if (hw.length > 1 && sn.length < LiveRules.ECHO_COVERS * h.length) continue
       const score = hw.length === 1 ? (sn.split(' ').includes(hw[0]) ? 1 : 0)
         : Similarity.partialRatio(h, sn) / 100
       best = Math.max(best, score)
