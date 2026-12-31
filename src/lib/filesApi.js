@@ -263,6 +263,18 @@ export async function taskRuns(id, limit = 10) {
   return Array.isArray(data?.runs) ? data.runs : []
 }
 
+// ── Chaukidar (Brain: manager/chaukidar/, api/chaukidar.py) ──────────────
+
+/** What he waits for: { on, jobs: [{ number, title, state, step, steps, ends_at, story, … }], ended }. Not on: this brain has none. */
+export async function chaukidarJobs() {
+  const data = await request('/api/chaukidar')
+  const rows = (name) => (Array.isArray(data?.[name]) ? data[name] : [])
+  return { on: data?.on === true, jobs: rows('jobs'), ended: rows('ended') }
+}
+
+/** → { text }: what came of it, for him. */
+export const cancelChaukidar = (number) => request(`/api/chaukidar/${number}/cancel`, { method: 'POST' })
+
 // ── Routines (Brain: manager/routines.py, api/routines.py) ───────────────
 // A routine is a procedure the user taught Nandi once and now triggers by
 // saying it ("pack up", "activate working mode"). The scheduler decides *when*

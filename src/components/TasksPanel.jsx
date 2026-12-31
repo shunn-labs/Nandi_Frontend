@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { listTasks, taskAction, taskRuns } from '../lib/filesApi.js'
 import { actionText, scheduleText, waitingText, whenText } from '../lib/taskText.js'
+import ChaukidarJobs from './ChaukidarJobs.jsx'
 
 /**
  * What Nandi has been asked to do later: reminders, repeating jobs and
  * tasks that wait for an event. Each row says when it runs (or what it is
  * waiting for), what it will do, and where the result goes; it can be paused,
- * resumed, run now or cancelled, and its past runs opened.
+ * resumed, run now or cancelled, and its past runs opened. Above them: what
+ * Chaukidar waits for (ChaukidarJobs.jsx).
  *
  * active   the tab is visible: (re)load then.
  * version  bumped by the brain's `tasks_changed` frames, so the list follows
@@ -19,9 +21,11 @@ export default function TasksPanel({ active, version }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [open, setOpen] = useState(null)          // task whose runs are shown
+  const [loads, setLoads] = useState(0)           // Chaukidar's list is loaded along with this one
   const [, setTick] = useState(0)                 // re-render so "in 5 min" stays true
 
   const load = useCallback(async () => {
+    setLoads(n => n + 1)
     setLoading(true)
     setError('')
     try {
@@ -73,6 +77,7 @@ export default function TasksPanel({ active, version }) {
       </div>
       {error && <div className="cams__error">{error}</div>}
       {notice && <div className="files__notice">{notice}</div>}
+      <ChaukidarJobs loads={loads} finished={finished} onSay={setNotice} />
       {!error && !loading && tasks.length === 0 && (
         <div className="console__empty">
           No tasks yet. Ask Nandi, e.g. “remind me in 10 minutes to call Ravi” or

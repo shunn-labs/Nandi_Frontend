@@ -1802,6 +1802,8 @@ kbd {
 .tasks__row--dim { opacity: 0.6; }
 .tasks__runs { list-style: none; margin: 4px 0 10px; padding: 0 0 0 4px; }
 .tasks__runs li { padding: 4px 0; border-bottom: 1px solid var(--border); }
+.chaukidar { margin-bottom: 14px; }
+.chaukidar__head { margin-bottom: 4px; color: var(--text-secondary); }
 .tasks__output { white-space: pre-wrap; color: var(--text-secondary); max-height: 120px; overflow: auto; margin-top: 2px; }
 
 /* ── Routines (console tab): writing one by hand ──
