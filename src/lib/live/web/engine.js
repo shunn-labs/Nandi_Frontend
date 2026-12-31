@@ -134,6 +134,8 @@ export class LiveEngine {
    *             spec L-029: idleSleepMin: the quiet minutes after which Nandi sleeps by herself, instead of the pack's; 0 = never
    *             spec L-037: skipped: false = of the lines she left out only the last one counts, for a minute
    *             spec L-031: words: false = without his word list (the pack's own key words, nothing put right)
+   *             spec L-040, where one server runs all his devices: mayWake(wake) → may she wake here; others() → the
+   *             engines of his other devices; elsewhere() → the one he is talking with now, or null. A page has none of them
    * storage     localStorage (keys, meter, day logs, task records), or a fake
    * brain       { getToken, url, httpUrl?, clientId, deviceName, recentChat? } – commands go to Nandi's brain; null =
    *             the test build's pretend commands (the lab). recentChat(n) → [{ who: owner|nandi, text }]:
@@ -176,6 +178,7 @@ export class LiveEngine {
     this.lastToken = undefined
     this.doorWas = false              // the voice door, as the screen was last told (spec L-013)
     this.offBus = this.bus.subscribe((ev) => {
+      if (ev.kind === 'answer') this.elsewhere()?.send(ev)          // spec L-040: on the screen he is at, too
       if (ev.kind === 'sleep' && this.link) {                     // the kept brain connection: awake only
         if (ev.asleep) this.link.keep(false)
         else {
@@ -194,6 +197,7 @@ export class LiveEngine {
       onEnded: t => this.timed(t), onError,
       onPc: (t, outcome, line) => { if (this.session && this.session.conductor) this.session.conductor.pcOutcome(t, outcome, line) },
       onScreen: (t) => { if (this.session && this.session.conductor) this.session.conductor.screenDone(t.answer, t.screen) },
+      others: () => (deps.others ? deps.others().map(e => e.taskList) : []),
     })
     this.reporter = new Reporter({
       voice: () => (this.session ? this.session.voice : null), judge: () => (this.session ? this.session.judge : null),
@@ -368,7 +372,7 @@ export class LiveEngine {
       // finds the room again in the kept 2 s; and "hey Nandi" in them sets the volume before the first sentence (L-028)
       const gate = s.level ? { reset: () => s.gate.reset() } : s.gate
       s.sleeper = new Sleeper({ conductor: s.conductor, gate, ears: s.ears, asleepEars: s.asleepEars,
-        onReplay: s.level ? frames => s.level.prime(frames) : null,
+        onReplay: s.level ? frames => s.level.prime(frames) : null, mayWake: deps.mayWake ?? null,
         voice: this.sleeperVoice(s), clips: key => s.clips.pick(key), store: this.store, meter: this.meter, bus: this.bus,
         feedAwake: f => this.feedAwake(s, f), reporter: this.reporter, scheduler: sched, signal: sig, onError: this.onError,
         chime: kind => s.chimes[kind], onFirstWake: g => this.firstWake(s, g), wakeOutcomeS: pack.timing.wakeOutcomeS, clock })
@@ -479,6 +483,7 @@ export class LiveEngine {
   async wake(reason = 'tap') {
     const s = this.session
     if (!s || !s.sleeper) return false
+    if (s.sleeper.deciding) await s.sleeper.deciding             // spec L-040: his "hey Nandi" is being weighed
     const w = s.sleeper.wakeNow(reason)
     if (!w) return false
     return s.sleeper.wake(w)
@@ -509,6 +514,11 @@ export class LiveEngine {
   get asleep() {
     const s = this.session
     return !!(s && s.sleeper && s.sleeper.asleep)
+  }
+
+  /** The engine he is talking with now, when she sleeps here (spec L-040); null: no other, or a call goes on here. */
+  elsewhere() {
+    return this.deps.elsewhere && this.asleep && this.inCall === '' ? this.deps.elsewhere() : null
   }
 
   /** Live off: everything that hears, speaks or costs stops; tasks already given still finish. */
@@ -687,6 +697,8 @@ export class LiveEngine {
   tick(s) {
     s.n++
     if (this.link) this.link.tick()
+    const there = this.elsewhere()                   // spec L-040: what is ready here is told where he is
+    if (there) for (const t of this.reporter.take()) there.reporter.add(t)
     s.conductor.tick()
     if (s.n % 120 === 0) this.meter.save()
     if (s.n % (4 * 3600) === 0) this.store.cleanup(this.pack.timing.keepDays)

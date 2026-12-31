@@ -605,6 +605,28 @@ test('several_plain_results_are_one_line_without_a_report_call', () => runTest(a
   assert.equal(many(['Done.']), '')
 }))
 
+test('what waits is told at the device he went to, once (spec L-040)', () => runTest(async (s) => {
+  const pc = r(s)
+  const phone = r(s)
+  const weather = pc.task({ text: 'how is the weather', kind: 'question', answer: 'It is 26 degrees.' })
+  pc.rep.add(weather)
+  pc.clock.advance(5.0)
+  pc.quiet = false
+  await pc.tick()                                                 // written, and held back before its first sound
+  assert.ok(pc.rep.kept != null)
+  for (const t of pc.rep.take()) phone.rep.add(t)
+  assert.deepEqual([pc.rep.box.length, pc.rep.kept, pc.rep.held], [0, null, 0])
+  pc.quiet = true
+  pc.clock.advance(60)
+  await pc.tick()
+  assert.deepEqual(pc.voice.said, [], 'not told where he is not')
+  phone.clock.advance(5.0)
+  await phone.tick()
+  assert.deepEqual(phone.voice.said, ['It is 26 degrees.'])
+  assert.equal(weather.told, true)
+  assert.equal(pc.tl.summary(), 'none', 'and the list it was given in knows it was told')
+}))
+
 test('the_records_can_be_counted', () => runTest(async (s) => {
   const R = r(s)
   const how = []

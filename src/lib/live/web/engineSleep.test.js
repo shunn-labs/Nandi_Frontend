@@ -240,6 +240,96 @@ test('a call on this device (spec L-034): asleep at once, nothing told or sent; 
   assert.deepEqual(r.errors, [])
 })
 
+/**
+ * His PC and his phone on one server (spec L-040), as its server/oneDevice.mjs wires them: the word is weighed by `may`,
+ * and a device that wakes puts the other to sleep.
+ */
+async function pcAndPhone(may = () => true) {
+  const pc = engineRig({ sleeps: true }), phone = engineRig({ sleeps: true })
+  const wire = (r, other, name) => {
+    r.deps.mayWake = w => (w.reason === 'word' ? may(name) : true)
+    r.deps.others = () => [other.engine]
+    r.deps.elsewhere = () => (other.engine.asleep ? null : other.engine)
+    r.engine.bus.subscribe((ev) => { if (ev.kind === 'sleep' && !ev.asleep && ev.reason !== 'card' && !other.engine.asleep) other.engine.sleep('moved') })
+  }
+  wire(pc, phone, 'pc')
+  wire(phone, pc, 'phone')
+  /** The same quiet room for both, tenth of a second by tenth, so that their clocks stay together. */
+  const quiet = async (seconds) => {
+    for (let i = 0; i < Math.round(seconds * 10); i++) { await pc.feed(0.1); await phone.feed(0.1) }
+  }
+  for (const r of [pc, phone]) assert.deepEqual(await r.engine.start(), { ok: true })
+  await quiet(3)
+  return { pc, phone, quiet }
+}
+
+test('one device answers (spec L-040): the other stays asleep and is told to stop sending; a tap there still wakes it', async () => {
+  let win
+  const { pc, phone } = await pcAndPhone(name => (name === 'pc' ? false : new Promise((ok) => { win = ok })))
+  await pc.heyNandi()
+  assert.deepEqual([pc.state.asleep, pc.speakers[0].played.length, pc.vadFrames()], [true, 0, 0], 'no chime, nothing heard')
+  assert.deepEqual(pc.of('sleep').map(m => m.reason), ['start', 'start'], 'said again: a device that streams since its wake word stops')
+  await phone.heyNandi()
+  assert.equal(phone.state.asleep, true, 'not decided yet')
+  const tapped = phone.engine.wake('tap')                // he taps in that moment: nothing is lost, and it is one wake
+  win(true)
+  assert.equal(await tapped, false)
+  await settle()
+  assert.deepEqual([phone.state.asleep, phone.state.lastWake], [false, 'word'])
+  assert.equal(await pc.engine.wake('tap'), true, 'his finger is not weighed')
+  await settle()
+  assert.deepEqual([pc.state.asleep, phone.state.asleep, phone.of('sleep').at(-1).reason], [false, true, 'moved'])
+  assert.deepEqual([...pc.errors, ...phone.errors], [])
+})
+
+test('he goes to another device (spec L-040): she sleeps here without a word, and his answer comes there', async () => {
+  const { pc, phone, quiet } = await pcAndPhone()
+  await pc.engine.wake('tap')
+  await settle()
+  pc.net.brainAnswer = 'hold'                            // the brain takes its time
+  const ask = 'Nandi, when does my flight leave?'
+  pc.verdicts.set(ask, { to: 'nandi', kind: 'question', confidence: 0.95, say: '', command: 'When does my flight leave?', lang: 'en', risk: 'low' })
+  pc.net.brainSpeech = 'It leaves at six in the evening.'
+  await pc.say(ask)
+  await phone.feed(3)
+  await quiet(2)
+  assert.equal(pc.state.tasks[0].status, 'running')
+  const played = pc.speakers[0].played.length
+
+  assert.equal(await phone.engine.wake('word'), true)
+  await settle()
+  assert.deepEqual([pc.state.asleep, pc.of('sleep').at(-1).reason, phone.state.asleep], [true, 'moved', false])
+  assert.equal(phone.engine.taskList.summary(), 'running: "When does my flight leave?"', 'the judge at the phone knows what runs')
+  assert.equal(phone.state.tasks.length, 0, 'its own list stays empty')
+
+  pc.net.held[0].answer()
+  await quiet(6)
+  assert.equal(phone.of('said').at(-1).text, pc.net.brainSpeech, 'told where he is')
+  assert.equal(phone.of('answer').length, 1, 'and on the screen there')
+  assert.equal(pc.state.tasks[0].status, 'done')
+  assert.equal(pc.of('answer').length, 1)
+  assert.deepEqual([pc.of('said').some(m => m.text === pc.net.brainSpeech), pc.speakers[0].played.length], [false, played], 'the PC said nothing more')
+  assert.deepEqual([...pc.errors, ...phone.errors], [])
+})
+
+test('all asleep, or a call at the old device: its answer is told as before (spec L-040)', async () => {
+  const { pc, phone, quiet } = await pcAndPhone()
+  await pc.engine.wake('tap')
+  await settle()
+  pc.net.brainSpeech = 'Lights are off, sir.'
+  pc.net.brainAnswer = 'hold'
+  await pc.say(LINE)
+  await quiet(4)
+  assert.equal(await pc.engine.callState('on'), true)    // he picks up at the PC,
+  assert.equal(await phone.engine.wake('tap'), true)     // and wakes her at the phone
+  await settle()
+  pc.net.held[0].answer()
+  await quiet(6)
+  assert.equal(phone.of('said').length, 0, 'what belongs to the call waits for its end, there')
+  assert.equal(pc.engine.elsewhere(), null)
+  assert.deepEqual([...pc.errors, ...phone.errors], [])
+})
+
 test('Live switched on in the middle of a call waits for its end like any other', async () => {
   const r = engineRig({ sleeps: true })
   assert.equal(await r.engine.callState('on'), false, 'Live is off: the page tells it again once it is on')

@@ -128,6 +128,13 @@ export class Reporter {
     this.tasks.markTold(dropped, 'live off')
   }
 
+  /** What waits to be told, for the device where he is talking with her now (spec L-040): this one no longer tells it. */
+  take() {
+    this.kept = null
+    this.held = 0
+    return this.box.splice(0)
+  }
+
   /** Tasks the brain stopped at his word (the voice door said so): not told again. */
   drop(tasks) {
     for (const t of tasks) if (this.box.includes(t)) this.box.splice(this.box.indexOf(t), 1)
@@ -319,8 +326,9 @@ export class Reporter {
     if (this.asleep) return Reporter.plain(batch, lang)
     const many = asked ? '' : this.many(batch, lang)
     if (many) return many
-    const running = this.tasks.tasks.filter(t => RUNNING.has(t.status)).map(t => t.text)
-    const waiting = this.tasks.tasks.filter(t => t.status === 'waiting').map(t => t.text)
+    const work = this.tasks.everywhere()
+    const running = work.filter(t => RUNNING.has(t.status)).map(t => t.text)
+    const waiting = work.filter(t => t.status === 'waiting').map(t => t.text)
     const name = String(this.ownerName() || '').trim()
     const facts = liveData({
       lang,

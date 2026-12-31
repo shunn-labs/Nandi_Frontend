@@ -193,7 +193,7 @@ export class LiveTask {
 export class TaskList {
   constructor({ bus, store, timing, defaultHoldS, onFinished = () => {}, onNotice = () => {}, clock, scheduler,
     timeoutS = timing.taskTimeoutS, wallMs = () => Date.now(), onEnded = () => {}, onError = undefined, onPc = () => {},
-    onScreen = () => {} }) {
+    onScreen = () => {}, others = () => [] }) {
     this.bus = bus
     this.store = store
     this.timing = timing
@@ -212,6 +212,8 @@ export class TaskList {
     this.onPc = onPc
     /** (task) for a command the brain found to be about the cards on his screen, and did there (spec L-025). */
     this.onScreen = onScreen
+    /** () → the lists of his other devices (spec L-040): he may ask about that work here, and stop it. */
+    this.others = others
     this.clock = clock
     this.scheduler = scheduler
     this.timeoutS = timeoutS
@@ -353,6 +355,11 @@ export class TaskList {
     return this.tasks.some(t => OPEN.has(t.status))
   }
 
+  /** This list, and what is still open in those of his other devices (spec L-040). */
+  everywhere() {
+    return [...this.others().flatMap(l => l.openTasks()), ...this.tasks]
+  }
+
   /** A task was just given and has not gone to the brain yet. */
   hasHeld() {
     const now = this.clock()
@@ -362,8 +369,9 @@ export class TaskList {
   /** For the judge's context, e.g. 'running: "turn off the lights"; 2 waiting'. */
   summary() {
     const parts = []
-    for (const t of this.tasks) if (RUNNING.has(t.status)) parts.push(`running: "${cpTake(t.text, 60)}"`)
-    const waiting = this.tasks.filter(t => t.status === 'waiting').length
+    const all = this.everywhere()
+    for (const t of all) if (RUNNING.has(t.status)) parts.push(`running: "${cpTake(t.text, 60)}"`)
+    const waiting = all.filter(t => t.status === 'waiting').length
     if (waiting > 0) parts.push(`${waiting} waiting`)
     const untold = this.tasks.filter(t => t.finished && !t.told).length
     if (untold > 0) parts.push(`${untold} finished, not told yet`)
@@ -383,8 +391,14 @@ export class TaskList {
     return n
   }
 
-  /** Stops every open task, or only those `which` picks. Returns how many. */
+  /** Stops every open task, or only those `which` picks, at whichever device he gave it. Returns how many. */
   async cancelAll(which = () => true) {
+    let n = await this.cancelHere(which)
+    for (const l of this.others()) n += await l.cancelHere(which)
+    return n
+  }
+
+  async cancelHere(which) {
     let n = 0
     for (const t of this.tasks) {
       if (t.status === 'waiting' && which(t)) {
