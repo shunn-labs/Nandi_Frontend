@@ -56,7 +56,7 @@ function eventsText(trigger) {
 }
 
 /** When a task stops by itself ("watch until 8 pm"): "until 20:00", with the day when that is not today. */
-function untilText(iso) {
+export function untilText(iso) {
   const d = iso ? new Date(iso) : null
   if (!d || Number.isNaN(d.getTime())) return ''
   const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
