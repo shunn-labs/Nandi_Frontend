@@ -25,7 +25,7 @@ export function stateText(job) {
 
 /** What happens when a step is true. */
 export function thenText(step) {
-  if (!step.then) return 'Then you are told'
+  if (!step.then) return step.tell ? `Then you hear: ${step.tell}` : 'Then you are told'
   return `Then, ${step.asks ? 'after your yes' : 'without asking'}: ${step.then}`
 }
 
