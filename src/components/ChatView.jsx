@@ -1274,11 +1274,11 @@ export default function ChatView({ onLogout }) {
   // Live's answer to an offer (spec L-016): told to the brain; his yes opens the box first, so the
   // items he said yes to still show as new.
   useEffect(() => liveRef.current.onDak((e) => {
-    if (e.outcome === 'action_yes') {                // he said yes by voice to an item's proposal: it ran
+    if (dakOfferRef.current === e.offer_id) dakOfferRef.current = ''
+    if (e.outcome === 'action_yes' || e.outcome === 'action_no') {   // his answer by voice to an item's own question: done with it
       if (e.item_id) clearDak([e.item_id])
       return
     }
-    if (dakOfferRef.current === e.offer_id) dakOfferRef.current = ''
     const tell = () => sendDisplay({ type: 'dak_offer_result', offer_id: e.offer_id, outcome: e.outcome })
     if (e.outcome === 'shown') openDak().finally(tell)
     else tell()

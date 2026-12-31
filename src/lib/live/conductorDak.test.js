@@ -273,5 +273,153 @@ test('voice ID: a bare "haan" too short to know the voice shows his Dak, never a
   await m.c.handle(said('haan'))
   await s.advanceUntilIdle()
   assert.equal(m.tl.openTasks().length, 0, 'a command needs his voice')
-  assert.equal(last(lines(m.c)).what, 'filler / one word', 'spec L-028: an unsure voice, and nothing to do')
+  assert.equal(last(m.voice.clips), 'closer', 'spec L-041: "say that once more, a bit closer?"')
+}))
+
+// ── spec L-041: a question that waits for him ─────────────────────────────
+
+const ASK = 'The copy is finished. Shall I shut down the GPU PC?'
+const DO = 'Q12: shut down the GPU PC'
+const question = (extra = {}) => offer({ offer_id: 'dak-q', text: ASK, count: 1, headlines: [{ id: 'q', text: ASK, then: DO }], ...extra })
+
+/** Nandi has asked the question itself. */
+async function put(s, m, o = question()) {
+  assert.equal(m.c.offer(o), true)
+  m.c.tick()
+  await s.advanceUntilIdle()
+  assert.equal(last(m.voice.said), ASK)
+  assert.equal(m.c.dak.phase, 'action')
+  assert.equal(m.c.mode, LiveMode.TALKING, 'his answer needs no name')
+}
+const told = m => m.daks.map(e => [e.outcome, e.item_id ?? null])
+
+test('spec L-041: a question that waits is asked itself, once; his yes makes its command a task, word for word', () => runTest(async (s) => {
+  const m = rig(s, new Clock())
+  await put(s, m)
+  await m.c.handle(heard('haan'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(told(m), [['action_yes', 'q']], 'and no "shown": his Dak box stays closed')
+  assert.deepEqual(m.tl.openTasks().map(t => t.text), [DO])
+  assert.equal(last(m.voice.clips), 'ok')
+  assert.deepEqual(m.voice.said, [ASK])
+  for (const [text, want] of [['Yes, shut it down.', true], ['Yes, shut down the PC.', true], ['ok kar do', true], ['haan band kar do', true], ['Yes, the other PC.', null],
+    ['Yes, shut down the other PC.', null], ['Yes, but not now.', false], ["Don't shut down the PC.", false], ['Please do not do it.', false], ["No, don't shut it down.", false], ['No, I need the PC.', false]]) {
+    m.c.dak = { phase: 'action', action: { text: ASK } }
+    assert.equal(m.c.dakYesNo(text), want, text)
+    m.c.dak = null
+  }
+  assert.equal(m.c.dak, null)
+  assert.equal(m.judge.calls.length, 0, 'no model call')
+}))
+
+test('spec L-041: a no is a no; "not now" puts it off', () => runTest(async (s) => {
+  const m = rig(s, new Clock())
+  for (const text of ['nahi', 'No.', 'No, leave it.', 'mat karo', 'nahi nahi', 'रहने दो।', 'Nope.', "Don't.", 'Cancel.', 'Nandi, no.']) {
+    m.daks.length = 0
+    await put(s, m)
+    await m.c.handle(heard(text))
+    await s.advanceUntilIdle()
+    assert.deepEqual(told(m), [['action_no', 'q']], text)
+    assert.equal(last(m.voice.clips), 'dak_no', text)
+  }
+  for (const text of ['Not now.', 'baad mein', 'No, not now, later.', 'नहीं, अभी नहीं।', "I'm busy."]) {
+    m.daks.length = 0
+    await put(s, m)
+    await m.c.handle(heard(text))
+    await s.advanceUntilIdle()
+    assert.deepEqual(told(m), [['later', null]], text)
+    assert.equal(last(m.voice.clips), 'dak_later', text)
+  }
+  assert.equal(m.tl.openTasks().length, 0)
+}))
+
+test('spec L-041: silence or a line of his own puts it off; not said, or she falls asleep: as with every offer', () => runTest(async (s) => {
+  const clock = new Clock(), cmd = 'Nandi turn off the lights'
+  const m = rig(s, clock, verdictMap([[cmd, v('nandi', 'quick_command', 0.95, 'Okay.', 'Turn off the lights', 'en')]]))
+  await put(s, m)
+  await m.c.handle(heard('hmm'))
+  assert.equal(m.c.dak.phase, 'action', 'he is thinking')
+  const clips = m.voice.clips.length
+  clock.advance(d.answerS + 1)
+  m.c.tick()
+  assert.deepEqual([told(m), m.c.dak, m.voice.clips.length], [[['later', null]], null, clips], 'silence gets no line')
+
+  await put(s, m)
+  await m.c.handle(heard(cmd))
+  await s.advanceUntilIdle()
+  assert.deepEqual(told(m), [['later', null], ['later', null]])
+  assert.deepEqual(m.tl.openTasks().map(t => t.text), ['Turn off the lights'])
+
+  const r = rig(s, clock)
+  r.c.offer(question())
+  await r.c.fallAsleep()
+  r.c.wake('word')
+  clock.advance(pack.brain.timing.reportQuietS + 0.1)
+  await put(s, r)
+  await r.c.fallAsleep()
+  assert.deepEqual(told(r), [['no_answer', null], ['later', null]])
+}))
+
+test('spec L-041: with something beside it, or other words, it is an offer like the others', () => runTest(async (s) => {
+  const m = rig(s, new Clock())
+  for (const o of [question({ more: 1 }), question({ text: 'Something came in. Want to hear it?' }), question({ headlines: [{ id: 'q', text: ASK }] })]) {
+    m.c.offer(o)
+    m.c.tick()
+    await s.advanceUntilIdle()
+    assert.equal(m.c.dak.phase, 'asked')
+  }
+}))
+
+test('spec L-041: "nahi nahi" into her question: she is quiet, and it is his no; "stop" only makes her quiet', () => runTest(async (s) => {
+  const m = rig(s, new Clock())
+  await put(s, m)
+  m.voice.speaking = true
+  await m.c.handle(heard('nahi nahi'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(told(m), [['action_no', 'q']])
+  assert.equal(m.voice.stopped, 1)
+  await put(s, m)
+  m.voice.speaking = true
+  await m.c.handle(heard('stop'))
+  await s.advanceUntilIdle()
+  assert.equal(m.c.dak?.phase, 'action', 'the question is still open')
+  assert.equal(m.daks.length, 1)
+}))
+
+test('spec L-041: in a voice that may be his a no counts, a yes is asked for once more, twice at most; another voice does nothing', () => runTest(async (s) => {
+  let voice = { verdict: 'short', score: 0.2 }, both = { verdict: 'short', score: 0.3 }, m
+  const open = async () => {
+    m = rig(s, new Clock())
+    m.c.voiceGate = { async check(line) { return line.audio.length > 4000 ? both : voice } }
+    await put(s, m)
+  }
+  const said = text => new HeardLine(text, 'hi', 999, 1000, 200, new Int16Array(4000))
+  const says = async (text) => { await m.c.handle(said(text)); await s.advanceUntilIdle() }
+
+  await open()
+  await says('haan')
+  assert.equal(last(m.voice.clips), 'closer')
+  assert.equal(m.c.dak.phase, 'action', 'the question stays open')
+  both = { verdict: 'owner', score: 0.6 }                        // the two recordings together are surely his
+  await says('haan')
+  assert.deepEqual(told(m), [['action_yes', 'q']])
+  assert.deepEqual(m.tl.openTasks().map(t => t.text), [DO])
+
+  both = { verdict: 'short', score: 0.3 }
+  await open()
+  for (const clip of ['closer', 'closer', 'dak_later']) {
+    await says('haan')
+    assert.equal(last(m.voice.clips), clip)
+  }
+  assert.deepEqual([told(m), m.tl.openTasks()], [[['later', null]], []], 'then it is a tap')
+
+  await open()
+  await says('nahi')
+  assert.deepEqual(told(m), [['action_no', 'q']])
+
+  voice = { verdict: 'other', score: 0.05 }
+  await open()
+  await says('haan')
+  await says('nahi')
+  assert.deepEqual([told(m), m.tl.openTasks()], [[], []])
 }))

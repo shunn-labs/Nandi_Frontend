@@ -1,6 +1,6 @@
 {
- "hash": "813be7b3d0a6",
- "pack_version": 29,
+ "hash": "7e4852dae6e9",
+ "pack_version": 30,
  "models": {
   "stt": "scribe_v3_live",
   "stt_keyterms": [
@@ -2830,6 +2830,14 @@
    "No problem, it stays in your Dak.",
    "कोई बात नहीं, डाक में ही है।"
   ],
+  "dak_no": [
+   "Okay, I won't.",
+   "ठीक है, नहीं करूँगा।",
+   "Alright, then I won't.",
+   "ठीक है, रहने देता हूँ।",
+   "Got it, I'll leave it.",
+   "कोई बात नहीं, नहीं करता।"
+  ],
   "job_started": [
    "तुम्हारा काम शुरू हो गया, screen पर देख लो।",
    "Your job has started, see the screen.",
@@ -3679,6 +3687,37 @@
     "छोड़ दो",
     "बिज़ी",
     "बिज़ी"
+   ],
+   "no": [
+    "of course not",
+    "not really",
+    "not interested",
+    "leave it",
+    "skip it",
+    "nope",
+    "rehne do",
+    "rahne do",
+    "chhodo",
+    "chhod do",
+    "chod do",
+    "रहने दो",
+    "छोड़ो",
+    "छोड़ो",
+    "छोड़ दो",
+    "छोड़ दो",
+    "cancel",
+    "कैंसल",
+    "don't",
+    "dont",
+    "do not",
+    "mat karo",
+    "mat karna",
+    "nahi karo",
+    "nahi karna",
+    "मत करो",
+    "मत करना",
+    "नहीं करो",
+    "नहीं करना"
    ],
    "more": {
     "en": "And {n} more in your Dak.",

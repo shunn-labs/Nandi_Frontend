@@ -260,6 +260,8 @@ test('pack_v13_dak_offers', () => {
   delete broken.brain.dak.more.en
   assert.throws(() => parsePack(broken), /brain\.dak\.more\.en/)
   const noClip = JSON.parse(packText)
+  assert.ok(pack.brain.dak.no.length > 0 && pack.brain.dak.no.includes('leave it') && !pack.brain.dak.no.includes('not now'), 'spec L-041 (pack v30)')
+  assert.ok(pack.clips.dak_no.some(t => /[\u0900-\u097F]/.test(t)) && pack.clips.dak_no.some(t => /^[\x20-\x7E]+$/.test(t)), 'English and Hindi')
   delete noClip.clips.dak_later
   assert.throws(() => parsePack(noClip), /clips\.dak_later/)
 })

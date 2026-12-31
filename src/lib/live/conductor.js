@@ -83,7 +83,9 @@
 //      yes (his own voice) makes its command a task, as if he had said it
 //    no / "later" → 'later' and a short "it's in your Dak"; silence, or he goes on to something else →
 //      'later', nothing said. Not said within wait_s, Live asleep or off first → 'no_answer'.
-//  The outcome is a `dak` event { offer_id, outcome } (and { outcome: 'action_yes', item_id }) for the page.
+//    A question that waits for him (spec L-041: "The copy is finished. Shall I shut down the GPU PC?") is the offer's own
+//      line: asked at once, and his answer is to it: yes → its command, no → 'action_no', else 'later'.
+//  The outcome is a `dak` event { offer_id, outcome } (and { outcome: 'action_yes' | 'action_no', item_id }) for the page.
 //
 //  Cards asked aloud (spec L-017, pack v14, a brain with Munshi): the brain picks the ONE device that asks about
 //  a card, and the words. The page tells Live every card by its id (needsYou(title, open, { id })) and hands it
@@ -168,6 +170,8 @@ const STATE_KINDS = new Set(['sleep', 'pc_on', 'pc_off'])
 
 /** spec L-017: Haiku starts beside the door on a longer line than this ("yes, send it" the door settles by itself). */
 const DOOR_ALONE_WORDS = 3
+/** spec L-041: a yes to an item's question, in a voice that is not surely his, is asked for again this often; then it is a tap. */
+const DAK_CLOSER = 2
 /** A bare "haan" within this many seconds of something Nandi said is about that. */
 const NOD_S = 6
 /** His time to answer a card, when the question does not say, and at most. */
@@ -404,7 +408,7 @@ export class Conductor {
     /** spec L-023: the shortest pause a result may start in. */
     this.reportGapS = pack.brain.timing.reportShortGapS
     /**
-     * The brain's offer: { id, text, headlines: [{ id, text, then }], more, until, phase, at, action } (null = none).
+     * The brain's offer: { id, text, headlines: [{ id, text, then }], more, until, phase, at, action, direct, closer } (null = none).
      * phase: waiting (for a quiet moment) | asked (his yes / no) | action (shown; an item's question asked).
      */
     this.dak = null
@@ -825,8 +829,10 @@ export class Conductor {
     let replaced = false
     // spec L-017: "mat karo" or "cancel" to a card's question is the answer to it, once his voice is known
     const stopCard = stop && this.cardAnswer(line)
-    if (stopCard && speaking) this.hush()
-    if (stop && !stopCard) {
+    /** spec L-041: so is "cancel" or "nahi nahi" to an item's question in his Dak. */
+    const stopDak = stop && this.dak != null && this.dak.phase === 'action' && this.dakYesNo(text) === false
+    if ((stopCard || stopDak) && speaking) this.hush()
+    if (stop && !stopCard && !stopDak) {
       const s = await this.stopLine(line, rec, named, speaking, now, signal)
       if (s === 'done') return undefined
       replaced = s === 'replaced'
@@ -866,7 +872,7 @@ export class Conductor {
           if (!unsure) this.dropEarly()
           if (stopCard && await this.stopLine(line, rec, named, speaking, now, signal, false) === 'done') return undefined
           // spec L-016: a bare "haan" to "Shall I show you?" is too short to know the voice; it only shows his Dak
-          if (near && this.dak != null && this.dak.phase === 'asked' && this.dakAnswer(text, rec, false)) return undefined
+          if (near && this.dak != null && this.dak.phase !== 'waiting' && this.dakNear(text, rec, line, unsure)) return undefined
           if (!unsure) {
             this.others++
             this.meter.add('voice_skipped')
@@ -1985,7 +1991,9 @@ export class Conductor {
     const more = Math.max(0, Math.trunc(Number(o.more) || 0))
     const asked = Number(o.wait_s)
     const wait = asked > 0 ? Math.min(asked, this.dakPack.waitS) : this.dakPack.waitS
-    this.dak = { id, text, lang: String(o.lang ?? ''), headlines, more, until: this.clock() + wait, phase: 'waiting', at: 0, action: null }
+    // spec L-041: the line is an item's own question, and there is nothing else to show: it is asked at once
+    const direct = headlines.length === 1 && more === 0 && headlines[0].then !== '' && headlines[0].text === text
+    this.dak = { id, text, lang: String(o.lang ?? ''), headlines, more, until: this.clock() + wait, phase: 'waiting', at: 0, action: null, direct, closer: 0 }
     return true
   }
 
@@ -1998,7 +2006,7 @@ export class Conductor {
   endOffer(outcome) {
     const d = this.dak
     this.dak = null
-    if (d == null || d.phase === 'action') return                // answered already ('shown'): its question just closes
+    if (d == null || (d.phase === 'action' && !d.direct)) return // answered already ('shown'): its question just closes
     this.bus.emit('dak', { offer_id: d.id, outcome })
   }
 
@@ -2018,7 +2026,8 @@ export class Conductor {
     if (d.phase === 'waiting') {
       if (now > d.until) return this.endOffer('no_answer')
       if (!this.dakQuiet(now)) return undefined
-      d.phase = 'asked'
+      d.phase = d.direct ? 'action' : 'asked'
+      d.action = d.direct ? d.headlines[0] : null
       d.at = now
       this.say(d.text)
       this.openTalk()                                            // his answer needs no name
@@ -2030,9 +2039,7 @@ export class Conductor {
       return undefined
     }
     if (now - d.at < this.dakPack.answerS) return undefined
-    if (d.phase === 'asked') return this.endOffer('later')      // no answer: it waits in his Dak, offered with the next new item
-    this.dak = null                                              // an item's question: it stays in his Dak (a tap answers it)
-    return undefined
+    return this.endOffer('later')                                // no answer: it stays in his Dak (offered again, or a tap answers it)
   }
 
   /**
@@ -2043,29 +2050,57 @@ export class Conductor {
   dakYesNo(text) {
     if (this.rules.thenSleeps(text)) return null
     const p = this.dakPack
-    const own = this.rules.beyond(text, [...p.later, ...p.yes, ...p.show], p.beside).length
+    const item = this.dak.phase === 'action'
+    const no = item ? [...p.later, ...p.no] : p.later
+    const own = this.rules.beyond(text, [...no, ...p.yes, ...p.show], p.beside)
+    // spec L-041: "Yes, shut it down" says the question's own words; one other word in it ("the other PC") is a wish of his
+    const its = new Set(item ? LiveRules.words(this.dak.action?.text ?? '') : [])
+    const others = own.filter(x => !its.has(x)).length
     const yn = this.rules.yesNo(text)
-    if (yn === false || this.rules.hasPhrase(text, p.later)) return own > 2 ? null : false
-    if (yn === true || this.rules.hasPhrase(text, p.yes)) return own > 1 ? null : true
-    return this.dak.phase === 'asked' && own === 0 && this.rules.hasPhrase(text, p.show) ? true : null
+    if (yn === false || this.rules.hasPhrase(text, no)) return others > 2 ? null : false
+    if (yn === true || this.rules.hasPhrase(text, p.yes)) return own.length > 1 && others > 0 ? null : true
+    return !item && own.length === 0 && this.rules.hasPhrase(text, p.show) ? true : null
+  }
+
+  /** His "no" to an item's question puts it off ("not now", "nahi, baad mein"); any other no is one (spec L-041). */
+  dakPutsOff(text) {
+    const p = this.dakPack
+    return this.rules.hasPhrase(text, p.later.filter(x => !p.no.includes(x)))
+  }
+
+  /**
+   * An answer in a voice that is not surely his. It may show his Dak. To an item's own question it may say no; a yes is
+   * asked for once more, a bit closer (spec L-041), at most twice. → true when the line was one.
+   */
+  dakNear(text, rec, line, unsure) {
+    const d = this.dak
+    if (d.phase === 'asked') return this.dakAnswer(text, rec, false)
+    const yn = this.rules.wordCount(text) > this.dakPack.answerMaxWords ? null : this.dakYesNo(text)
+    if (yn === false) return this.dakAnswer(text, rec)
+    if (yn == null || !unsure) return false
+    if (++d.closer > DAK_CLOSER) {
+      this.endOffer('later')
+      this.clip('dak_later')
+      this.done(rec, 'nandi', 'not sure enough to act: it waits in his Dak', 'voice id')
+      return true
+    }
+    d.at = this.clock()
+    this.askCloser(rec, line, true)
+    return true
   }
 
   /**
    * His line while an offer's question is open. → true when it answered it. A line that is not a short yes
-   * or no is his own: the offer waits in his Dak ('later') and the line goes on as usual. `owner` false:
-   * too short to know the voice; it may show his Dak, never say yes to an item's command.
+   * or no is his own: the offer waits in his Dak ('later') and the line goes on as usual. `owner` false: not surely his
+   * voice (dakNear); a line that is no answer then changes nothing.
    */
   dakAnswer(text, rec, owner = true) {
     const d = this.dak
     const yn = this.dakYesNo(text)
     if (yn == null || this.rules.wordCount(text) > this.dakPack.answerMaxWords) {
-      if (owner && !(yn == null && this.rules.isFiller(text))) {   // "hmm" while he thinks: still open
-        if (d.phase === 'asked') this.endOffer('later')
-        else this.dak = null
-      }
+      if (owner && !(yn == null && this.rules.isFiller(text))) this.endOffer('later')   // ("hmm" while he thinks: still open)
       return false
     }
-    if (d.phase === 'action' && !owner) return false
     if (this.voice.speaking) this.voice.stop()
     if (d.phase === 'asked') {
       if (yn) this.showOffer(rec)
@@ -2077,12 +2112,17 @@ export class Conductor {
       return true
     }
     const a = d.action                                           // the item's own question ("Shall I open …?")
-    this.dak = null
     if (!yn) {
-      this.clip('dak_later')
-      this.done(rec, 'nandi', 'dak', 'rule (dak action: no)')
+      const no = d.direct && !this.dakPutsOff(text)              // spec L-041: this one hears his no
+      if (no) {
+        this.dak = null
+        this.bus.emit('dak', { offer_id: d.id, outcome: 'action_no', item_id: a.id })
+      } else this.endOffer('later')
+      this.clip(no ? 'dak_no' : 'dak_later')
+      this.done(rec, 'nandi', 'dak', `rule (dak action: ${no ? 'no' : 'later'})`)
       return true
     }
+    this.dak = null
     this.bus.emit('dak', { offer_id: d.id, outcome: 'action_yes', item_id: a.id })
     if (this.tasks != null) {
       this.clip('ok')

@@ -405,6 +405,7 @@ function dakOf(b, bt, clips) {
     show: listOr(d, 'show', 'brain.dak.'),                         // spec L-032 (pack v26)
     beside: new Set(listOr(d, 'beside', 'brain.dak.')),
     later: list(d, 'later', 'brain.dak.'),
+    no: listOr(d, 'no', 'brain.dak.'),                             // spec L-041 (pack v30): refusals, not "later"
     more,
     answerS: dbl(bt, 'dak_answer_s', 'brain.timing.'),
     waitS: dbl(bt, 'dak_wait_s', 'brain.timing.'),

@@ -259,7 +259,7 @@ export function createLiveClient({
     }
   }
 
-  /** An offer's outcome (spec L-016): { offer_id, outcome: shown | later | no_answer | action_yes, item_id? }. */
+  /** An offer's outcome (spec L-016, L-041): { offer_id, outcome: shown | later | no_answer | action_yes | action_no, item_id? }. */
   function toDakSubs(msg) {
     const ev = { offer_id: asText(msg.offer_id), outcome: asText(msg.outcome) }
     if (!ev.offer_id || !ev.outcome) return
