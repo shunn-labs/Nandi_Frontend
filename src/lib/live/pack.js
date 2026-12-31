@@ -216,6 +216,8 @@ export function parsePack(input) {
       sleepFillers: listOr(w, 'sleep_fillers', 'words.'),
       /** v4: a command with one of these (sends, calls, deletes, pays, shuts down) is held, whatever the judge said. */
       risky: listOr(w, 'risky', 'words.'),
+      /** v31 (spec L-042): a command that begins with one of these waits for something first (or for a time); see Verdict.joinWaiting. */
+      waits: listOr(w, 'waits', 'words.'),
       /** v24 (spec L-028): a line that ends in one of these is half a sentence (joiner.js); the second list only without a full stop. */
       unfinishedLast: new Set(listOr(w, 'unfinished_last', 'words.')),
       unfinishedOpen: new Set(listOr(w, 'unfinished_open', 'words.')),

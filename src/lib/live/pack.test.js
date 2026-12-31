@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parsePack } from './pack.js'
+import { LiveRules } from './rules.js'
 import { pack, packText } from './test/testRig.js'
 import { stamp, storedStamp, restamped } from './test/packStamp.js'
 
@@ -520,4 +521,26 @@ test('pack_v25_several_things_in_one_line_and_sleep_without_asking', () => {   /
   delete old.timing.idle_sleep_min; delete old.timing.sleep_wait_s; delete old.voice_id.short_his; delete old.voice_id.short_not
   const p = parsePack(old)
   assert.deepEqual([p.timing.idleSleepS, p.timing.sleepWaitS, p.voiceId.shortHis, p.voiceId.shortNot], [0, 8, Infinity, -Infinity])
+})
+
+test('pack_v31_a_sentence_that_waits_is_one_command', () => {         // spec L-042
+  assert.ok(pack.version >= 31)
+  for (const w of ['when', 'once', 'after', 'as soon as', 'wait', 'if', 'in', 'at', 'chaukidar']) assert.ok(pack.words.waits.includes(w), w)
+  const rules = new LiveRules(pack.words, pack.thresholds)
+  for (const c of ['When the copy is finished, shut down the PC', 'In ten minutes, if the PC is still on, ask me', 'Wait until Rahul replies, then tell me',
+    'Chaukidar: once the print is done, tell me', 'As soon as the build is done, play some music', 'At eleven, turn off the light']) assert.ok(rules.waits(c), c)
+  for (const c of ['Turn off the light', 'Attach the file', 'Install the update', 'Iffy', 'Open WhatsApp', 'Tell me when the print is done', '']) assert.ok(!rules.waits(c), c)
+  for (const [name, system] of Object.entries({ brain: pack.brain.system, sleepBrain: pack.sleep.brainSystem })) {
+    for (const w of ['- A sentence that waits:', 'it would be done at once', 'never what will be done', '- Chaukidar (also चौकीदार, chowkidar)', 'and for a sentence that waits']) assert.ok(system.includes(w), `${name}: ${w}`)
+    const examples = brainExamples(system)
+    const waiting = examples.filter(e => rules.waits(e.command))
+    assert.ok(waiting.length >= 5, `${name}: how such a line looks`)
+    for (const e of waiting) assert.deepEqual([e.parts, e.more, e.action, e.covers, e.harmless], [1, [], null, 'none', false], `${name}: ${e.command}: one command, no quick action`)
+    assert.ok(waiting.some(e => /[\u0900-\u097F]/.test(e.say)) && waiting.some(e => e.say === 'Okay.'), `${name}: "okay" in his language`)
+    assert.ok(waiting.some(e => e.command === 'Chaukidar: what are you waiting for?' && e.kind === 'question'), `${name}: a question about his jobs goes to the brain`)
+    for (const e of waiting.filter(x => x.command.includes('cancel'))) assert.equal(e.kind, 'quick_command', `${name}: giving up a waiting job is no "stop what you are doing"`)
+  }
+  const old = JSON.parse(packText)
+  delete old.words.waits
+  assert.deepEqual(parsePack(old).words.waits, [], 'an older pack: no line is joined')
 })

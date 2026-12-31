@@ -195,6 +195,28 @@ export class Verdict {
   get commands() {
     return this.more.filter(x => x.do === 'command')
   }
+
+  /**
+   * spec L-042: a command that waits ("When the copy is finished, mute the PC") never goes the quick road, which acts at
+   * once. And what follows it in the line ("Lock the PC") belongs to it: as a task of its own it would be done at once
+   * too. So it is joined to it, and the brain, which gets his exact words as well, does the whole. waits(command): does it
+   * begin with what it waits for, or with a time (LiveRules.waits)?
+   */
+  joinWaiting(waits) {
+    const all = [this, ...this.commands]
+    const first = all.findIndex(p => waits(p.command))
+    if (first < 0) return this
+    const p = all[first]
+    const rest = all.slice(first + 1)
+    Object.assign(p, { action: null, covers: 'none' })
+    if (!rest.length) return this
+    p.command = [p.command, ...rest.map(r => `${r.after ? 'then' : 'and'} ${r.command.charAt(0).toLowerCase()}${r.command.slice(1)}`)]
+      .map(x => x.replace(/[\s.]+$/u, '')).join(', ')
+    if (rest.some(r => r.risk !== 'low')) p.risk = 'high'
+    p.harmless = false
+    this.more = this.more.filter(x => !rest.includes(x))
+    return this
+  }
 }
 
 /** Further commands one line may hold (spec L-029); more than that is one big task for the brain. */
