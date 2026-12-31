@@ -208,6 +208,8 @@ export function parsePack(input) {
       /** v27 (spec L-035): the words a line is made of that only says whom another line was for; see LiveRules.whom. */
       whom: Object.fromEntries(['you', 'you_alone', 'before', 'after', 'other', 'else', 'not', 'saying', 'said', 'was', 'small']
         .map(k => [k, listOr(w.whom ?? {}, k, 'words.whom.')])),
+      /** v28 (spec L-037): the words that point back to an earlier line ("the previous command", "जो मैंने बोला"); see LiveRules.back. */
+      back: Object.fromEntries(['which', 'order', 'line', 'that', 'said', 'about', 'past', 'mine', 'do', 'no', 'small'].map(k => [k, listOr(w.back ?? {}, k, 'words.back.')])),
       yes: new Set(list(w, 'yes', 'words.')),
       no: new Set(list(w, 'no', 'words.')),
       yesPhrases: list(w, 'yes_phrases', 'words.'),
@@ -231,6 +233,9 @@ export function parsePack(input) {
     judge: {
       maxTokens: int(j, 'max_tokens', 'judge.'),
       tidyMaxTokens: int(j, 'tidy_max_tokens', 'judge.'),
+      /** v28 (spec L-037): which of the lines that were left out he means; null in an older pack. */
+      find: 'find_system' in j ? { system: str(j, 'find_system', 'judge.'), schema: obj(j, 'find_schema', 'judge.'),
+        maxTokens: int(j, 'find_max_tokens', 'judge.') } : null,
       effort: str(j, 'effort', 'judge.'),
       thinking: str(j, 'thinking', 'judge.'),
       system: str(j, 'system', 'judge.'),
