@@ -5,6 +5,7 @@ import {
   CLOSE_DELAY_MS, HOVER_HOLD_MS, MAX_HOLD_MS, badgeOf, initialPopup, levelOf, lightOf, liveAwake, needsApp, popupLines,
   popupStatus, popupStep, FAILED_HOLD_MS, SLOW_START_MS, START_LIMIT_MS, startingCard,
 } from './livePopup.js'
+import { LONG_NOTE } from './liveWords.js'
 
 /** Steps through events; → { p, actions } */
 function run(events, p = initialPopup()) {
@@ -128,7 +129,8 @@ test('the badge and the status line (the phone card’s words)', () => {
   assert.equal(badgeOf({ ...s, conn: 'connecting' }), 'starting')
   assert.equal(badgeOf({ ...s, asleep: true }), 'asleep')
   assert.equal(badgeOf(s), 'awake')
-  assert.equal(badgeOf({ ...s, mode: 'dictation' }), 'dictation')
+  assert.equal(badgeOf({ ...s, mode: 'dictation' }), 'long listening')                      // spec L-038
+  assert.equal(popupStatus({ ...s, mode: 'dictation' }), LONG_NOTE)
   assert.equal(badgeOf({ ...s, mode: 'talking', pcMode: true }), 'PC agent')                // spec L-024
   assert.equal(badgeOf({ ...s, asleep: true, pcMode: true }), 'asleep')
   assert.equal(popupStatus({ ...s, pcMode: true }), 'Listening · every sentence is a command for this PC')

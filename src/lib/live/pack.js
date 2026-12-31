@@ -64,6 +64,9 @@ function persona(root) {
 }
 
 /** The pack as the core uses it (the Kotlin LivePack's fields, camelCase). */
+const LONG_LISTS = ['mode', 'act', 'me', 'tell', 'size', 'thing', 'you', 'listen', 'note', 'small', 'end', 'end_alone', 'end_anywhere', 'close', 'over',
+  'start', 'yes', 'no', 'dont', 'wait', 'cancel', 'whole', 'remove', 'piece', 'sleep_lead', 'never', 'go_on', 'redo']
+
 export function parsePack(input) {
   const root = typeof input === 'string' ? JSON.parse(input) : input
   if (root == null || typeof root !== 'object') throw new Error('conversation pack: not a JSON object')
@@ -122,12 +125,10 @@ export function parsePack(input) {
       lingerS: dbl(t, 'linger_s', 'timing.'),
       finalWaitS: dbl(t, 'final_wait_s', 'timing.'),
       talkWindowS: dbl(t, 'talk_window_s', 'timing.'),
-      dictationPauseS: dbl(t, 'dictation_pause_s', 'timing.'),
-      backchannelGapS: dbl(t, 'backchannel_gap_s', 'timing.'),
       dictationTimeoutS: dbl(t, 'dictation_timeout_s', 'timing.'),
-      /** v11 (spec L-014): after "Is that all?", how long his next line may just answer it. */
-      dictationEndAnswerS: dblOr(t, 'dictation_end_answer_s', 'timing.', 10.0),
-      saveConfirmS: dbl(t, 'save_confirm_s', 'timing.'),
+      /** v29 (spec L-038): quiet after his ending words before "Shall I start?" (without them: dictationTimeoutS), and how long she waits for more. */
+      longEndS: dblOr(t, 'long_end_s', 'timing.', 2.0),
+      longGiveUpS: 60 * dblOr(t, 'long_give_up_min', 'timing.', 5),
       busyTimeoutS: dbl(t, 'busy_timeout_s', 'timing.'),
       callSuspectS: dbl(t, 'call_suspect_s', 'timing.'),
       holdS: dbl(t, 'hold_s', 'timing.'),
@@ -169,10 +170,6 @@ export function parsePack(input) {
       stopHandledWindowS: dbl(th, 'stop_handled_window_s', 'thresholds.'),
       stopMaxWords: int(th, 'stop_max_words', 'thresholds.'),
       presenceMaxWords: int(th, 'presence_max_words', 'thresholds.'),
-      dictationEndMaxWords: int(th, 'dictation_end_max_words', 'thresholds.'),
-      /** v11 (spec L-014): a longer dictation line that opens with an end phrase gets "Is that all?" up to this length. */
-      dictationAskMaxWords: intOr(th, 'dictation_ask_max_words', 'thresholds.', 20),
-      saveAnswerMaxWords: int(th, 'save_answer_max_words', 'thresholds.'),
       callSuspectConf: dbl(th, 'call_suspect_conf', 'thresholds.'),
       sleepConf: dblOr(th, 'sleep_conf', 'thresholds.', 0.85),
       /** v5: a low-risk ack equal to one of Nandi's last n lines is dropped; 0 = off. */
@@ -196,8 +193,7 @@ export function parsePack(input) {
       stopWords: new Set(list(w, 'stop_words', 'words.')),
       stopPhrases: list(w, 'stop_phrases', 'words.'),
       dictationEnd: list(w, 'dictation_end', 'words.'),
-      /** v11 (spec L-014): closers allowed around an end phrase ("please", "complete it", "बोलना था"), and the
-       *  words that answer "Is that all?" with "more". An older pack: none (the v10 rule, a short line only). */
+      /** Around the ending words of long listening ("please", "बोलना था"), and what asks for more time; see longWords.js. */
       dictationEndTail: listOr(w, 'dictation_end_tail', 'words.'),
       more: listOr(w, 'more', 'words.'),
       removeLast: list(w, 'remove_last', 'words.'),
@@ -210,6 +206,8 @@ export function parsePack(input) {
         .map(k => [k, listOr(w.whom ?? {}, k, 'words.whom.')])),
       /** v28 (spec L-037): the words that point back to an earlier line ("the previous command", "जो मैंने बोला"); see LiveRules.back. */
       back: Object.fromEntries(['which', 'order', 'line', 'that', 'said', 'about', 'past', 'mine', 'do', 'no', 'small'].map(k => [k, listOr(w.back ?? {}, k, 'words.back.')])),
+      /** v29 (spec L-038): the words around a long command, see longWords.js; null in an older pack: no long listening. */
+      long: 'long' in w ? Object.fromEntries(LONG_LISTS.map(k => [k, list(w.long, k, 'words.long.')])) : null,
       yes: new Set(list(w, 'yes', 'words.')),
       no: new Set(list(w, 'no', 'words.')),
       yesPhrases: list(w, 'yes_phrases', 'words.'),
@@ -232,18 +230,16 @@ export function parsePack(input) {
     persona: persona(root),
     judge: {
       maxTokens: int(j, 'max_tokens', 'judge.'),
-      tidyMaxTokens: int(j, 'tidy_max_tokens', 'judge.'),
       /** v28 (spec L-037): which of the lines that were left out he means; null in an older pack. */
       find: 'find_system' in j ? { system: str(j, 'find_system', 'judge.'), schema: obj(j, 'find_schema', 'judge.'),
         maxTokens: int(j, 'find_max_tokens', 'judge.') } : null,
+      /** v29 (spec L-038): what a piece of something long is, when the word lists do not know it; null in an older pack. */
+      long: 'long_system' in j ? { system: str(j, 'long_system', 'judge.'), schema: obj(j, 'long_schema', 'judge.'),
+        maxTokens: int(j, 'long_max_tokens', 'judge.') } : null,
       effort: str(j, 'effort', 'judge.'),
       thinking: str(j, 'thinking', 'judge.'),
       system: str(j, 'system', 'judge.'),
-      tidySystem: str(j, 'tidy_system', 'judge.'),
       verdictSchema: obj(j, 'verdict_schema', 'judge.'),
-      tidySchema: obj(j, 'tidy_schema', 'judge.'),
-      tidyUserPrefix: str(j, 'tidy_user_prefix', 'judge.'),
-      tidyLinePrefix: str(j, 'tidy_line_prefix', 'judge.'),
     },
     /** Brain mode: the judge's extra instructions, the reporter's prompt and the task timings. */
     brain: {

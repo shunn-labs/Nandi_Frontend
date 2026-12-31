@@ -67,3 +67,14 @@ test('a command about the cards is marked, and so is what Nandi says about it, u
   late = said(late, 'Your timer is done.', T + HUSH_MS)
   assert.equal(late.entries[1].what, undefined, 'much later it is about something else')
 })
+
+test('the pieces of something long are marked: the Transcript has them, the Nandi box does not (spec L-038)', () => {
+  let log = initialLiveLog()
+  const line = (id, text, what) => ({ id, text, to: 'nandi', what })
+  const lines = [line('1', 'long listening on', 'long listening on'), line('2', 'Open the sheet.', 'long listening'), line('3', "That's it.", 'long listening')]
+  log = liveLogStep(log, { on: true, listening: true, mode: 'dictation', lines, said: 'Shall I start?' }, T)
+  log = liveLogStep(log, { on: true, listening: true, mode: 'talking', lines: [...lines, line('4', 'yes', 'long listening: started')], said: 'Okay.' }, T + 5000)
+  log = liveLogStep(log, { on: true, listening: true, mode: 'talking', lines: [line('5', 'what is the time', 'question')], said: 'The sheet is open.' }, T + 9000)
+  assert.deepEqual(log.entries.map(e => [e.text, e.what ?? '']), [['long listening on', 'long'], ['Open the sheet.', 'long'], ["That's it.", 'long'],
+    ['Shall I start?', 'long'], ['yes', 'long'], ['Okay.', ''], ['what is the time', ''], ['The sheet is open.', '']])
+})

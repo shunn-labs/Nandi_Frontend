@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════
-//  conductor.js  –  modes, the judge cascade, talk-over, commands, dictation
+//  conductor.js  –  modes, the judge cascade, talk-over, commands, long listening
 //
 //  A line-by-line port of the agent's mind/modes.py (via Kotlin Conductor.kt;
 //  conductor.test.js copies its tests).
@@ -7,7 +7,8 @@
 //  Modes
 //    idle       always listening; acts on its name, or on lines Haiku is sure (>= 0.75) were for it
 //    talking    a conversation is open (12 s after the last exchange): follow-ups need no name (>= 0.5)
-//    dictation  a long plan: lines are collected with no model call; "go on" at pauses; "bas" ends it
+//    long       he tells something long (spec L-038, longListen.js): the pieces are kept and nothing is said, until his ending
+//               words; "Shall I start?" once, and at his yes the whole text goes to the brain (on the wire: "dictation")
 //    busy       call / meeting / study: answers only to its name, never speaks unprompted
 //
 //  Talking over Nandi: its voice never changes because of what the mic hears
@@ -50,7 +51,7 @@
 //      the blue only when Haiku is sure (>= sleep_conf), else it stays awake without a word
 //    "… and then you can sleep" → the line's commands first (sleep_wait_s at most, a longer one goes on
 //      without her), what did not work is told, then goodbye
-//    idle_sleep_min quiet minutes (nothing said to Nandi or by her, no work open, no card, no dictation,
+//    idle_sleep_min quiet minutes (nothing said to Nandi or by her, no work open, no card, no long listening,
 //      no PC agent) → by itself, without a word. Other people's talk does not keep it awake.
 //  Tasks already given are not cancelled by sleep (that is "ruko"): their results are still told.
 //
@@ -88,7 +89,7 @@
 //  a card, and the words. The page tells Live every card by its id (needsYou(title, open, { id })) and hands it
 //  the question ({ id, say, listen_s }):
 //    it is said at the next card_quiet_s of quiet, before any result or Dak offer, not during a call or a
-//      dictation; also for a card of a typed command. Nothing is said about a card without a question. Results
+//      long listening; also for a card of a typed command. Nothing is said about a card without a question. Results
 //      wait until he has answered, or his time is over;
 //    while such a card is open, a line of up to card_max_words goes to the door first (Haiku starts on it
 //      meanwhile); "mat karo" and "cancel" are answers then, not "stop talking". No answer is: a sentence that
@@ -117,7 +118,7 @@
 //  only when he must know more ("There is no card 4"). A free sentence ("make the camera bigger and remove the other
 //  one") Haiku judges as usual; when it was meant for Nandi and the brain says it can do it (Verdict.screen), it goes
 //  to the same door, marked judged. "none" either way = an ordinary line. In the PC agent mode only a line that names a
-//  card, the screen, a key or Dak is asked about. Never in a dictation, nor in busy without the name.
+//  card, the screen, a key or Dak is asked about. Never in long listening, nor in busy without the name.
 //
 //  Hearing him from farther away (spec L-028, pack v24):
 //    a sentence cut by a pause ("open the camera on… my tab") is put together before anything reads it (joiner.js);
@@ -134,7 +135,7 @@
 //
 //  Injected (README.md): voice { speaking, overlaps, textsBetween, lastText,
 //  stop, say(text, signal), clip(key, signal) }, judge { lastError,
-//  judge(ctx, signal), tidy(lines, signal), report(facts, signal) }, executor
+//  judge(ctx, signal), report(facts, signal), find(lines, words, signal), long(piece, signal) }, executor
 //  { run(command, signal), cancel() }. Replies run as launched jobs (Kotlin's
 //  scope.launch) under `signal`; not re-entrant: one caller at a time.
 // ═══════════════════════════════════════════════════════════
@@ -147,10 +148,18 @@ import { Queue } from './queue.js'
 import { LiveRules, Similarity } from './rules.js'
 import { CancelledError, childController, errMessage, guard, isCancel, launch, monotonicNow, throwIfCancelled } from './scheduler.js'
 import { ScreenLine } from './screenLine.js'
-import { NOTHING_DONE, SkippedLines, otherVoice } from './skipped.js'
+import { LongListen } from './longListen.js'
+import { LongWords } from './longWords.js'
+import { LONG_KEPT, NOTHING_DONE, SkippedLines, otherVoice } from './skipped.js'
 import { HeardLine, JudgeContext, Verdict, liveData } from './types.js'
 
-export const LiveMode = Object.freeze({ IDLE: 'idle', TALKING: 'talking', DICTATION: 'dictation', BUSY: 'busy' })
+/** LONG keeps the name the phone app and older pages know. */
+export const LiveMode = Object.freeze({ IDLE: 'idle', TALKING: 'talking', LONG: 'dictation', BUSY: 'busy' })
+
+/** A headline as a spoken sentence: a full stop when it has no end mark of its own. */
+function sentence(t) {
+  return /[.!?।…]$/.test(t) ? t : `${t}.`
+}
 
 /** The verdicts that become a task for the brain (brain mode). */
 const TASK_KINDS = new Set(['quick_command', 'correction', 'question'])
@@ -195,36 +204,14 @@ const FIND_MANY = 3
 /** A line for Nandi that the judge had no work and no answer for goes to the brain from this many words, when it was this sure. */
 const PASS_WORDS = 3
 const PASS_CONF = 0.7
+/** spec L-038: so long may the small AI take to read a piece of something long; else it is a part of what he tells. */
+const LONG_READ_S = 2
+/** What the judge may take "I will tell you a long command, listen" for, besides long_plan. */
+const HINT_KINDS = new Set(['chat', 'presence', 'none', 'correction', 'question'])
 /** "Okay, that one: …" names a command of up to this many words. */
 const BACK_SAY_WORDS = 14
 /** A line slower than this from the transcriber notes how busy the server was. */
 const SLOW_STT_MS = 3000
-
-/**
- * What the brain is told when a dictation ends (spec L-010). His own opening words come first, so a
- * long command that was taken for dictation ("add these to my pending task sheet: …") is still done
- * as he asked; only when he just wanted it noted does it become a note.
- */
-export function dictationHandoff(raw, title, points) {
-  const first = String((raw || []).find(x => !isBlank(x)) || '').trim().slice(0, 300)
-  const head = first ? `I dictated this to you, starting with: "${first}". ` : 'I dictated this to you. '
-  return head + 'Do what I asked in it; if I only asked you to note it, save it in my notes. ' +
-    (title ? `Title: ${title}. ` : '') + 'Points: ' + (points || []).join('; ')
-}
-
-/** A headline as a spoken sentence: a full stop when it has no end mark of its own. */
-function sentence(t) {
-  return /[.!?।…]$/.test(t) ? t : `${t}.`
-}
-
-/** A tidied plan waiting for "Save kar doon?" (deadline: Live clock seconds). */
-export class PendingSave {
-  constructor(tidy, raw, deadline) {
-    this.tidy = tidy
-    this.raw = raw
-    this.deadline = deadline
-  }
-}
 
 /** The lines he means, as one line for the judge: he may have given two commands, or one in two pieces. */
 function saidBefore(entries) {
@@ -280,15 +267,14 @@ export class Conductor {
     this.handledStopAt = -1e9
     /** A partial that looked like you talking over Nandi; the next partial must confirm it. */
     this.talkOver = ''
-    // dictation
-    this.draft = []
-    this.dictStarted = 0
-    this.dictLast = 0
-    this.lastBackchannel = -1e9
-    this.newSinceBc = false
-    /** When Nandi asked "Is that all?" (spec L-014); his next line within dictation_end_answer_s answers it. */
-    this.endAskedAt = -1e9
-    this.pendingSave = null
+    // long listening (spec L-038)
+    this.longWords = new LongWords(pack.words, this.rules)
+    /** What he has told so far (LongListen); null = that mode is off. */
+    this.long = null
+    /** The same while he is on a call: it goes on after it. */
+    this.longKept = null
+    /** false (LIVE_LONG_LISTENING=off): nothing begins it; a long command goes to the brain as he said it. */
+    this.canLong = this.longWords.known
     // commands
     this.cmdJob = null
     this.cmdPhase = ''                       // speaking | holding | working
@@ -326,8 +312,6 @@ export class Conductor {
     this.reporter = null
     /** Judge calls in flight (no report starts meanwhile). */
     this.thinking = 0
-    /** Dictation is wrapping up (tests set it to keep the dictation timers quiet). */
-    this.finishing = false
     // sleep: set by a device that can sleep (the Sleeper); null = never sleeps (a build without one)
     /** Puts Live to sleep: async (reason) with reason = "rule", "asked", "then", "card", "idle" or "call". */
     this.sleeper = null
@@ -435,7 +419,7 @@ export class Conductor {
   /** spec L-028: a line that is never kept waiting for more: it is short work, or nothing may be put behind it. */
   neverWaits(line) {
     const text = line.text
-    if (this.asleep || this.mode === LiveMode.DICTATION) return true
+    if (this.asleep || this.mode === LiveMode.LONG) return true
     if (this.rules.isStop(text) || this.rules.isSleep(text) || this.rules.isPresence(text)) return true
     if (this.pcReady && this.pc.wants(text) !== '') return true
     return this.voice.overlaps(line.started, line.ended) && this.rules.isEcho(text, this.voice.textsBetween(line.started, line.ended))
@@ -465,7 +449,7 @@ export class Conductor {
     if (this.asleep) return
     if (this.joiner != null) text = this.joiner.partial(text)    // spec L-028: with the half before it
     const now = this.clock()
-    this.bus.emit('partial', { text })
+    this.bus.emit('partial', { text: this.long != null ? this.long.shown(text) : text })
     const speaking = this.voice.speaking
     this.notePartial(text, now, speaking)                        // spec L-019: it may start the judge early
     if (!speaking) this.partialAt = now
@@ -475,7 +459,7 @@ export class Conductor {
       return
     }
     this.partialAt = now
-    if (this.rules.isStop(text)) {
+    if (this.rules.isStop(text) && this.long == null) {          // (spec L-038: "stop" is a word like any other in it)
       this.handledStopAt = now
       const named = this.rules.hasName(text)
       // spec L-013: with the voice door, "Nandi, stop …" heard while Nandi is silent stops no work yet:
@@ -526,15 +510,20 @@ export class Conductor {
     this.cardWake = reason === 'card' ? { at: now } : null       // spec L-017
     this.talkOver = ''
     this.openTalk()
+    const kept = this.longKept                                   // spec L-038: he was telling something when the call came
+    this.longKept = null
+    if (kept != null && reason === 'call') this.resumeLong(kept)
+    else if (kept != null) this.keepLong(kept)
     this.state()
   }
 
   /**
-   * Live goes to sleep (its sleeper calls this). Lines still queued are dropped; a plan being
-   * dictated is kept as heard; tasks already given are NOT cancelled (sleep is not "ruko").
+   * Live goes to sleep (its sleeper calls this). Lines still queued are dropped; tasks already given are NOT cancelled
+   * (sleep is not "ruko"). A long command he is telling goes on after a call (forCall); else it stays among the lines
+   * she left out (spec L-038).
    * told: what she was just saying of a result counts as told; else it is told after a call (spec L-034).
    */
-  async fallAsleep({ stopVoice = true, told = true } = {}) {
+  async fallAsleep({ stopVoice = true, told = true, forCall = false } = {}) {
     this.endPc('sleep', true)                                    // spec L-024: awake again is the ordinary Live
     this.releaseParked(false)                                    // a command he gave still goes (sleep is not "ruko")
     this.closeOffer()                                            // spec L-016: an offer not said yet goes back to the brain
@@ -554,16 +543,10 @@ export class Conductor {
       this.voice.stop()
       if (told && this.reporter) this.reporter.hush()
     }
-    if (this.pendingSave != null) this.finishSave(true, true)
-    if (this.mode === LiveMode.DICTATION) {
-      const draft = this.endDictation().filter(x => !isBlank(x))
-      this.finishing = false
-      if (draft.length) {
-        const f = this.store.saveNote('Plan', draft, draft)
-        this.bus.emit('notice', { text: `Going to sleep: saved the plan as heard (${f.name})` })
-        if (this.tasks) this.tasks.add(dictationHandoff(draft, '', draft), draft.join(' '), 'mixed', { holdS: 0 })
-      }
-    }
+    const long = this.long ?? this.longKept
+    this.long = null
+    this.longKept = forCall ? long : null
+    if (long != null && !forCall) this.keepLong(long)
     this.talkUntil = 0
     this.switchMode(LiveMode.IDLE)
     this.onUserTalking(false)
@@ -605,6 +588,19 @@ export class Conductor {
   /** Whom this sentence is for, when he has corrected it before: nandi | not_nandi | ''. */
   whose(text) {
     return this.learned != null ? this.learned.whose(text, this.mode) : ''
+  }
+
+  /** Does he begin something long with this line (LongWords.begins)? Its name is enough; the wish needs her name or an open conversation. */
+  wantsLong(text, named) {
+    if (!this.canLong || this.whose(text) === 'not_nandi') return null
+    const r = this.longWords.begins(text)
+    return r != null && (r.byName || named || this.mode === LiveMode.TALKING) ? r : null
+  }
+
+  /** The long command he told before and that was not started, when he asks for it: its entry in the skipped list, or null. */
+  keptLong(text, named) {
+    if (!(named || this.mode === LiveMode.TALKING) || !this.longWords.wantsKept(text)) return null
+    return this.skipped.list().filter(x => x.rec.long).at(-1) ?? null
   }
 
   /** Is it said by name, for the judge? With her name, going on from a line with it, or one he has said is for her. */
@@ -723,8 +719,6 @@ export class Conductor {
       const [kind, line] = item
       try {
         if (kind === 'line') await this.handle(line, signal)
-        else if (kind === 'finish_dictation') await this.finishDictation(signal)
-        else if (kind === 'save_timeout') { if (this.pendingSave != null) this.finishSave(true) }
       } catch (e) {
         if (isCancel(e)) throw e
         this.bus.emit('notice', { text: `Internal error while handling a ${kind}: ${errMessage(e)}` })
@@ -737,28 +731,8 @@ export class Conductor {
     const now = this.clock()
     if (this.joiner != null) this.joiner.tick(now, this.userTalking, this.lastUserEnd)   // spec L-028: nobody went on
     this.partialTick(now)                                        // spec L-019: the judge on a partial that settled
-    if (this.mode === LiveMode.TALKING && now > this.talkUntil && !this.voice.speaking && !this.commandActive &&
-      this.pendingSave == null) {
-      this.switchMode(LiveMode.IDLE)
-    }
-    if (this.mode === LiveMode.DICTATION && !this.finishing) {
-      if (this.newSinceBc && !this.userTalking && !this.voice.speaking && now - this.lastUserEnd >= this.t.dictationPauseS &&
-        now - this.lastBackchannel >= this.t.backchannelGapS) {
-        this.lastBackchannel = now
-        this.newSinceBc = false
-        this.clip('go_on')
-      }
-      if (!this.userTalking && !this.voice.speaking &&
-        now - Math.max(this.dictLast, this.lastUserEnd, this.dictStarted) >= this.t.dictationTimeoutS) {
-        this.finishing = true
-        this.queue.send(['finish_dictation', null])
-      }
-    }
-    const ps = this.pendingSave
-    if (ps != null && now > ps.deadline && !this.voice.speaking) {
-      this.pendingSave = new PendingSave(ps.tidy, ps.raw, Infinity)
-      this.queue.send(['save_timeout', null])
-    }
+    if (this.mode === LiveMode.TALKING && now > this.talkUntil && !this.voice.speaking && !this.commandActive) this.switchMode(LiveMode.IDLE)
+    if (this.long != null) this.longTick(now)                    // spec L-038
     if (this.mode === LiveMode.BUSY && now - Math.max(this.busyLast, this.lastUserEnd) > this.t.busyTimeoutS) {
       this.switchMode(LiveMode.IDLE)
     }
@@ -767,7 +741,7 @@ export class Conductor {
       const quiet = !this.userTalking && now - Math.max(this.lastUserEnd, p.at) >= this.t.mergeWaitS
       if (quiet || now - p.at >= this.t.mergeS + this.t.mergeWaitS) this.releaseParked()
     }
-    if (this.pcOn) this.pcTick(now)                              // spec L-024: nothing said to the PC agent for long
+    if (this.pcOn && this.long == null) this.pcTick(now)                              // spec L-024: nothing said to the PC agent for long
     this.cardTick(now)                                           // spec L-017: a card's question before any result
     if (this.sleepSoon != null) this.sleepTick(now)              // spec L-029: "… and then you can sleep"
     if (this.reporter) {                                         // brain mode: results, at your pause
@@ -781,7 +755,7 @@ export class Conductor {
   /** No result is told now: a card asks, a line of his is being decided or waits for its next half, or it is not the time. */
   get reportHold() {
     return this.asking || this.thinking > 0 || this.handling > 0 || this.parked != null || this.halfSaid || this.lineQueued() ||
-      this.mode === LiveMode.BUSY || this.mode === LiveMode.DICTATION || this.pendingSave != null
+      this.mode === LiveMode.BUSY || this.mode === LiveMode.LONG
   }
 
   /** spec L-023: is it still a pause? The reporter asks just before a report's first sound: writing it took a moment. */
@@ -814,14 +788,16 @@ export class Conductor {
 
     if (this.voice.overlaps(line.started, line.ended) && this.rules.isEcho(text, this.voice.textsBetween(line.started, line.ended))) {
       this.meter.add('echo_dropped')
-      return this.done(rec, 'echo', "Nandi's own voice", 'rule')
+      this.done(rec, 'echo', "Nandi's own voice", 'rule')
+      return this.showLong()
     }
     const voiceCheck = this.checkVoice(line, signal)              // spec L-011: starts now, awaited only before acting
     if (this.parked != null && !this.mergeable(line)) this.releaseParked()    // spec L-015: this line does not go on from it
 
     const sl = this.sleeper
     if (sl != null) {                                            // a device that can sleep
-      if (this.rules.isSleep(text)) {                            // "Nandi, so jao": at once
+      const closing = this.long != null && (this.long.asked || this.long.ending != null)   // "that's it … you can sleep now": after it
+      if (this.rules.isSleep(text) && !closing) {                // "Nandi, so jao": at once
         this.done(rec, 'nandi', 'sleep', 'rule')
         await sl('rule')
         return
@@ -833,6 +809,8 @@ export class Conductor {
         }
       }
     }
+
+    if (this.long != null) return this.longLine(line, rec, voiceCheck, signal)         // spec L-038
 
     if (this.pcOn && this.pc.wants(text) === 'off') {            // spec L-024: before the stop words ("stop the PC agent")
       if (this.voice.speaking) this.hush()
@@ -900,15 +878,6 @@ export class Conductor {
       }
     }
 
-    if (this.pendingSave != null) {                              // answer to "Save kar doon?"
-      const yn = this.rules.yesNo(text)
-      if (yn != null && this.rules.wordCount(text) <= this.th.saveAnswerMaxWords) {
-        if (this.voice.speaking) this.voice.stop()
-        this.finishSave(yn)
-        return this.done(rec, 'nandi', 'chat', 'rule (save answer)')
-      }
-    }
-
     if (!unsure && this.dak != null && this.dak.phase !== 'waiting' && this.dakAnswer(text, rec)) return undefined   // spec L-016
 
     if (this.voice.speaking) {                                   // you talked over Nandi
@@ -916,10 +885,6 @@ export class Conductor {
       if (nod && !(this.cardKnown(line) && !this.nodsElsewhere(line))) return this.done(rec, 'skip', 'filler while Nandi talks', 'rule')
       this.voice.stop()
     }
-
-    if (this.pendingSave != null) this.finishSave(true, true)   // moved on without answering: keep it
-
-    if (this.mode === LiveMode.DICTATION) return this.dictationLine(line, rec, signal)
 
     if (this.rules.isPresence(text)) {
       this.clip('presence')
@@ -945,6 +910,8 @@ export class Conductor {
         return this.done(rec, 'skip', 'busy: name needed', 'rule')
       }
     }
+    const long = this.wantsLong(text, named)                     // spec L-038: "I want to tell you a big task, listen carefully"
+    if (long != null) return this.beginLong(rec, line, long.rest)
     const pcWants = this.pcReady ? this.pc.wants(text) : ''       // spec L-024: past the voice check: his voice only
     if (pcWants !== '') {
       if (pcWants === 'on' && unsure) return this.askCloser(rec, line, named)
@@ -960,11 +927,24 @@ export class Conductor {
     /** spec L-037: the lines left out before that he wants done now. */
     let missed = []
     const back = forced ? '' : this.pointsBack(text, named, whom)
-    if (back !== '') {
+    const kept = forced ? null : this.keptLong(text, named)       // spec L-038: "do that long command"
+    if (kept != null) missed = [kept]
+    else if (back !== '') {
       missed = await this.findSkipped(text, back === 'sure', whom === 'nandi' && this.rules.back(text) === '', signal)
       if (this.asleep) return this.done(rec, 'skip', 'asleep before the answer came', 'rule')
     }
     if (missed.length) {
+      const long = missed.find(x => x.rec.long)                  // spec L-038: what he told her at length and she never began
+      if (long != null) {
+        if (unsure) return this.askCloser(rec, line, true)
+        this.dropEarly()
+        this.tookSkipped([long], 'voice')
+        rec.back = [long.rec.id]
+        this.giveLong(long.rec.text, rec, line, long.rec.lang)
+        this.done(rec, 'nandi', 'quick_command', 'rule')
+        this.lastActed = rec
+        return undefined
+      }
       judgedText = saidBefore(missed)
       forced = true
     }
@@ -1066,6 +1046,18 @@ export class Conductor {
       if (r != null && r.status === 'screen') {
         this.applyDoor(r, rec)
         return this.actRest(v, judgedText, rec, line, [], 'screen', 'door')
+      }
+    }
+    // spec L-038: something long: he only says that it is coming, or here it is
+    if (v.kind === 'long_plan' || (HINT_KINDS.has(v.kind) && !v.command && this.canLong && this.longWords.hints(judgedText))) {
+      const r = this.canLong ? await this.readLong('not begun', judgedText, signal) : null
+      if (this.asleep) return this.done(rec, 'skip', 'asleep before the answer came', 'rule')
+      if (r != null ? r.is === 'announces' : v.kind === 'long_plan' && this.canLong && this.longWords.announces(judgedText)) {
+        return this.beginLong(rec, line)
+      }
+      if (v.kind === 'long_plan') {
+        v = new Verdict('nandi', 'quick_command', v.confidence, '', judgedText, v.lang, v.ms, v.tokens, false, this.rules.isRisky(judgedText) ? 'high' : 'low')
+        v.dictated = true
       }
     }
     if (this.nothingFor(v)) {                                    // spec L-037: a line for her never just vanishes
@@ -1171,12 +1163,12 @@ export class Conductor {
    */
   mayJudgeEarly(line, named, stop, now) {
     const text = line.text
-    if (stop || this.mode === LiveMode.DICTATION || this.pendingSave != null) return false
+    if (stop || this.mode === LiveMode.LONG) return false
     if (!named && this.whose(text) === 'not_nandi') return false
     if (!named && this.others >= OTHERS_TALK) return false       // spec L-030: a TV is on: the voice check first
     if (this.pcOn || (this.pcReady && this.pc.wants(text) !== '')) return false      // spec L-024
     if (this.sleeper != null && this.rules.isSleep(text)) return false
-    if (this.rules.isPresence(text) || this.rules.isBusyOn(text)) return false
+    if (this.rules.isPresence(text) || this.rules.isBusyOn(text) || this.wantsLong(text, named) != null) return false
     if (this.mode === LiveMode.BUSY && (!named || this.rules.isBusyOff(text))) return false
     const whom = this.saysWhom(text, named, now)
     if (whom === 'not_nandi' || this.pointsBack(text, named, whom) === 'sure') return false
@@ -1229,11 +1221,11 @@ export class Conductor {
    * ready when the final line comes hang_ms + the transcriber's commit later. A partial that changes drops a
    * call started on the words before. Not while Nandi speaks (his words then are about talking over her, above),
    * nor Nandi's own voice transcribed just after she stopped (the echo check onPartial uses: its final is
-   * dropped as echo, so a call on it could only be wasted), not in dictation (no model call there), not a stop
+   * dropped as echo, so a call on it could only be wasted), not in long listening, not a stop
    * word (a rule settles it), and never in an older pack (0).
    */
   notePartial(text, now, speaking) {
-    if (!(this.t.earlyJudgeMs > 0) || speaking || this.mode === LiveMode.DICTATION || this.rules.isStop(text)) return
+    if (!(this.t.earlyJudgeMs > 0) || speaking || this.mode === LiveMode.LONG || this.rules.isStop(text)) return
     if (this.rules.isEcho(text, this.voice.textsBetween(now - 6, now))) return
     const p = this.partialEarly
     if (p != null && LiveRules.norm(p.text) === LiveRules.norm(text)) return
@@ -1543,9 +1535,6 @@ export class Conductor {
       this.spawn(sig => rep.statusNow(v.lang, sig))
     } else if (v.kind === 'presence') {
       this.clip('presence')
-    } else if (v.kind === 'long_plan') {
-      this.startDictation(text)
-      this.clip('dictation_start')
     } else if (v.kind === 'cancel') {
       if (tl == null) {
         if (this.commandActive) this._cancelCommand(true)
@@ -1597,7 +1586,7 @@ export class Conductor {
     const idleS = this.inCall ? CALL_IDLE_S : this.idleSleepS
     if (!(idleS > 0)) return
     const rep = this.reporter
-    if (this.voice.speaking || this.workOpen || this.parked != null || this.asking || this.dak != null || this.pendingSave != null ||
+    if (this.voice.speaking || this.workOpen || this.parked != null || this.asking || this.dak != null ||
       this.sleepSoon != null || this.pcOn || (rep != null && (rep.busy || rep.box.length > 0)) ||
       !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) {
       this.usedAt = now
@@ -1659,7 +1648,7 @@ export class Conductor {
       risky ||= high
       quickOnes &&= quick != null
       const task = tl.add(p.command, text, v.lang, { lineId: rec.id, holdS: high ? this.t.holdS : this.t.holdLowS,
-        heardAt: line ? line.ended : 0, quick, effort, kind, speaker, partOf, after: p.after ? given[given.length - 1] ?? null : null })
+        heardAt: line ? line.ended : 0, quick, effort, kind, speaker, partOf, dictated: p.dictated === true, after: p.after ? given[given.length - 1] ?? null : null })
       if (task == null) continue
       given.push(task)
       if (high) held.push(task)
@@ -1802,7 +1791,7 @@ export class Conductor {
   cardQuiet(now) {
     if (this.asleep || this.voice.still || !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) return false
     if (this.voice.speaking || this.userTalking || this.thinking > 0 || this.handling > 0 || this.parked != null || this.halfSaid) return false
-    if (this.pendingSave != null || this.lineQueued()) return false
+    if (this.lineQueued()) return false
     if (this.reporter != null && this.reporter.busy) return false
     return now - this.lastUserEnd >= this.cardQuietS
   }
@@ -1895,7 +1884,7 @@ export class Conductor {
   endPc(why, quiet = false) {
     if (!this.pcOn) return false
     this.pc.on = false
-    if (this.mode !== LiveMode.DICTATION) this.setHang(this.pauseMs)
+    if (this.mode !== LiveMode.LONG) this.setHang(this.pauseMs)
     this.bus.emit('pc_mode', { on: false, why })
     if (!quiet && !this.asleep) this.clip('pc_off')
     return true
@@ -1920,7 +1909,7 @@ export class Conductor {
   pcEarly(text) {
     const pc = this.pc
     const key = LiveRules.norm(text)
-    if (key === pc.prepared || this.mode === LiveMode.BUSY || this.mode === LiveMode.DICTATION) return
+    if (key === pc.prepared || this.mode === LiveMode.BUSY || this.mode === LiveMode.LONG) return
     if (this.rules.isFiller(text) || pc.wants(text) !== '' || this.asking || (this.sleeper != null && this.rules.isSleep(text))) return
     pc.prepared = key
     this.tasks.prepare(text)
@@ -2017,7 +2006,7 @@ export class Conductor {
   dakQuiet(now) {
     if (this.asleep || this.voice.still || !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) return false
     if (this.voice.speaking || this.userTalking || this.thinking > 0 || this.handling > 0 || this.commandActive) return false
-    if (this.pendingSave != null || this.sleepSoon != null || this.parked != null || now < this.doorAskUntil || this.lineQueued()) return false
+    if (this.sleepSoon != null || this.parked != null || now < this.doorAskUntil || this.lineQueued()) return false
     if (this.asking || this.halfSaid) return false               // spec L-017: one question at a time
     const r = this.reporter
     if (r != null && (r.busy || r.box.length || r.notes.length)) return false
@@ -2139,7 +2128,7 @@ export class Conductor {
   /** May this line be about the cards on his screen, and may such a line act now (spec L-025)? */
   aboutScreen(text, named) {
     if (this.screenLine == null || !this.doorReady || !this.tasks.canScreen) return false
-    if (this.mode === LiveMode.DICTATION || (this.mode === LiveMode.BUSY && !named)) return false
+    if (this.mode === LiveMode.LONG || (this.mode === LiveMode.BUSY && !named)) return false
     return this.screenLine.may(text, this.pcOn)
   }
 
@@ -2281,115 +2270,232 @@ export class Conductor {
       .split('{options}').join(options)
   }
 
-  // ── dictation ───────────────────────────────────────────────────────
-  startDictation(first) {
-    const now = this.clock()
-    this.draft = [first]
-    this.dictStarted = now
-    this.dictLast = now
-    this.lastBackchannel = now
-    this.newSinceBc = false
-    this.endAskedAt = -1e9
-    this.finishing = false
-    this.switchMode(LiveMode.DICTATION)
+  // ── long listening (spec L-038) ─────────────────────────────────────
+  /**
+   * He wants to tell something long: from here on every piece is kept, nothing is decided and Nandi says nothing, until his
+   * ending words and his yes. first: what he said of it already.
+   */
+  beginLong(rec, line, first = '') {
+    this.releaseParked()
+    this.dropEarly()
+    this.long = new LongListen(this.clock())
+    this.long.lang = line.lang
+    this.long.sure = !rec.unsure
+    this.meter.add('long_listening')
+    this.switchMode(LiveMode.LONG)
     this.setHang(this.t.hangDictationMs)
+    if (first !== '') this.longPiece(first, line.ended)
+    if (this.long.ending == null) this.clip(first !== '' ? 'go_on' : 'dictation_start')
+    this.done(rec, 'nandi', 'long listening on', 'rule')
+    this.lastActed = rec
+    this.showLong()
   }
 
-  endDictation() {
-    const d = this.draft
-    this.draft = []
-    this.setHang(this.pauseMs)
+  /** The call is over: he was telling something when it came. */
+  resumeLong(kept) {
+    const now = this.clock()
+    this.long = kept
+    kept.last = now
+    if (kept.asked) {                                            // the question again
+      kept.asked = false
+      kept.ending = { at: now }
+    }
+    this.switchMode(LiveMode.LONG)
+    this.setHang(this.t.hangDictationMs)
+    this.showLong()
+  }
+
+  /** His words so far stay on the screen between two pieces. */
+  showLong() {
+    if (this.long != null) this.bus.emit('partial', { text: this.long.shown() })
+  }
+
+  /** The mode is over; an ordinary conversation again. → what he had told. */
+  endLong() {
+    const lt = this.long
+    this.long = null
     this.switchMode(LiveMode.TALKING)
     this.openTalk()
-    return d
+    this.bus.emit('partial', { text: '' })
+    return lt
   }
 
-  /**
-   * A line heard while dictating (spec L-010; L-014 for the ending). An end line ("bas", "No, that's it.
-   * इतना ही बोलना था") finishes; a line that opens with an end phrase but goes on ("that's it about the
-   * motor, now the battery") is kept and Nandi asks "Is that all?": "yes" or an end word within
-   * dictation_end_answer_s finishes (the answer is not kept), "more"/"no" goes on with "go on".
-   */
-  async dictationLine(line, rec, signal) {
+  /** One line of his while he tells something long. */
+  async longLine(line, rec, check, signal) {
+    const lt = this.long
     const text = line.text
     const now = this.clock()
-    const asked = now - this.endAskedAt <= this.t.dictationEndAnswerS
-    if (this.rules.isDictationEnd(text) || (asked && this.rules.yesNo(text) === true)) {
-      this.endAskedAt = -1e9
-      this.done(rec, 'nandi', 'dictation end', 'rule')
-      await this.finishDictation(signal)
-      return
-    }
-    if (asked && (this.rules.isMore(text) || this.rules.yesNo(text) === false)) {
-      this.endAskedAt = -1e9
-      this.lastBackchannel = now
-      this.newSinceBc = false
-      this.clip('go_on')
-      return this.done(rec, 'nandi', 'dictation goes on', 'rule')
-    }
-    if (this.rules.isRemoveLast(text)) {
-      if (this.draft.length > 1) this.draft.pop()
-      this.clip('removed')
-      return this.done(rec, 'nandi', 'remove last', 'rule')
-    }
-    if (this.rules.isCancelPlan(text)) {
-      this.endDictation()
-      this.clip('discarded')
-      return this.done(rec, 'nandi', 'plan discarded', 'rule')
-    }
-    this.draft.push(text)
-    this.dictLast = now
-    this.bus.emit('draft', { lines: [...this.draft] })
-    if (this.rules.dictationEndAsk(text)) {                      // spec L-014: it sounded like the end
-      this.endAskedAt = now
-      this.lastBackchannel = now
-      this.newSinceBc = false
-      this.clip('end_ask')
-      return this.done(rec, 'nandi', 'dictation: is that all?', 'rule')
-    }
-    this.newSinceBc = true
-    this.done(rec, 'nandi', 'dictation', 'rule')
-  }
-
-  async finishDictation(signal = this.signal) {
-    if (this.mode !== LiveMode.DICTATION) {
-      this.finishing = false
-      return
-    }
-    const d = this.endDictation()
-    this.finishing = false
-    const content = d.filter(x => !isBlank(x))
-    if (!content.length) {
-      this.clip('ok')
-      return
-    }
-    const tidy = await guard(this.judge.tidy(content, signal), signal)
-    if (tidy == null) {
-      const f = this.store.saveNote('Plan', content, content)
-      this.bus.emit('notice', { text: `Saved the plan as heard (tidy failed): ${f.name}` })
-      this.clip('saved')
-      return
-    }
-    this.pendingSave = new PendingSave(tidy, content, this.clock() + this.t.saveConfirmS)
-    this.bus.emit('plan', { title: tidy.title, points: tidy.points })
-    this.say(tidy.say || `${tidy.points.length} points. Save कर दूँ?`)
-  }
-
-  finishSave(yes, quiet = false) {
-    const ps = this.pendingSave
-    if (ps == null) return
-    this.pendingSave = null
-    if (yes) {
-      const f = this.store.saveNote(ps.tidy.title, ps.tidy.points, ps.raw)
-      this.bus.emit('notice', { text: `Plan saved: ${f.name}` })
-      if (this.tasks) {                                          // brain mode: into Nandi's notes, by its own tools
-        this.tasks.add(dictationHandoff(ps.raw, ps.tidy.title, ps.tidy.points), ps.raw.join(' '), 'mixed', { holdS: 0 })
+    const asked = lt.asked
+    if (check != null) {
+      const who = await this.whoSpoke(check, rec, now, line, signal)
+      const hv = this.heardVoice
+      const answers = asked && hv.verdict === 'short'            // "yes" is too short to know a voice by; the text is his
+      if (who === 'other' && !answers && !(this.vid.unsureMin != null && hv.score != null && hv.score >= this.vid.unsureMin)) {
+        this.others++
+        this.meter.add('voice_skipped')
+        this.done(rec, 'skip', "not the owner's voice", 'voice id')
+        return this.showLong()
       }
-      if (!quiet) this.clip('saved')
-    } else {
-      this.bus.emit('notice', { text: 'Plan discarded' })
-      this.clip('discarded')
+      if (this.asleep || this.long !== lt) return this.done(rec, 'skip', 'asleep before the answer came', 'rule')
+      if (hv.verdict === 'owner') lt.sure = true
+      this.others = 0
+    } else lt.sure = true                                        // no voice check here: every line counts as his
+    if (this.voice.speaking) this.voice.stop()
+    if (line.lang) lt.lang = line.lang
+    const w = this.longWords
+    if ((asked || lt.ending != null) && (this.rules.isSleep(text) || this.rules.thenSleeps(text)) && w.ends(text)?.rest === '') lt.sleep = true
+
+    if (asked) {
+      let a = w.answer(text)
+      if (a.is === '' && a.rest !== '') {
+        const r = await this.readLong('asked', text, signal)
+        if (this.asleep || this.long !== lt) return this.done(rec, 'skip', 'asleep before the answer came', 'rule')
+        if (r != null && r.is !== 'task' && r.is !== 'announces') a = { is: { done: 'start', more: 'more', drop: 'cancel' }[r.is], rest: '', sleep: false }
+      }
+      if (a.sleep) lt.sleep = true
+      if (a.is === 'cancel') return this.dropLong(rec)
+      if (a.is === 'start') {
+        if (a.rest !== '') lt.add(a.rest, line.ended)
+        return this.startLong(rec, line)
+      }
+      if (a.is === 'more') {
+        lt.asked = false
+        lt.last = line.ended
+        if (a.rest !== '') this.longPiece(a.rest, line.ended)
+        else this.clip('go_on')
+        this.done(rec, 'nandi', 'long listening: goes on', 'rule')
+        return this.showLong()
+      }
     }
+    if (w.drops(text)) return this.dropLong(rec)
+    if (w.removes(text)) {
+      lt.removeLast()
+      lt.last = line.ended
+      this.clip('removed')
+      this.done(rec, 'nandi', 'remove last', 'rule')
+      return this.showLong()
+    }
+    if (w.nothing(text)) {                                       // "hmm", "one minute": he thinks
+      lt.last = line.ended
+      this.done(rec, 'nandi', 'long listening: thinks', 'rule')
+      return this.showLong()
+    }
+    this.longPiece(text, line.ended)
+    this.done(rec, 'nandi', 'long listening', 'rule')
+    this.showLong()
+  }
+
+  /** One more piece: his ending words by the word lists, else a small AI call reads it meanwhile. */
+  longPiece(text, at) {
+    const lt = this.long
+    const end = this.longWords.ends(text)
+    const piece = lt.add(text, at, end ? end.rest : null)
+    if (end != null) {
+      if (end.sleep) lt.sleep = true
+      return
+    }
+    const before = lt.pieces.at(-2)?.text ?? ''
+    this.spawn(async (signal) => {
+      lt.reading = true
+      let r = null
+      try {
+        r = await this.readLong('telling', text, signal, before)
+      } finally {
+        if (piece === lt.pieces.at(-1)) lt.reading = false
+      }
+      if (this.long !== lt || piece !== lt.pieces.at(-1) || r == null) return
+      if (r.is === 'done') lt.ends(piece, r.ending)
+      else if (r.is === 'drop' && this.longWords.cancels(text)) { // "cancel this", and the AI has seen that it means all of it
+        lt.removeLast()
+        return this.dropLong()
+      } else if (r.is === 'drop') lt.ending = { at: lt.last }    // other words for it: not dropped on a guess, she asks
+      this.showLong()
+    })
+  }
+
+  /** What a small AI call makes of one piece: { is, ending }, or null (it failed, took too long, or the pack has none). */
+  async readLong(now, piece, signal, before = '') {
+    const ctl = childController(signal)
+    try {
+      return await Promise.race([this.judge.long({ now, before: cpTake(before, 300), piece: cpTake(piece, 1000) }, ctl.signal),
+        this.sleep(LONG_READ_S, ctl.signal).then(() => null)])
+    } catch (e) {
+      if (signal.aborted) throw e
+      return null
+    } finally {
+      this.meter.add('long_read')
+      ctl.controller.abort(new CancelledError('not needed'))
+      ctl.dispose()
+    }
+  }
+
+  /** What is due while he tells something long: the question, or the end of it after five quiet minutes. */
+  longTick(now) {
+    const lt = this.long
+    if (this.handling > 0 || this.lineQueued() || this.voice.speaking) return
+    const others = this.others > 0                               // a TV is on: what the room says does not count as his talking
+    if (this.userTalking && !others) return
+    const heard = !others && this.userStartedAt > lt.last ? this.lastUserEnd : lt.last
+    const due = lt.when(now - heard, { endS: this.t.longEndS, askS: this.t.dictationTimeoutS, giveUpS: this.t.longGiveUpS })
+    if (due === 'ask') {
+      lt.ask()
+      this.warmVoice()
+      this.showLong()
+      this.clip('end_ask')
+    } else if (due === 'over') {
+      this.endLong()
+      this.clip('ok')
+    } else if (due === 'give up') {
+      this.keepLong(this.endLong())
+      this.closeTalk()
+    }
+  }
+
+  /** Not begun, and not lost: the text goes among the lines she left out ("do that long command" has it done). */
+  keepLong(lt) {
+    const text = lt.text
+    if (text === '') return
+    this.done({ id: `${this.wallMs()}-${++this.ids}`, text, lang: lt.lang, mode: LiveMode.LONG, long: true }, 'nandi', LONG_KEPT, 'rule')
+    this.bus.emit('notice', { text: 'Your long command was not started. Say "do that long command" within half an hour to start it.' })
+  }
+
+  /** "Cancel it": kept all the same for half an hour, should that have been a mistake. */
+  dropLong(rec = null) {
+    if (rec != null) this.done(rec, 'nandi', 'long listening: dropped', 'rule')
+    const lt = this.endLong()
+    this.clip('discarded')
+    this.keepLong(lt)
+  }
+
+  /** His yes: the whole text goes to the brain. */
+  startLong(rec, line) {
+    const lt = this.endLong()
+    if (lt.text === '') {
+      this.clip('ok')
+      return this.done(rec, 'nandi', 'long listening: nothing said', 'rule')
+    }
+    rec.pieces = lt.pieces.filter(p => p.keep !== '').length
+    const task = this.giveLong(lt.text, rec, line, lt.lang, lt.sure)
+    this.done(rec, 'nandi', 'long listening: started', 'rule')
+    this.lastActed = rec
+    if (lt.sleep && this.sleeper != null) this.sleepAfter(task != null ? [task] : [], rec)
+  }
+
+  /** A long command in his own words, to be read like a typed one: the brain's normal or long way, never a quick one. */
+  giveLong(text, rec, line, lang, sure = true) {
+    rec.command = text
+    this.meter.add('acted')
+    if (this.tasks == null) {
+      this.startCommand('', text)
+      return null
+    }
+    const hv = this.heardVoice
+    const speaker = sure ? null : { verdict: 'unsure', score: hv ? hv.score : null, via: hv ? hv.via : 'voice' }
+    const task = this.tasks.add(this.corrected(text), text, lang, { lineId: rec.id, holdS: 0, heardAt: line ? line.ended : 0, kind: 'quick_command', speaker,
+      dictated: true })
+    this.lastCommandAt = this.clock()
+    this.clip('ok')
+    return task
   }
 
   // ── commands (pretend; brain mode uses the task list instead) ───────
@@ -2496,13 +2602,13 @@ export class Conductor {
   switchMode(m) {
     if (m !== this.mode) {
       this.mode = m
-      if (m !== LiveMode.DICTATION) this.setHang(this.pauseMs)
+      if (m !== LiveMode.LONG) this.setHang(this.pauseMs)
       this.state()
     }
   }
 
   state() {
-    this.bus.emit('state', { mode: this.mode, speaking: this.voice.speaking, command: this.cmdPhase, draft: this.draft.length,
+    this.bus.emit('state', { mode: this.mode, speaking: this.voice.speaking, command: this.cmdPhase, draft: this.long != null ? this.long.pieces.length : 0,
       asleep: this.asleep })
   }
 

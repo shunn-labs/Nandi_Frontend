@@ -415,3 +415,23 @@ test('the line she left out is kept through a new session, and found again (spec
     assert.deepEqual(r.errors, [])
   }
 })
+
+test('long listening through the whole engine (spec L-038): the mode and his whole text reach the page; switched off, nothing begins', async () => {
+  const r = await awake({})
+  const seen = []
+  r.reads = (text) => { seen.push(text); return { is: 'task', ending: '' } }
+  await r.say('Nandi, activate long listening mode')
+  assert.equal(r.state.mode, 'dictation')
+  await r.say('Open the sheet with my parts')
+  assert.equal(r.state.partial, 'Open the sheet with my parts')
+  await r.say('and add the new camera')
+  assert.equal(r.state.partial, 'Open the sheet with my parts and add the new camera')
+  assert.match(seen.at(-1), /telling[\s\S]*Open the sheet with my parts[\s\S]*and add the new camera/)
+  assert.equal(r.state.tasks.length, 0)
+  assert.deepEqual(r.errors, [])
+
+  const off = await awake({ longListening: false })
+  off.verdicts.set('Nandi, activate long listening mode', { to: 'nandi', kind: 'chat', confidence: 0.9, say: 'Sure.', command: '', lang: 'en' })
+  await off.say('Nandi, activate long listening mode')
+  assert.notEqual(off.state.mode, 'dictation')
+})

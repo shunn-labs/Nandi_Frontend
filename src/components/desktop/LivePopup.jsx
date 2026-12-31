@@ -248,7 +248,7 @@ function Card({ s, level, gateOpen, leaving, popup, heightRef, hover, work, star
           <button type="button" className="lp__icon" onClick={onSleep} title="Sleep (Esc)" aria-label="Sleep">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
           </button>
-          <span className={`lp__badge lp__badge--${badge === 'PC agent' ? 'pc' : badge}`}>
+          <span className={`lp__badge lp__badge--${{ 'PC agent': 'pc', 'long listening': 'long' }[badge] ?? badge}`}>
             <i className={`lp__light lp__light--${light}`} aria-hidden="true" />{badge}
           </span>
           <span className="lp__status" role="status" aria-live="polite">{starting ? starting.status : popupStatus(s)}</span>

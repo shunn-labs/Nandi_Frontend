@@ -2,10 +2,12 @@
 //  judge.js  –  Claude as Live's judge and reporter (the app's ClaudeJudge)
 //
 //  One Messages call per line the free rules can't settle (who was it for,
-//  what kind, the reply), per dictated plan to tidy, and per spoken report of
-//  finished tasks. The core builds each request from the pack (types.js:
-//  judgeRequest / tidyRequest / reportRequest → { model, maxTokens, system,
-//  user, schema, effort, thinking }); this sends it with the official SDK
+//  what kind, the reply) and per spoken report of finished tasks; and a small
+//  one where a word list is not enough: which skipped line he means (find, spec
+//  L-037), what a piece of a long command is (long, spec L-038). The core builds
+//  each request from the pack (types.js: judgeRequest, findRequest, longRequest,
+//  reportRequest → { model, maxTokens, system, user, schema, effort,
+//  thinking }); this sends it with the official SDK
 //  (@anthropic-ai/sdk, loaded only when Live first needs it):
 //
 //    system  the pack's instructions, cached (cache_control ephemeral: after
@@ -26,7 +28,7 @@
 // ═══════════════════════════════════════════════════════════
 
 import { cancelReason, errMessage, guard, isCancel, monotonicNow } from '../scheduler.js'
-import { Tidy, Verdict, findRequest, judgeRequest, parseFound, parseReportSay, reportRequest, tidyRequest } from '../types.js'
+import { Verdict, findRequest, judgeRequest, longRequest, parseFound, parseLong, parseReportSay, reportRequest } from '../types.js'
 
 export const TIMEOUT_MS = 15000
 export const MAX_RETRIES = 1
@@ -155,25 +157,19 @@ export class ClaudeJudge {
     return v
   }
 
-  /** A dictated plan → Tidy, or null. */
-  async tidy(lines, signal) {
-    let m
-    try {
-      m = await this.call(messageParams(tidyRequest(this.pack, lines)), signal)
-    } catch (e) {
-      if (isCancel(e)) throw e
-      this.lastError = errorText(e)
-      return null
-    }
-    this.meter.llm(usageOf(m), 0)
-    return Tidy.parse(textOf(m))
-  }
-
   /** Which of the lines that were left out he means (spec L-037): their places in `lines`, [] = none; null when the call fails. */
   async find(lines, words, signal) {
-    const req = findRequest(this.pack, lines, words)
+    return this.ask(findRequest(this.pack, lines, words), text => parseFound(text, lines.length), signal)
+  }
+
+  /** What a new piece of something long is (spec L-038; types.js longRequest): { is, ending }, or null when the call fails. */
+  async long(piece, signal) {
+    return this.ask(longRequest(this.pack, piece), parseLong, signal)
+  }
+
+  /** One small question: its answer read by `parse`; null without such instructions, or when the call fails. */
+  async ask(req, parse, signal) {
     if (req == null) return null
-    const t0 = this.now()
     let m
     try {
       m = await this.call(messageParams(req), signal)
@@ -182,8 +178,8 @@ export class ClaudeJudge {
       this.lastError = errorText(e)
       return null
     }
-    this.meter.llm(usageOf(m), (this.now() - t0) * 1000)
-    return parseFound(textOf(m), lines.length)
+    this.meter.llm(usageOf(m), 0)                                // (no part of the judge's speed)
+    return parse(textOf(m))
   }
 
   /** Brain mode: one spoken line for several finished tasks (or for "status?"); null when the call fails. */

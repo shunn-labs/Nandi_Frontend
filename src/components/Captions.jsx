@@ -1,7 +1,7 @@
 import React, { memo, useEffect, useState } from 'react'
 import Markdown from './Markdown.jsx'
 import { roman } from '../lib/roman.js'
-import { LIVE_WORDS_MAX, NOT_SENT, liveWordsMemory, liveWordsStep } from '../lib/liveWords.js'
+import { LIVE_WORDS_MAX, LONG_NOTE, LONG_WORDS_MAX, NOT_SENT, liveWordsMemory, liveWordsStep } from '../lib/liveWords.js'
 
 const FADE_AFTER_MS = 8000
 // Live's lines go sooner: a conversation, not a reply to read. The whole of it is in the
@@ -55,6 +55,7 @@ export default memo(Captions)
  * place the owner chose; ChatView puts it in the chat bar). They stay while he speaks. When Live
  * sends the line to Nandi they clear at once: the Nandi box at the top right shows it from then
  * on. A line Live did not send (room talk, skipped) stays LIVE_FADE_MS, marked, then goes.
+ * While he tells something long (spec L-038) all of it stays, its newest end in view.
  *
  * client  the Live client (lib/live.js)
  */
@@ -80,13 +81,17 @@ export const LiveWords = memo(function LiveWords({ client }) {
   }, [words])
   if (!words) return null
   const all = roman(words.text)
-  const text = all.length > LIVE_WORDS_MAX ? `…${all.slice(-LIVE_WORDS_MAX)}` : all
+  const max = words.long ? LONG_WORDS_MAX : LIVE_WORDS_MAX
+  const text = all.length > max ? `…${all.slice(-max)}` : all
   return (
-    <div className={`live-words${words.final ? ' live-words--final' : ''}`} aria-live="polite">
+    <div className={`live-words${words.final ? ' live-words--final' : ''}${words.long ? ' live-words--long' : ''}`} aria-live="polite">
       <span className="live-words__text">
-        {text}
-        {!words.final && <i className="live-words__caret" aria-hidden="true" />}
+        <span>
+          {text}
+          {!words.final && <i className="live-words__caret" aria-hidden="true" />}
+        </span>
       </span>
+      {words.long && <span className="live-words__note">{LONG_NOTE}</span>}
       {words.final && <span className="live-words__note">{NOT_SENT[words.to] || 'not sent'}</span>}
     </div>
   )

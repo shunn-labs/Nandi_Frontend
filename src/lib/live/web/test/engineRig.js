@@ -25,7 +25,7 @@ export const LINE = 'Nandi, turn off the lights.'
 export const REPORT = 'Sir, the lights are off.'
 
 export function engineRig({ brain = true, keys = true, voice = true, sleeps = false, wake = true, token = 'jwt-test', locks = null,
-  onMessage = null, storage = null, httpUrl = BRAIN_HTTP_URL, idleSleepMin = null, words = true, skipped, t = 1000 } = {}) {
+  onMessage = null, storage = null, httpUrl = BRAIN_HTTP_URL, idleSleepMin = null, words = true, skipped, longListening, t = 1000 } = {}) {
   const r = {}
   r.t = t
   r.clock = () => r.t
@@ -45,10 +45,12 @@ export function engineRig({ brain = true, keys = true, voice = true, sleeps = fa
   r.verdicts = new Map([[LINE, { to: 'nandi', kind: 'quick_command', confidence: 0.95, say: 'Okay sir.', command: 'Turn off the lights', lang: 'en' }]])
   r.claude = new FakeClaude((params) => {
     if (params.system[0].text === pack.brain.reportSystem) return message(JSON.stringify({ say: REPORT }))
+    if (params.system[0].text === pack.judge.long.system) return message(JSON.stringify(r.reads(params.messages[0].content)))
     if (params.system[0].text === pack.judge.find.system) return message(JSON.stringify({ lines: r.finds(params.messages[0].content) }))
     const line = /NEW LINE: "(.*)"$/s.exec(params.messages[0].content)[1]
     return message(JSON.stringify(r.verdicts.get(line) ?? { to: 'person', kind: 'chat', confidence: 0.9, say: '', command: '', lang: 'en' }))
   })
+  r.reads = () => ({ is: 'task', ending: '' })           // what a piece of something long is (spec L-038)
   r.finds = () => []                                     // which of the lines she left out he means (spec L-037)
   r.storage = storage || new MemoryStorage()
   if (keys) {
@@ -89,6 +91,7 @@ export function engineRig({ brain = true, keys = true, voice = true, sleeps = fa
     idleSleepMin,                                        // null: the pack's number (spec L-029)
     words,                                               // false: without his word list (spec L-031)
     skipped,                                             // false: only the last line she left out, for a minute (spec L-037)
+    longListening,                                       // false: a long command goes to the brain at once (spec L-038)
   }
   r.msgs = []
   r.levels = []

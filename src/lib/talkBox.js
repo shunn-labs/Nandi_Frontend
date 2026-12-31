@@ -83,7 +83,7 @@ export function talkActivity({ cards = [], messages = [], liveLines = [], busy =
   }
   let his = 0                                                   // when he last said something to her
   for (const l of liveLines) {
-    if (!l || (l.who !== 'nandi' && l.to !== 'nandi') || l.what === 'screen') continue
+    if (!l || (l.who !== 'nandi' && l.to !== 'nandi') || l.what === 'screen' || l.what === 'long') continue
     const ts = Number(l.ts) || 0
     if (l.who !== 'nandi') his = ts
     else if (hushes.some(h => ts >= h.from && ts < h.until && his < h.from)) continue

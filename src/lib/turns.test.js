@@ -137,6 +137,18 @@ test('a command about the cards is in the Transcript and not in the box', () => 
   assert.deepEqual(boxTurns(turns, T - 1000), [])
 })
 
+test('something long is one command in the box, not its pieces (spec L-038)', () => {
+  const line = (id, who, text, ts, what = 'long') => ({ id, role: 'live', who, text, to: who === 'you' ? 'nandi' : '', ts, ...(what ? { what } : {}) })
+  const turns = buildTurns({
+    liveLines: [line('l1', 'you', 'long listening on', T), line('l2', 'you', 'Open the sheet.', T + 1000), line('l3', 'you', 'Add the camera.', T + 9000),
+      line('l4', 'nandi', 'Shall I start?', T + 12_000), line('l5', 'you', 'yes', T + 14_000), line('l6', 'nandi', 'The sheet is ready.', T + 20_000, '')],
+    liveTasks: [{ id: 'live-1', text: 'Open the sheet. Add the camera.', words: 'Open the sheet. Add the camera.', status: 'done', answer: 'The sheet is ready.' }],
+  }, T + 21_000)
+  const box = boxTurns(turns, T - 1000)
+  assert.deepEqual(box.map(t => [t.you?.text, t.nandi?.text, t.lines.length]), [['Open the sheet. Add the camera.', 'The sheet is ready.', 0]])
+  assert.equal(turns.length, 6, 'the Transcript has every line')
+})
+
 test('a line without a reply does not take the next command’s', () => {
   // Typed: "close the second one" (done, no word). Then a Live answer's card, which has no line of his before it.
   const turns = buildTurns({

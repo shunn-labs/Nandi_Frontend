@@ -18,7 +18,7 @@
 //           goes to the cloud before someone wakes Nandi)
 //    sleep  the owner's own words, a button, or nothing said to Nandi for some minutes with no work open (the
 //           conductor decides, spec L-029) →
-//           1. queued lines are dropped, a dictated plan is kept as heard, tasks are NOT cancelled
+//           1. queued lines are dropped, a long command half told is kept (spec L-038), tasks are NOT cancelled
 //           2. the mic goes back to the detector; an open ElevenLabs stretch is cut, never sent
 //           3. a short goodbye (a saved version, or said live if not saved yet) and the sleep chime;
 //              by herself (reason "idle") she goes without a sound
@@ -236,7 +236,7 @@ export class Sleeper {
     this.since = this.clock()
     this.lastSleep = reason
     // "lights off and sleep": let it answer; cut off by a call, it is told after it
-    await this.conductor.fallAsleep({ stopVoice: reason !== 'then', told: reason !== 'call' })
+    await this.conductor.fallAsleep({ stopVoice: reason !== 'then', told: reason !== 'call', forCall: reason === 'call' })
     this.asleepEars.sleep()
     await this.ears.stop()
     this.gate.reset()

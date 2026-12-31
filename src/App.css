@@ -1174,6 +1174,13 @@ kbd {
   display: inline-block; width: 2px; height: 1.05em; margin-left: 3px; vertical-align: -0.15em;
   background: var(--cyan); animation: live-caret 1s steps(2) infinite;
 }
+/* Something long (spec L-038): up to nine lines, the newest at the bottom; what does not fit goes out at the top. */
+.live-words--long { flex-direction: column; align-items: stretch; gap: 5px; }
+.live-words--long .live-words__note { white-space: normal; }
+.live-words--long .live-words__text {
+  display: flex; flex-direction: column-reverse; max-height: min(12.6em, 38vh);
+  font-size: 16px;
+}
 .live-words--final .live-words__text { color: var(--text-secondary); }
 .live-words__note { flex-shrink: 0; font: 400 11px var(--font-mono); color: var(--text-muted); white-space: nowrap; }
 @keyframes live-words-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }

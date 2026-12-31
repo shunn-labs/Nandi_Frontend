@@ -23,6 +23,7 @@
 //    closed      by the window manager: hidden until Live next wakes
 // ═══════════════════════════════════════════════════════════
 
+import { LONG_NOTE, longListening } from './liveWords.js'
 import { roman } from './roman.js'
 
 /** After Live falls asleep the card stays this long: the goodnight is heard. */
@@ -145,11 +146,12 @@ export function startingCard(s, { waited = 0, failed = false, online = true } = 
   return { ...base, status: waited < START_LIMIT_MS ? 'Still starting…' : 'Live did not start', hint: reason }
 }
 
-/** The badge: off, starting, asleep, "PC agent" (that mode is on: spec L-024), or Live's mode (talking, dictation, busy; idle shows as "awake"). */
+/** The badge: off, starting, asleep, "PC agent" (that mode is on: spec L-024), "long listening" (spec L-038), or Live's mode (talking, busy; idle shows as "awake"). */
 export function badgeOf(s) {
   if (!s || !s.on) return 'off'
   if (s.conn !== 'open' || !s.listening) return 'starting'
   if (s.asleep) return 'asleep'
+  if (longListening(s)) return 'long listening'
   if (s.pcMode) return 'PC agent'
   return s.mode && s.mode !== 'idle' ? String(s.mode) : 'awake'
 }
@@ -172,12 +174,16 @@ export function popupStatus(s) {
   if (s.asleep) return 'Asleep · say “hey Nandi” to wake it (nothing is sent)'
   if (s.link === 'refused') return 'Listening · sign in again for commands'
   if (s.link === 'down') return "Listening · can't reach the brain, trying again"
+  if (longListening(s)) return LONG_NOTE
   const tasks = Array.isArray(s.tasks) ? s.tasks : []
   if (tasks.some(t => t && t.status === 'needs_you')) return 'Waiting for your OK on the screen'
   const running = tasks.find(t => t && t.status === 'running')
   if (running) return `Working: ${running.text}`
   return s.pcMode ? 'Listening · every sentence is a command for this PC' : 'Listening · say “Nandi …”'
 }
+
+/** The pop-up's two lines hold about this many characters. */
+const POPUP_WORDS_MAX = 120
 
 /**
  * What the card says under the level bar: the words being heard (in quotes), else the last line
@@ -186,7 +192,8 @@ export function popupStatus(s) {
  */
 export function popupLines(s) {
   const text = (v) => (typeof v === 'string' ? v.trim() : '')
-  const partial = roman(text(s && s.partial))
+  const all = roman(text(s && s.partial))
+  const partial = all.length > POPUP_WORDS_MAX ? `…${all.slice(-POPUP_WORDS_MAX)}` : all      // two lines: the newest of it
   const heard = roman(text(s && s.lastHeard))
   return {
     heard: partial ? { kind: 'partial', text: `“${partial}”` }

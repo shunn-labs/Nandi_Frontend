@@ -344,6 +344,7 @@ export class LiveEngine {
     s.conductor.load = deps.load || null
     if (deps.idleSleepMin != null) s.conductor.idleSleepS = 60 * deps.idleSleepMin   // spec L-029: instead of the pack's
     if (deps.skipped === false) s.conductor.findsSkipped = false  // spec L-037
+    if (deps.longListening === false) s.conductor.canLong = false // spec L-038
     if (this.link) {
       // small talk Haiku answered itself goes into Nandi's conversation too (spec L-008), in the background
       s.conductor.onExchange = (heard, said, lang) => {

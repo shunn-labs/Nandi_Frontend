@@ -129,9 +129,9 @@ test('not while he talks, while Nandi thinks or while a result waits: after his 
   m.c.tick()
   assert.equal(m.voice.said.length, 0, 'a line is being judged')
   m.c.thinking = 0
-  m.c.mode = LiveMode.DICTATION
+  m.c.mode = LiveMode.LONG
   m.c.tick()
-  assert.equal(m.voice.said.length, 0, 'never in the middle of a dictation')
+  assert.equal(m.voice.said.length, 0, 'never in the middle of something long')
   m.c.mode = LiveMode.IDLE
   m.c.tick()
   await s.advanceUntilIdle()

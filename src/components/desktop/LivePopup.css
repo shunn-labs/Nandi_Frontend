@@ -47,7 +47,7 @@ html.nandi-popup-doc #nandi-popup-root { background: transparent; }
 /* the phone's mode colours */
 .lp__badge--awake { background: #0e7490; }
 .lp__badge--talking { background: #0f8a4b; }
-.lp__badge--dictation { background: #7b46c6; }
+.lp__badge--long { background: #7b46c6; }
 .lp__badge--busy { background: #b7791f; }
 .lp__badge--asleep { background: #475569; }
 .lp__badge--pc { background: #1d4ed8; }

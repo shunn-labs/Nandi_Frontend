@@ -57,6 +57,7 @@ import { liveVoice, setPresence } from '../lib/presence.js'
 import { anyRunning, foldWithBox, historyCards, initialWork, markAsked, quieten, runningCards, tuckAway, workLine, workReduce } from '../lib/work.js'
 import { globeTapAction, liveLight } from '../lib/globe.js'
 import { initialLiveLog, liveLogStep, noticeToShow } from '../lib/liveLog.js'
+import { LONG_NOTE, longListening } from '../lib/liveWords.js'
 import { boxTurns, buildTurns } from '../lib/turns.js'
 import { hush, onlyHushed, talkActivity, talkFoldsAt, talkIsUp } from '../lib/talkBox.js'
 import { dakBack, dakDone, dakLock, dakSeen, fetchDak, markNotificationsRead } from '../lib/filesApi.js'
@@ -359,7 +360,7 @@ export default function ChatView({ onLogout }) {
       },
     })
   }
-  const [liveUi, setLiveUi] = useState({ on: false, listening: false, asleep: false, inCall: false, tap: false, speaking: false, hearing: false, door: false, pcMode: false, error: '' })
+  const [liveUi, setLiveUi] = useState({ on: false, listening: false, asleep: false, inCall: false, tap: false, speaking: false, hearing: false, door: false, pcMode: false, long: false, error: '' })
   // Everything Live heard and said, for the console's Transcript (the screen shows two lines).
   const [liveLog, setLiveLog] = useState(initialLiveLog)
   // Live's tasks (his words and her answer, by the brain's request id): the transcript's turns (lib/turns.js).
@@ -417,12 +418,14 @@ export default function ChatView({ onLogout }) {
       }
       // door: Live hands his spoken answers to the brain's open cards (a brain with "control").
       // hearing: he is speaking to an awake Live right now (its partial words): it keeps the Nandi box up.
+      // long: he tells something long (spec L-038): its words stay above the typing box, the Nandi box may go meanwhile.
+      const long = longListening(st)
       const next = { on: st.on, listening, asleep: listening && !!st.asleep, inCall: listening && st.call === 'on', tap: st.on && !!st.tap,
-        speaking: st.on && !!st.speaking, hearing: listening && !st.asleep && !!asText(st.partial).trim(),
-        door: listening && !!st.door, pcMode: listening && !!st.pcMode, error: st.on ? '' : asText(st.error) }
+        speaking: st.on && !!st.speaking, hearing: listening && !st.asleep && !long && !!asText(st.partial).trim(),
+        door: listening && !!st.door, pcMode: listening && !!st.pcMode, long, error: st.on ? '' : asText(st.error) }
       setLiveUi(prev => (prev.on === next.on && prev.listening === next.listening && prev.asleep === next.asleep
         && prev.inCall === next.inCall && prev.tap === next.tap && prev.speaking === next.speaking && prev.hearing === next.hearing
-        && prev.door === next.door && prev.pcMode === next.pcMode && prev.error === next.error ? prev : next))
+        && prev.door === next.door && prev.pcMode === next.pcMode && prev.long === next.long && prev.error === next.error ? prev : next))
       if (st.on) setLiveLog(log => liveLogStep(log, st))
       if (Array.isArray(st.tasks)) setLiveTasks(prev => (prev === st.tasks ? prev : st.tasks))
     })
@@ -1918,6 +1921,7 @@ export default function ChatView({ onLogout }) {
               {liveUi.on && liveUi.listening
                 ? (liveUi.asleep ? (liveUi.inCall ? <>Quiet while you are on a call · tap the globe to wake Nandi</>
                   : <>Say “Hey Nandi”, or tap the globe, to wake Live</>)
+                  : liveUi.long ? <>{LONG_NOTE}</>
                   : liveUi.pcMode ? <>PC agent is on · every sentence is a command for your PC</>
                     : <>Live is listening · tap the globe to put it to sleep</>)
                 : liveUi.on && !liveUi.tap ? <>Live is connecting…</>

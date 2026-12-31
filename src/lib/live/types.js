@@ -3,7 +3,6 @@
 //
 //    HeardLine     one committed sentence from the transcriber
 //    Verdict       the judge's answer for one line (who for, what kind, reply)
-//    Tidy          a dictated plan, tidied
 //    JudgeContext  what the judge is told about one line; render() must give
 //                  the Python text exactly (rule-cases.json "context")
 //
@@ -259,21 +258,6 @@ function flag(v) {
   return typeof v === 'string' && v.toLowerCase() === 'true'
 }
 
-/** A dictated plan, tidied: what is saved and what Nandi reads back. */
-export class Tidy {
-  constructor(title, points, say) {
-    this.title = title
-    this.points = points
-    this.say = say
-  }
-
-  static parse(text) {
-    const d = jsonObj(text)
-    if (!d) return null
-    return new Tidy(str(d, 'title', 'Plan') || 'Plan', arr(d, 'points').map(asText), str(d, 'say'))
-  }
-}
-
 /** What the judge is told about one line (agent: judge.Context). render() must match the Python text exactly. */
 export class JudgeContext {
   constructor({ mode, sinceNandiSpoke = null, nandiLastSaid = '', commandRunning = false, recent = [], line, tasks = null, canSleep = false,
@@ -327,7 +311,7 @@ export class JudgeContext {
 // Each is { model, maxTokens, system, user, schema, effort, thinking }: send it
 // as one Claude Messages call with the system text cached, thinking off, low
 // effort and the schema as the JSON output format, then hand the text back to
-// Verdict.parse / Tidy.parse / parseReportSay.
+// Verdict.parse / parseFound / parseLong / parseReportSay.
 
 function request(pack, system, user, schema, maxTokens) {
   return { model: pack.models.judge, maxTokens, system, user, schema, effort: pack.judge.effort, thinking: pack.judge.thinking }
@@ -346,12 +330,6 @@ export function judgeRequest(pack, ctx) {
     ? (ctx.brain ? [sl.brainSystem, sl.brainVerdictSchema] : [sl.system, sl.verdictSchema])
     : ctx.brain ? [pack.brain.system, pack.brain.verdictSchema] : [pack.judge.system, pack.judge.verdictSchema]
   return { ...request(pack, system, ctx.render(), schema, pack.judge.maxTokens), line: ctx.line }
-}
-
-/** A dictated plan to tidy. */
-export function tidyRequest(pack, lines) {
-  const user = pack.judge.tidyUserPrefix + lines.map(x => pack.judge.tidyLinePrefix + x).join('\n')
-  return request(pack, pack.judge.tidySystem, user, pack.judge.tidySchema, pack.judge.tidyMaxTokens)
 }
 
 /** How long ago, as the finder reads it: "just now", "40 s ago", "12 min ago". */
@@ -375,6 +353,19 @@ export function parseFound(text, count) {
   const d = jsonObj(text)
   if (d == null || !Array.isArray(d.lines)) return null
   return [...new Set(d.lines.filter(n => Number.isInteger(n) && n >= 1 && n <= count).map(n => n - 1))].sort((a, b) => a - b)
+}
+
+/** What a new piece of something long is (spec L-038). now: 'not begun' | 'telling' | 'asked'; before: the piece before it. */
+export function longRequest(pack, { now, before = '', piece }) {
+  const l = pack.judge.long
+  if (l == null) return null
+  return request(pack, l.system, `now: ${now}\n${before ? `before: "${before}"\n` : ''}new piece: "${piece}"`, l.schema, l.maxTokens)
+}
+
+/** Its answer → { is: announces | task | done | more | drop, ending }, or null when it is unreadable. */
+export function parseLong(text) {
+  const d = jsonObj(text)
+  return d != null && ['announces', 'task', 'done', 'more', 'drop'].includes(d.is) ? { is: d.is, ending: asText(d.ending) } : null
 }
 
 /**

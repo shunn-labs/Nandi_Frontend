@@ -109,14 +109,16 @@ export const ChatProtocol = {
    * only harmless tools through. Null = no key. Only for a brain that knows the word (canUnsure): an older one would
    * read it as "not checked".
    * partOf (spec L-029): his whole line, when this is one of several things it asked for; '' = no key.
+   * dictated (spec L-038): something long in his own words: the brain reads it like a typed command, to choose its normal or
+   * its long way; false = no key (an older brain takes the normal one).
    */
   query(text, clientId, deviceName, requestId, { attachments = [], voice = false, lang = '', stream = true, source = '', quick = null,
-    effort = '', pc = false, speaker = null, partOf = '' } = {}) {
+    effort = '', pc = false, speaker = null, partOf = '', dictated = false } = {}) {
     return JSON.stringify({
       query: text, client_id: clientId, device_name: deviceName, request_id: requestId,
       attachments, stream, speech: true, mode: voice ? 'voice' : '', lang, ...(source ? { source } : {}), ...(quick ? { quick } : {}),
       ...(effort ? { effort } : {}), ...(pc ? { pc: true, pc_then: true } : {}), ...(speaker ? { speaker } : {}),
-      ...(partOf ? { part_of: String(partOf).slice(0, 2000) } : {}),
+      ...(partOf ? { part_of: String(partOf).slice(0, 2000) } : {}), ...(dictated ? { dictated: true } : {}),
     })
   },
 
@@ -602,7 +604,7 @@ export class BrainLink {
   async run(task, onProgress, signal) {
     const query = ChatProtocol.query(task.query(), this.clientId, this.deviceName, task.id,
       { voice: true, lang: task.lang === 'en' ? 'en' : 'hi', stream: false, source: 'live', quick: task.quick, effort: task.effort || '',
-        pc: !!task.pc, speaker: task.speaker || null, partOf: task.partOf || '' })
+        pc: !!task.pc, speaker: task.speaker || null, partOf: task.partOf || '', dictated: !!task.dictated })
     let s = null
     let w = null
     for (let attempt = 0; ; attempt++) {

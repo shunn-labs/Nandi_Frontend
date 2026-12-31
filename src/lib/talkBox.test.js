@@ -224,3 +224,9 @@ test('Live: neither his line about the cards nor what she says about it is a mov
   log = liveLogStep(log, { said: 'It is five.' }, T + 3500)
   assert.equal(talkActivity({ liveLines: log.entries }).at, T + 3500)
 })
+
+test('while he tells something long the box may go: neither the pieces nor "Shall I start?" are moves (spec L-038)', () => {
+  const lines = [{ id: 'a', text: 'Open the sheet.', to: 'nandi', what: 'long listening' }]
+  const log = liveLogStep(initialLiveLog(), { on: true, listening: true, mode: 'dictation', lines, said: 'Shall I start?' }, T)
+  assert.equal(talkActivity({ liveLines: log.entries }).at, 0)
+})

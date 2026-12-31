@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parsePack } from './pack.js'
 import { HeardLine } from './types.js'
-import { Clock, doorMode, gate, heard, lines, makeConductor, pack, packText, runTest, running, said, v, verdictMap } from './test/testRig.js'
+import { Clock, doorMode, gate, heard, lines, listening, makeConductor, pack, packText, runTest, running, said, v, verdictMap } from './test/testRig.js'
 
 const last = xs => xs[xs.length - 1]
 const ASK = 'Shall I let Rahul know you are running late?'
@@ -74,7 +74,7 @@ test('it_waits_until_nobody_talks_then_comes_before_the_results', () => runTest(
   assert.deepEqual(r.m.voice.said, [ASK, 'The lights are off.'], 'his time is over: now it is told')
 }))
 
-test('not_in_a_call_and_not_in_a_dictation_and_too_late_is_dropped', () => runTest(async (s) => {
+test('not_in_a_call_and_not_in_long_listening_and_too_late_is_dropped', () => runTest(async (s) => {
   const r = rig(s)
   r.c.setBusy(true)
   r.c.needsYou('', true, { id: 'p1', say: ASK, listen_s: 20 })
@@ -83,10 +83,10 @@ test('not_in_a_call_and_not_in_a_dictation_and_too_late_is_dropped', () => runTe
   r.c.setBusy(false)
   await r.pass(0.5)
   assert.deepEqual(r.m.voice.said, [ASK], 'the call is over within its time')
-  r.c.startDictation('Plan for tomorrow')
+  await listening(r.m)
   r.c.needsYou('', true, { id: 'p1', n: 2, say: 'Still want Rahul to know?', listen_s: 20 })
   await r.pass(29)
-  r.c.endDictation()
+  r.c.endLong()
   await r.pass(1)
   assert.deepEqual(r.m.voice.said, [ASK], '28 s later the brain has given the turn away: not said any more')
 }))
