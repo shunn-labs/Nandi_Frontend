@@ -93,6 +93,15 @@ test('echo_scores_match_rapidfuzz', async (t) => {
   }
 })
 
+test('her_short_word_inside_his_line_is_no_echo', async (t) => {   // spec L-039
+  const his = [['Activate long listening mode.', ['Listening.']], ['Okay, activate my PC agent.', ['Okay.']], ['Okay, activate my PC agent.', ['Yes?', 'Okay.']],
+    ['ठीक है, अब light बंद कर दो', ['ठीक है।']], ['Sure, but send it to Rahul first', ['Sure.']], ['Done with this one, open the next file', ['Done.']]]
+  for (const [heard, spoken] of his) await t.test(`his: ${heard}`, () => assert.equal(rules.isEcho(heard, spoken), false))
+  const hers = [['Listening.', ['Listening.']], ['Yes, that. Hello.', ['Yes, that.', 'Hello.']], ['Ubuntu PC needs your okay.', ['PC needs your okay.']],
+    ['Done. The printer is ready.', ['Done.', 'The printer is ready.']], ['VS Code खुल गया।', ['VS Code खुल गया। और कुछ?']], ['okay sure', ['Okay, sure.']]]
+  for (const [heard, spoken] of hers) await t.test(`hers: ${heard}`, () => assert.equal(rules.isEcho(heard, spoken), true))
+})
+
 test('judge_input_renders_like_the_python', async (t) => {
   for (const c of cases.context) {
     await t.test(c.line, () => {
