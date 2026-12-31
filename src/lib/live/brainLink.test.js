@@ -259,6 +259,11 @@ test('chat_protocol_frames', () => {
   assert.equal(JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { effort: 'deep' })).effort, 'deep')
   assert.ok(!('effort' in JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { voice: true, lang: 'en', stream: false, source: 'live', effort: '' }))))
   assert.ok(!('effort' in JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { voice: true, lang: 'en', stream: false }))))
+  // spec L-028: a line that may not be his says so, last; his own voice = no key
+  const unsure = JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { source: 'live', speaker: { verdict: 'unsure', score: 0.31, via: 'live' } }))
+  assert.deepEqual(unsure.speaker, { verdict: 'unsure', score: 0.31, via: 'live' })
+  assert.equal(Object.keys(unsure).at(-1), 'speaker')
+  assert.ok(!('speaker' in JSON.parse(ChatProtocol.query('q', 'c', 'd', 'r', { source: 'live', speaker: null }))))
   assert.deepEqual(JSON.parse(ChatProtocol.cancel('r')), { type: 'cancel', request_id: 'r' })
   assert.equal(ChatProtocol.parse('{"error":"Invalid or expired token"}').type, 'auth_failed')
   assert.equal(ChatProtocol.parse('{"type":"pong"}').type, 'pong')
@@ -290,6 +295,34 @@ test('a_task_with_a_quick_pick_sends_it_in_the_query_frame', async () => {
   await l.run(task(), () => {})                                   // no pick: no key at all
   assert.equal(seen.length, 2)
   assert.ok(!('quick' in seen[1]))
+})
+
+test('several things in one line on the wire (spec L-029): one part says which line it is from; a PC sentence may end in sleep', async () => {
+  up()
+  const seen = []
+  const answers = [{ response: 'Done.', speech: 'Done.' }, { response: '', speech: '', pc: 'done', pc_then: 'sleep' }, { response: '', speech: '', pc: 'done' }]
+  for (const a of answers) {
+    server.enqueue(brain({}, (q, ws) => {
+      seen.push(q)
+      ws.send(JSON.stringify({ type: 'response', request_id: q.request_id, status: 'ok', errors: [], ...a }))
+    }))
+  }
+  const line = 'turn on the fan and message Rahul that I left'
+  const part = new LiveTask('live-1-1', 'Turn on the fan', line, 'en')
+  part.partOf = line + ' x'.repeat(2000)
+  const l = link()
+  assert.equal((await l.run(part, () => {})).then, '')
+  assert.equal(seen[0].query, 'Turn on the fan')
+  assert.equal(seen[0].part_of.length, 2000, 'cut to what the brain takes')
+  assert.ok(seen[0].part_of.startsWith(line))
+  assert.ok(!('pc_then' in seen[0]))
+
+  const pc = new LiveTask('live-1-2', 'close this window and go to sleep', 'close this window and go to sleep', 'en')
+  pc.pc = true
+  assert.equal((await l.run(pc, () => {})).then, 'sleep')
+  assert.deepEqual([seen[1].pc, seen[1].pc_then], [true, true], 'the brain may answer with what he asked of Nandi herself')
+  assert.ok(!('part_of' in seen[1]), 'a whole line: no key')
+  assert.equal((await l.run(pc, () => {})).then, '', 'an older brain says nothing of it')
 })
 
 test('no_sign_in_answer_in_connect_s_is_down', async () => {
@@ -397,7 +430,7 @@ test('the PC agent mode on the wire (spec L-024): half sentences ahead, the sent
   assert.equal(await l.prepare(''), true)
   assert.equal(await l.prepare('open the'), true)
   await until(() => b.of('pc_prepare').length === 2)
-  assert.deepEqual(b.of('pc_prepare').map(x => x.o), [{ type: 'pc_prepare', words: '' }, { type: 'pc_prepare', words: 'open the' }])
+  assert.deepEqual(b.of('pc_prepare').map(x => x.o), [{ type: 'pc_prepare', words: '', client_id: l.clientId }, { type: 'pc_prepare', words: 'open the', client_id: l.clientId }])
 
   const t = new LiveTask('live-1-1', 'send it to Rahul', 'send it to Rahul', 'en')
   t.pc = true
@@ -406,10 +439,11 @@ test('the PC agent mode on the wire (spec L-024): half sentences ahead, the sent
   await until(() => b.held.length === 1)
   const [q, ws] = b.held.pop()
   assert.deepEqual([q.query, q.pc, q.mode, q.source], ['send it to Rahul', true, 'voice', 'live'])
+  ws.send(JSON.stringify({ type: 'pc', request_id: 'live-1-1', status: 'doing', line: 'Send it to Rahul' }))      // spec L-027
   ws.send(JSON.stringify({ type: 'pc', request_id: 'live-1-1', status: 'nandi' }))
   ws.send(JSON.stringify({ type: 'response', request_id: 'live-1-1', status: 'ok', response: 'Sent.', speech: 'Sent.', pc: 'nandi' }))
   assert.equal((await run).pc, 'nandi')
-  assert.deepEqual(steps, [['', 'nandi']])
+  assert.deepEqual(steps, [['', 'doing', 'Send it to Rahul'], ['', 'nandi', '']])
 
   b.hold = false                                                  // an ordinary task: no key, and no outcome
   const plain = await l.run(new LiveTask('live-1-2', 'fan on', 'fan on', 'en'), () => {})
@@ -633,7 +667,7 @@ test('door: nothing is sent to a brain without it; with it, the words go over th
   assert.deepEqual(r, {
     type: 'control_result', requestId: f.request_id, status: 'stopped', sayKey: 'stopped', sayArgs: { what: 'Send Rahul a WhatsApp' },
     lang: 'en', card: null, stopped: [{ requestId: 'live-9-2', stepId: '', title: 'Send Rahul a WhatsApp' }], cancelLive: ['live-9-3'],
-    options: [], say: '', about: '', listenS: 0,
+    options: [], say: '', about: '', listenS: 0, sound: '',
   })
   assert.equal(server.requestCount, 2, 'no new connection for the door')
   await l.control({ words: 'stop' })
@@ -645,6 +679,41 @@ test('door: nothing is sent to a brain without it; with it, the words go over th
   const back = await l.control({ words: 'send it to him', lang: 'en', card: 'p-7' })
   assert.equal(b.of('control')[2].o.card, 'p-7')
   assert.deepEqual([back.status, back.say, back.about, back.listenS, back.card], ['ask', 'Which Rahul: Sharma or Verma?', 'p-7', 20, null])
+})
+
+test('the cards on his screen on the wire (spec L-025): asked only of a brain that has it, the flags, the sound', async () => {
+  up()
+  const about = { only: true, judged: false, talk: true, pc: false }
+  const old = loggingBrain({ features: ['speech', 'control'] })
+  old.door = () => ({ status: 'none' })
+  server.enqueue(old.make())
+  const a = keptRig()
+  a.l.warm()
+  await until(() => a.l.sock != null)
+  await a.l.control({ words: 'close it', about })
+  assert.equal(a.l.canScreen, false)
+  assert.equal(a.l.canUnsure, false, 'spec L-028: it would run anything for an unsure voice')
+  for (const k of ['screen', 'only', 'talk']) assert.equal(k in old.of('control')[0].o, false, `an older brain gets no "${k}"`)
+
+  const b = loggingBrain({ features: ['speech', 'control', 'unsure_voice', 'screen'] })
+  b.door = o => (o.screen ? { status: 'screen', sound: 'ok', say: '', lang: 'en' } : { status: 'none' })
+  server.enqueue(b.make())
+  const { l } = keptRig()
+  l.warm()
+  await until(() => l.sock != null)
+  assert.equal(l.canScreen, true)
+  assert.equal(l.canUnsure, true)
+  const r = await l.control({ words: 'close it', lang: 'en', about })
+  const f = b.of('control')[0].o
+  assert.deepEqual([f.screen, f.only, f.talk, 'judged' in f, 'pc' in f], [true, true, true, false, false], 'only what is true is sent')
+  assert.deepEqual([r.status, r.sound, r.say], ['screen', 'ok', ''])
+  assert.equal((await l.control({ words: 'yes, allow' })).status, 'none')
+  assert.equal('screen' in b.of('control')[1].o, false)
+
+  // a query the brain found to be about the cards: the answer says so
+  const f2 = ChatProtocol.parse(JSON.stringify({ type: 'response', request_id: 'x', response: 'Done.', speech: '', status: 'ok', screen: 'ok', show_card: false }))
+  assert.equal(f2.screen, 'ok')
+  assert.equal(ChatProtocol.parse(JSON.stringify({ type: 'response', request_id: 'x', response: 'Hi.' })).screen, '')
 })
 
 test('door: answered at once while a task runs on the same connection; the task never sees the answer', async () => {

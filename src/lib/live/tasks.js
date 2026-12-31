@@ -15,6 +15,8 @@
 //                    after its spoken ack: "ruko" or "cancel" right after a misheard command drops it
 //                    before anything runs. A low-risk one (lights, volume, a question) goes at once.
 //    no repeats      the same command again while the first still waits or runs is dropped
+//    in his order    of several commands in one line (spec L-029) one may wait for the one before it ("… and
+//                    after that"); if that one fails, the next is not done, and he is told
 //    never retried   if the link breaks after a task was sent, the task is "unknown": it may have
 //                    run. Only a task that never left (brain unreachable) is tried again, link_tries times.
 //
@@ -68,13 +70,17 @@ export class LinkLost extends Error {
 
 /** The brain's final answer frame for one task (api/chat.py's "response"). */
 export class BrainAnswer {
-  constructor(status, speech, response, errors, pc = '') {
+  constructor(status, speech, response, errors, pc = '', screen = '', then = '') {
     this.status = status
     this.speech = speech
     this.response = response
     this.errors = errors
     /** spec L-024: what became of a PC agent sentence: done | no | answer | ignored | nandi; '' = not one. */
     this.pc = pc
+    /** spec L-025: it was about the cards on his screen, and is done there: ok | no (speech says why); '' = it was not. */
+    this.screen = screen
+    /** spec L-029: what a PC agent sentence also asked of Nandi herself: sleep | off (the mode ends); '' = nothing. */
+    this.then = then
   }
 }
 
@@ -135,8 +141,22 @@ export class LiveTask {
      * said = auto). It rides in the query frame as `effort`.
      */
     this.effort = ''
+    /**
+     * spec L-028: { verdict: 'unsure', score, via } when it is not sure that he said it; it rides in the query frame as
+     * `speaker`, and the brain lets only harmless tools through. Null: his voice (or no voice ID here).
+     */
+    this.speaker = null
     /** spec L-023: the judge's kind of his line (quick_command, question, …); '' = not from a judged line. */
     this.kind = ''
+    /**
+     * spec L-029: this is one part of a longer line, which asked for other things too: those words, for the query
+     * frame's `part_of` (the brain does only this part); '' = the line was this one command.
+     */
+    this.partOf = ''
+    /** spec L-029: the task of the same line that must be done before this one starts; null = none. */
+    this.after = null
+    /** spec L-029: the brain's `then` of a PC agent sentence (BrainAnswer.then). */
+    this.then = ''
     /**
      * spec L-024: said in the PC agent mode, so his words as heard, with no judge before. The screen gets it only
      * once it is `seen`: the brain said it was for the PC or for Nandi, or a card waits for him. outcome: what the
@@ -145,21 +165,23 @@ export class LiveTask {
     this.pc = false
     this.seen = false
     this.outcome = ''
+    /** spec L-025: ok | no once the brain did it on the screen as a command about the cards: no report, no answer card. */
+    this.screen = ''
   }
 
   get finished() {
     return FINISHED.has(this.status)
   }
 
-  /** What the brain gets: the clear instruction, plus your own words (names, spellings). */
+  /** What the brain gets: the clear instruction, plus your own words (names, spellings) when they are about this alone. */
   query() {
-    return !this.words || norm(this.words) === norm(this.text) ? this.text : `${this.text}\n\n(His exact words: "${this.words}")`
+    return this.partOf || !this.words || norm(this.words) === norm(this.text) ? this.text : `${this.text}\n\n(His exact words: "${this.words}")`
   }
 
   /** The task as the screen and the records see it (the door's Task.public()). */
   public() {
     return liveData({ id: this.id, text: this.text, words: this.words, status: this.status, step: this.step,
-      answer: this.answer, shown: this.shown, error: this.error, told: this.told })
+      answer: this.answer, shown: this.shown, error: this.error, told: this.told, screen: this.screen || null })
   }
 }
 
@@ -170,7 +192,8 @@ export class LiveTask {
  */
 export class TaskList {
   constructor({ bus, store, timing, defaultHoldS, onFinished = () => {}, onNotice = () => {}, clock, scheduler,
-    timeoutS = timing.taskTimeoutS, wallMs = () => Date.now(), onEnded = () => {}, onError = undefined, onPc = () => {} }) {
+    timeoutS = timing.taskTimeoutS, wallMs = () => Date.now(), onEnded = () => {}, onError = undefined, onPc = () => {},
+    onScreen = () => {} }) {
     this.bus = bus
     this.store = store
     this.timing = timing
@@ -181,10 +204,14 @@ export class TaskList {
     this.onEnded = onEnded
     this.onNotice = onNotice
     /**
-     * (task, outcome) for a PC agent sentence (spec L-024): "handed" while it still runs (Nandi's normal road took it
-     * over), then once its end: done | no | answer | ignored | nandi, or "failed" (stopped, no answer, no brain).
+     * (task, outcome, line) for a PC agent sentence (spec L-024): "doing" with the short line of what the brain
+     * understood, before its first button (spec L-027; again when a second look changed it), "handed" while it still
+     * runs (Nandi's normal road took it over), then once its end: done | no | answer | ignored | nandi, or "failed"
+     * (stopped, no answer, no brain).
      */
     this.onPc = onPc
+    /** (task) for a command the brain found to be about the cards on his screen, and did there (spec L-025). */
+    this.onScreen = onScreen
     this.clock = clock
     this.scheduler = scheduler
     this.timeoutS = timeoutS
@@ -228,12 +255,24 @@ export class TaskList {
 
   /**
    * His words to the brain's voice door: its parsed answer, or null (no door, no answer in time). card: the id of
-   * the card he was just asked about ('' = none: spec L-017).
+   * the card he was just asked about ('' = none: spec L-017). about: the line may be about the cards on his screen
+   * (spec L-025: { only, judged, talk, pc }), null = it is not.
    */
-  async control(words, lang, speaker, signal, card = '') {
+  async control(words, lang, speaker, signal, card = '', about = null) {
     const l = this.link
     if (l == null || typeof l.control !== 'function') return null
-    return l.control({ words, lang, speaker, tasks: this.doorTasks(), card }, signal)
+    return l.control({ words, lang, speaker, tasks: this.doorTasks(), card, ...(about ? { about } : {}) }, signal)
+  }
+
+  /** The brain does his words about the cards on his screen at the door (spec L-025), and we are not signed out. */
+  get canScreen() {
+    return this.canControl && this.link.canScreen === true
+  }
+
+  /** The brain checks what a voice that is not surely his may do (spec L-028), and we are not signed out. */
+  get canUnsure() {
+    const l = this.link
+    return l != null && this.linkState !== 'refused' && l.canUnsure === true
   }
 
   /** The brain has the PC agent mode (spec L-024), and we are not signed out. */
@@ -265,10 +304,12 @@ export class TaskList {
   /**
    * A new command. Null when it repeats one that is still waiting or running. quick: the judge's quick-action pick
    * (spec L-020); effort: the judge's effort level, quick | auto | deep | '' (spec L-021); kind: what his line was
-   * (spec L-023: an answer he asked for is told differently from a plain "done"). pc (spec L-024): a sentence of the
-   * PC agent mode; the same words again are a second command there ("next tab", "next tab").
+   * (spec L-023: an answer he asked for is told differently from a plain "done"). speaker (spec L-028): set when it is
+   * not sure that he said it. partOf, after (spec L-029): the line it is a part of, and the task to wait for. pc (spec
+   * L-024): a sentence of the PC agent mode; the same words again are a second command there ("next tab", "next tab").
    */
-  add(text, words, lang, { lineId = '', holdS = this.defaultHoldS, heardAt = 0, quick = null, effort = '', kind = '', pc = false } = {}) {
+  add(text, words, lang, { lineId = '', holdS = this.defaultHoldS, heardAt = 0, quick = null, effort = '', kind = '', pc = false,
+    speaker = null, partOf = '', dictated = false, after = null } = {}) {
     const now = this.clock()
     const key = norm(text)
     for (const t of pc ? [] : this.tasks) {
@@ -285,6 +326,10 @@ export class TaskList {
     t.effort = effort
     t.kind = kind
     t.pc = pc
+    t.speaker = speaker
+    t.partOf = pyStrip(partOf)
+    t.dictated = dictated
+    t.after = after
     this.tasks.push(t)
     this.trim()
     this.changed(t)
@@ -325,12 +370,12 @@ export class TaskList {
     return parts.join('; ') || 'none'
   }
 
-  /** Drops the tasks still in their hold (nothing of them has run). */
+  /** Drops the tasks still in their hold, and those waiting for the one before them (nothing of them has run). */
   cancelHeld() {
     const now = this.clock()
     let n = 0
     for (const t of this.tasks) {
-      if (t.status === 'waiting' && t.readyAt > now) {
+      if (t.status === 'waiting' && (t.readyAt > now || t.after != null)) {
         this.finish(t, 'cancelled', { error: 'stopped before it started', notify: false })
         n++
       }
@@ -338,11 +383,11 @@ export class TaskList {
     return n
   }
 
-  /** Stops every running task and drops every waiting one. Returns how many. */
-  async cancelAll() {
+  /** Stops every open task, or only those `which` picks. Returns how many. */
+  async cancelAll(which = () => true) {
     let n = 0
     for (const t of this.tasks) {
-      if (t.status === 'waiting') {
+      if (t.status === 'waiting' && which(t)) {
         this.finish(t, 'cancelled', { error: 'stopped before it started', notify: false })
         n++
       }
@@ -350,7 +395,7 @@ export class TaskList {
     const l = this.link
     if (l != null) {
       for (const t of [...this.running]) {
-        if (!RUNNING.has(t.status)) continue
+        if (!RUNNING.has(t.status) || !which(t)) continue
         this.stoppedByYou.add(t.id)
         await l.cancel(t)
         n++
@@ -454,7 +499,7 @@ export class TaskList {
         const now = this.clock()
         for (const t of this.tasks) {
           if (slots <= 0) break
-          if (t.status !== 'waiting') continue
+          if (t.status !== 'waiting' || (t.after != null && !t.after.finished)) continue
           if (t.readyAt <= now) {
             this.start(t, signal)
             slots--
@@ -497,7 +542,8 @@ export class TaskList {
     task.status = 'running'
     task.step = ''
     this.changed(task)
-    const progress = (message, pc = '') => {
+    const progress = (message, pc = '', line = '') => {
+      if (pc === 'doing' && task.pc && !task.outcome && RUNNING.has(task.status)) this.onPc(task, 'doing', line)
       if (pc === 'nandi' && task.pc && !task.outcome && RUNNING.has(task.status)) {   // spec L-024: a normal task from here
         task.seen = true
         task.outcome = 'handed'
@@ -518,11 +564,17 @@ export class TaskList {
       this.setLinkState('ok')
       const status = frame.status || 'ok'
       if (task.pc && frame.pc) task.outcome = frame.pc
+      if (task.pc && frame.then) task.then = frame.then
       if (task.outcome === 'ignored') {        // spec L-024: not said to the PC: it leaves no trace
         this.forget(task)
         return
       }
       // the PC agent did it (or he refused its card): a sound or its own line answers, never a report
+      // spec L-025: his words were about the cards, and the brain did it on the screen: likewise
+      if (frame.screen === 'ok' || frame.screen === 'no') {
+        task.screen = frame.screen
+        if (task.pc) task.outcome = !isBlank(frame.speech ?? '') ? 'answer' : frame.screen === 'ok' ? 'done' : 'no'
+      }
       const byAgent = task.outcome === 'done' || task.outcome === 'no' || task.outcome === 'answer'
       let err = (frame.errors || []).find(e => !isBlank(e)) ?? ''
       const mapped = status === 'ok' ? 'done'
@@ -534,8 +586,12 @@ export class TaskList {
       if (status === 'duplicate') err = 'another of your devices already asked for this'
       else if (quiet) err = err || 'stopped by you'
       const offQuiet = task.quiet && !quiet                     // Live went off while it ran: shown, never spoken
-      this.finish(task, mapped, { answer: frame.speech, shown: cpTake(frame.response, SHOWN_CHARS), error: err,
-        notify: !quiet && !offQuiet && !byAgent })
+      this.finish(task, mapped, { answer: frame.speech, shown: task.screen ? '' : cpTake(frame.response, SHOWN_CHARS), error: err,
+        notify: !quiet && !offQuiet && !byAgent && !task.screen })
+      if (task.screen) {                                          // no report and no answer card: a sound, or the one line
+        if (!task.pc && !quiet && !offQuiet) this.onScreen(task)
+        return
+      }
       // What the brain wrote to be shown (a list, a table, a story) goes to the page whole, once, for
       // its Answer card. Only when there is more than the spoken line: the brain sends the same text
       // in both when it has nothing else. Not kept: the task's stored copy is the cut one. A task
@@ -586,6 +642,16 @@ export class TaskList {
     this.onEnded(task)
     if (task.pc) this.onPc(task, ['done', 'no', 'answer', 'nandi'].includes(task.outcome) ? task.outcome : 'failed')
     if (notify) this.onFinished(task)
+    if (status !== 'done' && status !== 'partial') this.dropNext(task)
+  }
+
+  /** spec L-029: what was to come after this one is not done either: he is told so, unless he stopped it himself. */
+  dropNext(task) {
+    for (const t of [...this.tasks]) {
+      if (t.after === task && t.status === 'waiting') {
+        this.finish(t, 'cancelled', { error: `not started: "${cpTake(task.text, 60)}" before it did not work`, notify: !task.told })
+      }
+    }
   }
 
   /** A sentence of the PC agent mode that was not for the PC (spec L-024): out of the list, shown and kept nowhere. */

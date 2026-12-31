@@ -3,8 +3,8 @@
 //
 //    FakeLocks     navigator.locks: request(name, {ifAvailable, signal}, cb)
 //    FakeNet       fetch + WebSocket: ElevenLabs tokens and voice, Scribe
-//                  sessions, Nandi's brain (/ws/chat, and its quick actions
-//                  over GET /api/live/quick-actions). Records every request.
+//                  sessions, Nandi's brain (/ws/chat, and over GET its quick
+//                  actions and his word list). Records every request.
 //    FakeClaude    an Anthropic client: messages.create(params, options)
 //    fakeMic, fakeVad, fakeWake, FakeSpeaker, FakeTimers
 //
@@ -256,11 +256,15 @@ export class FakeNet {
     this.brainSpeech = 'Sir, the lights are off.'
     this.held = []                     // brain queries the test answers by hand
     this.prepared = []                 // the PC agent's half sentences (spec L-024)
+    this.controls = []                 // the frames for the voice door, and what it answers (spec L-013, L-025)
+    this.door = null
     this.brainPongs = true             // the brain answers a ping (its reader does, even mid-task)
     this.brainFeatures = ['speech']    // what the sign-in answer says the brain can do ("notes": spec L-008)
     this.quickStatus = 200             // GET /api/live/quick-actions: 200, or 404 for a brain without a quick road (spec L-020)
     this.quickActions = { text: QUICK_ACTIONS_TEXT, count: 1, version: 'abc123def456' }
     this.quickCalls = []               // each GET: { url, auth }
+    this.words = null                  // GET /api/live/words: the list, or null for a brain without one (404, spec L-031)
+    this.wordsCalls = []
     const net = this
     this.fetch = async (url, init = {}) => net.onFetch(String(url), init)
     this.WebSocket = class FakeWebSocket {
@@ -326,6 +330,10 @@ export class FakeNet {
       if (this.quickStatus !== 200) return response(this.quickStatus, { text: '{"detail":"Not Found"}' })
       return response(200, { json: this.quickActions })
     }
+    if (url.endsWith('/api/live/words')) {
+      this.wordsCalls.push({ url, auth: (init.headers || {}).authorization || '' })
+      return this.words ? response(200, { json: this.words }) : response(404, { text: '{"detail":"Not Found"}' })
+    }
     return response(404)
   }
 
@@ -361,6 +369,12 @@ export class FakeNet {
     }
     if (m.type === 'pc_prepare') {
       this.prepared.push(m.words)
+      return
+    }
+    if (m.type === 'control') {                                    // the voice door: this.door(frame) → its answer, null = "none"
+      this.controls.push(m)
+      const a = (this.door && this.door(m)) || { status: 'none' }
+      queueMicrotask(() => ws.recv({ type: 'control_result', request_id: m.request_id, ...a }))
       return
     }
     if (m.query && m.pc) {                                         // spec L-024: the PC agent did it

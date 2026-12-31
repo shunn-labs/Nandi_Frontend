@@ -52,6 +52,8 @@ export class LiveVoice {
     this.lastEnded = -1e9
     /** How often Nandi was stopped: a line that still waited for its turn at a stop is not said after it (spec L-023). */
     this.stops = 0
+    /** He is on a call (spec L-034): no word and no sound until it is over. Set by setStill(). */
+    this.still = false
   }
 
   get speaking() {
@@ -67,6 +69,13 @@ export class LiveVoice {
   stop() {
     this.stops++
     this.speaker.stop()
+  }
+
+  /** spec L-034: quiet at once and from now on: a line that comes meanwhile is not said at all (null, as with hold). */
+  setStill(on) {
+    const before = this.still
+    this.still = on
+    if (on && !before) this.stop()
   }
 
   // ── echo memory ─────────────────────────────────────────────────────
@@ -127,6 +136,7 @@ export class LiveVoice {
   async sound(pcm, signal) {
     const release = await this.mutex.lock(signal)
     try {
+      if (this.still) return false
       this.set(true)
       try {
         throwIfCancelled(signal)
@@ -153,6 +163,7 @@ export class LiveVoice {
     const release = await this.mutex.lock(signal)
     try {
       if (stops !== this.stops) return false                   // stopped while it waited for its turn
+      if (this.still) return null                              // he is on a call (spec L-034)
       let ready = null
       if (hold) {
         try {

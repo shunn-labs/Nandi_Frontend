@@ -2,10 +2,12 @@
 //  judge.js  –  Claude as Live's judge and reporter (the app's ClaudeJudge)
 //
 //  One Messages call per line the free rules can't settle (who was it for,
-//  what kind, the reply), per dictated plan to tidy, and per spoken report of
-//  finished tasks. The core builds each request from the pack (types.js:
-//  judgeRequest / tidyRequest / reportRequest → { model, maxTokens, system,
-//  user, schema, effort, thinking }); this sends it with the official SDK
+//  what kind, the reply) and per spoken report of finished tasks; and a small
+//  one where a word list is not enough: which skipped line he means (find, spec
+//  L-037), what a piece of a long command is (long, spec L-038). The core builds
+//  each request from the pack (types.js: judgeRequest, findRequest, longRequest,
+//  reportRequest → { model, maxTokens, system, user, schema, effort,
+//  thinking }); this sends it with the official SDK
 //  (@anthropic-ai/sdk, loaded only when Live first needs it):
 //
 //    system  the pack's instructions, cached (cache_control ephemeral: after
@@ -19,14 +21,19 @@
 //  A client that declares `takesLine` (Chetana's brain look-alike, which posts
 //  to the brain instead of Anthropic) gets the judged words in the request
 //  OPTIONS of a judge call, never in the Messages body: the brain prepares his
-//  memory for them meanwhile (spec L-019). The SDK path gets none.
+//  memory for them meanwhile (spec L-019), and looks whether they are about the
+//  cards on his screen: its answer then has `screen: true` beside the message
+//  (spec L-025, Verdict.screen). The SDK path gets neither. One that declares
+//  `warms` gets a tiny call at a wake after a quiet while (warm(), spec L-031).
 // ═══════════════════════════════════════════════════════════
 
 import { cancelReason, errMessage, guard, isCancel, monotonicNow } from '../scheduler.js'
-import { Tidy, Verdict, judgeRequest, parseReportSay, reportRequest, tidyRequest } from '../types.js'
+import { Verdict, findRequest, judgeRequest, longRequest, parseFound, parseLong, parseReportSay, reportRequest } from '../types.js'
 
 export const TIMEOUT_MS = 15000
 export const MAX_RETRIES = 1
+/** After this long without a call the first one is slower: worth loading the instructions at a wake (spec L-031). */
+export const WARM_AFTER_S = 240
 
 /** The SDK's own constructor, loaded on first use (a separate chunk of the page). */
 export async function loadAnthropic() {
@@ -79,6 +86,8 @@ export class ClaudeJudge {
     this.loadSdk = loadSdk
     this.now = now
     this.lastError = ''
+    /** When a line was judged last, or warm() called: the instructions are still loaded for a while. */
+    this.lastJudged = -1e9
   }
 
   async getClient() {
@@ -106,9 +115,26 @@ export class ClaudeJudge {
     }
   }
 
+  /**
+   * At a wake (spec L-031): the call a line would make, with an answer of one token, so that the instructions are
+   * loaded when his first command comes. Only for a client that wants it, and only after a quiet while. → sent
+   */
+  async warm(ctx, signal) {
+    const t = this.now()
+    if (t - this.lastJudged < WARM_AFTER_S || (await guard(this.getClient(), signal)).warms !== true) return false
+    this.lastJudged = t
+    try {
+      this.meter.llm(usageOf(await this.call({ ...messageParams(judgeRequest(this.pack, ctx)), max_tokens: 1 }, signal)), 0)
+    } catch (e) {
+      if (isCancel(e)) throw e
+    }
+    return true
+  }
+
   /** One unclear line → a Verdict, or null (lastError says why). */
   async judge(ctx, signal) {
     const t0 = this.now()
+    this.lastJudged = t0
     let m
     try {
       const req = judgeRequest(this.pack, ctx)
@@ -127,21 +153,33 @@ export class ClaudeJudge {
     }
     const v = Verdict.parse(textOf(m), ms, u)
     if (!v) this.lastError = 'bad JSON from the judge'
+    else v.screen = m.screen === true                            // spec L-025 (only a client that asks the brain)
     return v
   }
 
-  /** A dictated plan → Tidy, or null. */
-  async tidy(lines, signal) {
+  /** Which of the lines that were left out he means (spec L-037): their places in `lines`, [] = none; null when the call fails. */
+  async find(lines, words, signal) {
+    return this.ask(findRequest(this.pack, lines, words), text => parseFound(text, lines.length), signal)
+  }
+
+  /** What a new piece of something long is (spec L-038; types.js longRequest): { is, ending }, or null when the call fails. */
+  async long(piece, signal) {
+    return this.ask(longRequest(this.pack, piece), parseLong, signal)
+  }
+
+  /** One small question: its answer read by `parse`; null without such instructions, or when the call fails. */
+  async ask(req, parse, signal) {
+    if (req == null) return null
     let m
     try {
-      m = await this.call(messageParams(tidyRequest(this.pack, lines)), signal)
+      m = await this.call(messageParams(req), signal)
     } catch (e) {
       if (isCancel(e)) throw e
       this.lastError = errorText(e)
       return null
     }
-    this.meter.llm(usageOf(m), 0)
-    return Tidy.parse(textOf(m))
+    this.meter.llm(usageOf(m), 0)                                // (no part of the judge's speed)
+    return parse(textOf(m))
   }
 
   /** Brain mode: one spoken line for several finished tasks (or for "status?"); null when the call fails. */

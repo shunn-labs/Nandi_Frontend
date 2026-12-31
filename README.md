@@ -63,11 +63,18 @@ desktop app; no PC service is needed.
   Nothing is sent anywhere and nothing costs while it sleeps.
 - **"Hey Nandi"** (or a tap on the globe) wakes it, with a short chime. The last 2 s before the wake word go to
   Live too, so "Hey Nandi, lights off" works in one breath.
-- **"Nandi, so jao"**, **"Nandi, bye bye"**, "Nandi, you can sleep now" (or a tap on the globe) put it back to
-  sleep at once, with a saved goodnight line and a chime. If only the judge thinks you meant sleep, Nandi asks
-  first ("Sir, क्या मैं सो जाऊँ?"); "haan" sleeps, anything else keeps it awake.
+- **"Nandi, so jao"**, **"Nandi, bye bye"**, "you can sleep now" (or a tap on the globe) put it back to sleep at
+  once, with a short goodbye ("Okay sir.", "See you later.") and a chime. It never asks first. When it is not sure
+  that you meant Nandi, it stays awake and only shows a notice.
+- After **5 minutes** in which nothing was said to Nandi it sleeps by itself, without a word or a sound. The clock
+  stands still while a task runs, a card waits, you dictate a plan or the PC agent mode is on. (The number is
+  `timing.idle_sleep_min` in the pack; 0 switches it off.)
 - Awake, Live listens through this page's mic, all the time, and works out which lines are meant for Nandi.
-- Commands go to the brain **one at a time**, using this page's sign-in. Results land on this screen as usual.
+- **One sentence can hold several things**, up to four: "turn on the fan and tell me the weather, then you can sleep".
+  Each one goes to the brain as a command of its own, side by side, or one after the other when you say "after that". If the
+  first of such a pair fails, the next is not done and Nandi says so. "Sleep" and "PC agent on / off" in the same sentence
+  come last: before it sleeps, Nandi waits up to 8 s for the results, and a longer job goes on without it.
+- Commands go to the brain with this page's sign-in, up to four at the same time. Results land on this screen as usual.
   While Live is awake it keeps **one signed-in connection** to the brain, so a command doesn't wait for a new
   connection and sign-in; it is let go when Live sleeps or goes off.
 - A **low-risk** command (lights, fan, volume, music, an alarm, a question) goes to the brain at once. A **risky**
@@ -128,7 +135,7 @@ while it runs: a command said to Live, typed, or a scheduled run.
   worked, a ✗ with the reason when it failed, and ■ when stopped.
 - **Stop:** **Stop** on the card stops the whole task. The small ■ on a running step stops only that step,
   and a phone or PC task also gets the device's own stop.
-- **Folding away:** a card folds away 4 s after it ends (10 s after a failure). It stays in the console's
+- **Folding away:** a card folds away 10 s after it ends (15 s after a failure). It stays in the console's
   **Activity** tab.
 - **Layout:** while cards show, the globe moves aside (left; on a phone, above them). Up to three cards
   show. Older running tasks, and commands Live has not sent yet ("Next"), are pills under them. With windows
@@ -201,6 +208,38 @@ node scripts/live-lab.mjs --mode wake --dir ~/live-tests  # the "hey Nandi" mode
   `--profile`.
 - Other options: `--chrome <path>`, `--url <lab page>`, `--pace <x>` (lines; default 2), `--headed`.
 
+## The cards on the stage
+
+Everything Nandi shows is a card. What a card may do (how long it stays, its lock, what "clear" does with it) is
+the brain's rule book (`docs/client-control.md` there); this page keeps to it and tells the brain what is open.
+
+**Where the code is** (`src/lib/stage/`, TypeScript, plain logic without a browser):
+- `rules.ts`, `desk.ts`: every act on a card (number, lock, small, full, clear, bring back), the same for a button,
+  a key, his words and a timer. Tested with the brain's own list, `card-cases.json`.
+- `layout.ts`: which box each card gets. The stage is cut side by side and one above the other until every card has
+  a box, so the whole stage is used. `looks.ts`: what each kind of card needs for that.
+- `Stage.jsx` draws it, `Fit.jsx` measures a text and lets its letters grow with its box, `useTalkCorner.js` gives
+  the Nandi box its corner.
+
+**In his own words.** "Close the second card", "screen saaf karo", "make the picture bigger", typed or said to Live,
+are done by the brain's client control at once: by word rules, or for a free sentence by a small AI. Then the card
+just does it. There is no task card, no answer and no Nandi box; a soft sound says it was done, and one line comes only
+when it could not be done ("There is no card 5."). The brain marks such an answer with `screen`. The page holds the
+box back for a typed line that may be one (`src/lib/cardLine.js`, Live's own word list) until the brain has said so.
+In the console's Transcript these lines carry the mark "cards".
+
+```bash
+npm test                  # the plain logic, no browser (also: npm run types)
+npm run layout-cases      # after a change in layout.ts: writes the list of boxes the app's Kotlin copy is tested with
+npm run cards             # the real page in a headless Chrome, about half a minute
+npm run cards -- key two  # only these checks
+npm run cards -- --serve  # just the page and the stand-in brain, to click through by hand
+```
+
+`npm run cards` needs a working copy of the brain beside this one (`BRAIN_DIR`, `BRAIN_PYTHON`): the page runs
+against its stand-in (`test/card_bench.py`), which has the real card rules but no model, no database and no keys.
+Pictures of every scene go to the temp folder (`CARDS_SHOTS`).
+
 ## In the desktop app
 
 Inside the Nandi desktop app (`Nandi_Desktop_Assistant`, which shows this page in its own window) the page
@@ -237,6 +276,16 @@ From desktop app 0.3 (contract 3), Live has a card over the other apps, like the
 - Where the code is: `src/lib/livePopup.js` (when the card comes and goes, what it says; tested by
   `npm test`), `src/components/desktop/LivePopup.jsx` and `popupWindow.js` (the window the card is drawn
   into; this page draws it, the app places it), and the contract-3 calls in `src/lib/desktop.js`.
+
+From desktop app 0.7 (contract 5), the **PC agent mode** shows Nandi's small globe with one line of text at the
+bottom right of the screen the mouse is on, instead of the card:
+- **What the line says:** your last words while you speak, then what Nandi understood in at most 8 words ("Open
+  YouTube in Brave"), green when it is done. "Nandi is working on it" when it went to the normal road, "Waiting
+  for your OK" when a card waits (the app opens on it, as from Live's card).
+- There is no box, and clicks go through it to the app underneath. The mode ends by voice or in Nandi's window; if
+  Live is still awake then, its card is back.
+- Where the code is: `src/lib/pcCaption.js` (what the line says and for how long), `src/components/desktop/PcCaption.jsx`
+  (the drawing), `drawnWindow.js` (a window this page draws and the app places; the card uses it too).
 
 An older desktop app keeps its behaviour: no card; a `wake` from it wakes Live when Live is on, and is one
 spoken turn when it is off.

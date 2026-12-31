@@ -5,7 +5,7 @@
 //
 //  Finished tasks gather in one box. Nandi tells them in ONE report, at your next pause:
 //    - you have been quiet report_quiet_s (it never starts while you talk), Nandi is not already
-//      speaking or still judging a line you just said, and it is not dictation or busy mode;
+//      speaking or still judging a line you just said, and it is not long listening or busy mode;
 //    - the newest result is at least report_batch_s old, so results that finish together are
 //      told together (only while another task still waits or runs: with nothing else open, no
 //      other result can come, so it is told without that wait: spec L-004);
@@ -82,6 +82,8 @@ export class Reporter {
     this.box = []
     /** One-off lines, e.g. an Allow card is waiting. */
     this.notes = []
+    /** Results that wait for the end of a call in which he woke her (spec L-034). */
+    this.aside = []
     /** Only while Live listens (or sleeps, on a device that can). */
     this.enabled = false
     /** Asleep: no Haiku, the brain's own words only. */
@@ -118,7 +120,7 @@ export class Reporter {
 
   /** Live off: nothing waiting is told, now or later (it stays on the screen and in the records). */
   clear() {
-    const dropped = [...this.box]
+    const dropped = [...this.aside.splice(0), ...this.box]
     this.box.length = 0
     this.notes.length = 0
     this.kept = null
@@ -131,6 +133,36 @@ export class Reporter {
     for (const t of tasks) if (this.box.includes(t)) this.box.splice(this.box.indexOf(t), 1)
     const untold = tasks.filter(t => !t.told)
     if (untold.length) this.tasks.markTold(untold, 'voice door')
+  }
+
+  /**
+   * spec L-029: Nandi sleeps as soon as these are done, and says goodbye then: what simply worked needs no words of its
+   * own (the screen has it). → is something of them still to be told?
+   */
+  settle(tasks) {
+    this.dropPlain('then sleep', t => tasks.includes(t))
+    return this.busy || this.box.some(t => tasks.includes(t))
+  }
+
+  /** He woke her in the middle of a call (spec L-034): she answers him, and what waited till now waits for its end. */
+  setAside() {
+    this.aside.push(...this.box.splice(0))
+    this.notes.length = 0
+    this.kept = null
+  }
+
+  /** The call is over: what waited is told now, except what simply worked. */
+  afterCall() {
+    if (this.aside.length && !this.box.length) this.since = this.clock()
+    this.box.unshift(...this.aside.splice(0))
+    this.dropPlain('on a call')
+  }
+
+  /** What simply worked is not told any more (the screen has it): of the results that wait, those that pass. */
+  dropPlain(why, pass = () => true) {
+    const plain = this.box.filter(t => pass(t) && t.status === 'done' && this.isPlain(t))
+    for (const t of plain) this.box.splice(this.box.indexOf(t), 1)
+    if (plain.length) this.tasks.markTold(plain, why)
   }
 
   /** He answered a card by voice: "I need your OK on the screen" is not said after that. */
@@ -147,7 +179,7 @@ export class Reporter {
   due(now, userTalking, lastUserEnd, hold) {
     if (!this.enabled || (!this.box.length && !this.notes.length)) return false
     const v = this.voice()
-    if (v == null) return false
+    if (v == null || v.still) return false                 // spec L-034: he is on a call, everything waits
     if (this.busy || v.speaking || userTalking || hold) return false
     if (this.box.length && !this.notes.length && now - this.lastAdd < this.timing.reportBatchS && this.tasks.hasOpen()) return false
     if (!this.notes.length && this.box.every(t => t.retold) && now < this.againAt) return false
@@ -271,7 +303,10 @@ export class Reporter {
     this.held = 0
     const text = await this.compose(batch, lang, true, signal)
     const v = this.voice()
-    if (v) await v.say(text, signal)
+    if (v && (await v.say(text, signal)) === null) {       // his phone rings (spec L-034): they wait like the others
+      this.box.unshift(...batch)
+      return
+    }
     this.tasks.markTold(batch, 'status')
   }
 

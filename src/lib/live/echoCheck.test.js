@@ -102,8 +102,8 @@ test('blocked_says_why', () => runTest(async (s) => {
   m.voice.speaking = true
   assert.ok(LiveEchoCheck.blocked({ running: false, muted: false, conductor: c }).includes('speaking'))
   m.voice.speaking = false
-  c.mode = LiveMode.DICTATION
-  assert.ok(LiveEchoCheck.blocked({ running: false, muted: false, conductor: c }).includes('dictation'))
+  c.mode = LiveMode.LONG
+  assert.ok(LiveEchoCheck.blocked({ running: false, muted: false, conductor: c }).includes('long listening'))
 }))
 
 test('clips_longest_picks_the_longest_made', () => {

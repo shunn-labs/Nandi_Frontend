@@ -1,7 +1,7 @@
 // Live's lines kept for the console's Transcript (lib/liveLog.js).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { KEEP, initialLiveLog, liveLogStep, mergeTranscript, noticeToShow } from './liveLog.js'
+import { HUSH_MS, KEEP, initialLiveLog, liveLogStep, mergeTranscript, noticeToShow } from './liveLog.js'
 
 const T = 1_700_000_000_000
 
@@ -51,4 +51,30 @@ test("Live's notices: a problem pops up, its routine status lines do not", () =>
   assert.equal(noticeToShow('Made 12 of 12 saved quick lines with the voice (one-time cost)'), false)
   assert.equal(noticeToShow(''), false)
   assert.equal(noticeToShow(undefined), false)
+})
+
+test('a command about the cards is marked, and so is what Nandi says about it, until his next line to her', () => {
+  const said = (log, text, now) => liveLogStep(log, { said: text }, now)
+  const heard = (log, id, text, to, now, what) => liveLogStep(log, { lines: [{ id, text, to, ...(what ? { what } : {}) }] }, now)
+  let log = heard(initialLiveLog(), 'a', 'close card 5', 'nandi', T, 'screen')
+  log = said(log, 'There is no card 5.', T + 500)
+  log = heard(log, 'b', 'chai banao', 'ignored', T + 900)                  // room talk is not his next line to her
+  log = said(log, 'Cards 1 and 2 are open.', T + 1500)
+  log = heard(log, 'c', 'what time is it', 'nandi', T + 3000)
+  log = said(log, 'It is five.', T + 3500)
+  assert.deepEqual(log.entries.map(e => e.what || ''), ['screen', 'screen', '', 'screen', '', ''])
+  let late = heard(initialLiveLog(), 'a', 'lock it', 'nandi', T, 'screen')
+  late = said(late, 'Your timer is done.', T + HUSH_MS)
+  assert.equal(late.entries[1].what, undefined, 'much later it is about something else')
+})
+
+test('the pieces of something long are marked: the Transcript has them, the Nandi box does not (spec L-038)', () => {
+  let log = initialLiveLog()
+  const line = (id, text, what) => ({ id, text, to: 'nandi', what })
+  const lines = [line('1', 'long listening on', 'long listening on'), line('2', 'Open the sheet.', 'long listening'), line('3', "That's it.", 'long listening')]
+  log = liveLogStep(log, { on: true, listening: true, mode: 'dictation', lines, said: 'Shall I start?' }, T)
+  log = liveLogStep(log, { on: true, listening: true, mode: 'talking', lines: [...lines, line('4', 'yes', 'long listening: started')], said: 'Okay.' }, T + 5000)
+  log = liveLogStep(log, { on: true, listening: true, mode: 'talking', lines: [line('5', 'what is the time', 'question')], said: 'The sheet is open.' }, T + 9000)
+  assert.deepEqual(log.entries.map(e => [e.text, e.what ?? '']), [['long listening on', 'long'], ['Open the sheet.', 'long'], ["That's it.", 'long'],
+    ['Shall I start?', 'long'], ['yes', 'long'], ['Okay.', ''], ['what is the time', ''], ['The sheet is open.', '']])
 })

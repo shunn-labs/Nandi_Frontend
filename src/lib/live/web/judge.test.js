@@ -2,8 +2,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CancelledError } from '../scheduler.js'
-import { JudgeContext } from '../types.js'
-import { ClaudeJudge, MAX_RETRIES, TIMEOUT_MS, errorText, messageParams, textOf, usageOf } from './judge.js'
+import { JudgeContext, judgeRequest } from '../types.js'
+import { ClaudeJudge, MAX_RETRIES, TIMEOUT_MS, WARM_AFTER_S, errorText, messageParams, textOf, usageOf } from './judge.js'
 import { FakeClaude, message, pack } from './test/fakes.js'
 
 function meter() {
@@ -26,7 +26,7 @@ test('judge: one line → the exact request, and the verdict', async () => {
   const { params, options } = fake.calls[0]
   assert.deepEqual(params, {
     model: 'claude-haiku-5-5',
-    max_tokens: 300,
+    max_tokens: 600,
     system: [{ type: 'text', text: pack.judge.system, cache_control: { type: 'ephemeral' } }],
     messages: [{ role: 'user', content:
       'mode: listening\nnandi_last_spoke: never\ncommand_running: no\nrecent:\n(nothing)\nNEW LINE: "Nandi, turn off the lights."' }],
@@ -64,11 +64,18 @@ test('a brain look-alike that takes the line gets the judged words in the option
   assert.equal(fake.calls[0].params.messages[0].content, ctx.render())
   await judge.judge(brainCtx)
   assert.deepEqual(fake.calls[1].options, { line: 'Nandi, status?' }, 'no signal: the line alone')
-  await judge.tidy(['pack the bag'])
+  await judge.long({ now: 'telling', piece: 'pack the bag' })
   await judge.report({ finished: [] })
   await judge.ping()
   assert.equal(fake.calls.length, 5)
-  for (const c of fake.calls.slice(2)) assert.equal(c.options, undefined, 'tidy, report and ping carry no line')
+  for (const c of fake.calls.slice(2)) assert.equal(c.options, undefined, 'long, report and ping carry no line')
+
+  // spec L-025: the same client says that the brain can do his words on the screen; only the boolean true counts
+  assert.equal(v.screen, false)
+  fake.answer = () => ({ ...answer(), screen: true })
+  assert.equal((await judge.judge(ctx)).screen, true)
+  fake.answer = () => ({ ...answer(), screen: 'yes' })
+  assert.equal((await judge.judge(ctx)).screen, false)
 
   const plain = new FakeClaude(answer)                            // the SDK path: never a line
   await new ClaudeJudge({ apiKey: 'unused', pack, meter: meter(), client: plain }).judge(ctx, ctl.signal)
@@ -89,27 +96,52 @@ test('brain mode: the brain instructions and schema', async () => {
   assert.equal(fake.calls[0].options, undefined, 'no signal, no request options')
 })
 
-test('tidy and report: their own instructions, schemas and token limits', async () => {
-  const fake = new FakeClaude((params) => (params.max_tokens === 1200
-    ? message('{"title":"Trip","points":["pack","book"],"say":"Two things."}')
-    : message('{"say":"  Both are done, sir.  "}')))
+test('warm: the request of a line with an answer of one token; only for a client that wants it, after a quiet while (spec L-031)', async () => {
+  let t = 1000
+  const answer = () => message('{"to":"nandi","kind":"chat","confidence":0.9,"say":"","command":"","lang":"en"}', { usage: { cache_read_input_tokens: 0, cache_creation_input_tokens: 13000 } })
+  const fake = new FakeClaude(answer)
+  fake.warms = true
+  const m = meter()
+  const judge = new ClaudeJudge({ apiKey: 'unused', pack, meter: m, client: fake, now: () => t })
+  const nothing = new JudgeContext({ mode: 'talking', line: '', tasks: 'none' })
+  assert.equal(await judge.warm(nothing), true)
+  const { params, options } = fake.calls[0]
+  assert.equal(params.max_tokens, 1)
+  const his = messageParams(judgeRequest(pack, brainCtx))
+  assert.deepEqual([params.model, params.system, params.output_config], [his.model, his.system, his.output_config], 'as his line will send them')
+  assert.equal(options, undefined)
+  assert.deepEqual([m.calls.length, m.calls[0][0].cache_write, m.calls[0][1]], [1, 13000, 0], 'counted as cost, not as a speed')
+
+  t += WARM_AFTER_S - 1
+  assert.equal(await judge.warm(nothing), false, 'woken twice in a row: still loaded')
+  await judge.judge(brainCtx)
+  t += WARM_AFTER_S - 1
+  assert.equal(await judge.warm(nothing), false, 'he just talked with her')
+  t += 2
+  assert.equal(await judge.warm(nothing), true)
+  assert.equal(fake.calls.length, 3)
+
+  t += WARM_AFTER_S
+  fake.answer = () => { throw new Error('HTTP 503') }
+  assert.equal(await judge.warm(nothing), true, 'a failure is nobody\'s business: his line tells it if it lasts')
+  assert.equal(judge.lastError, '')
+
+  for (const warms of [undefined, 'yes']) {                       // the SDK path, an older server
+    const plain = new FakeClaude(answer)
+    plain.warms = warms
+    assert.equal(await new ClaudeJudge({ apiKey: 'unused', pack, meter: meter(), client: plain }).warm(nothing), false)
+    assert.equal(plain.calls.length, 0)
+  }
+})
+
+test('report: its own instructions, schemas and token limits', async () => {
+  const fake = new FakeClaude(() => message('{"say":"  Both are done, sir.  "}'))
   const m = meter()
   const judge = new ClaudeJudge({ apiKey: 'unused', pack, meter: m, client: fake })
 
-  const tidy = await judge.tidy(['pack the bag', 'book the cab'])
-  assert.deepEqual(fake.calls[0].params, {
-    model: 'claude-haiku-5-5',
-    max_tokens: 1200,
-    system: [{ type: 'text', text: pack.judge.tidySystem, cache_control: { type: 'ephemeral' } }],
-    messages: [{ role: 'user', content: 'Dictated lines:\n- pack the bag\n- book the cab' }],
-    thinking: { type: 'disabled' },
-    output_config: { effort: 'low', format: { type: 'json_schema', schema: pack.judge.tidySchema } },
-  })
-  assert.deepEqual([tidy.title, tidy.points, tidy.say], ['Trip', ['pack', 'book'], 'Two things.'])
-
   const facts = { finished: [{ task: 'lights off', ok: true }] }
   const said = await judge.report(facts)
-  assert.deepEqual(fake.calls[1].params, {
+  assert.deepEqual(fake.calls[0].params, {
     model: 'claude-haiku-5-5',
     max_tokens: 400,
     system: [{ type: 'text', text: pack.brain.reportSystem, cache_control: { type: 'ephemeral' } }],
@@ -118,7 +150,7 @@ test('tidy and report: their own instructions, schemas and token limits', async 
     output_config: { effort: 'low', format: { type: 'json_schema', schema: { type: 'object', properties: { say: { type: 'string' } }, required: ['say'], additionalProperties: false } } },
   })
   assert.equal(said, 'Both are done, sir.')
-  assert.deepEqual(m.calls.map(c => c[1]), [0, 0], 'tidy and report do not count toward the judge speed')
+  assert.deepEqual(m.calls.map(c => c[1]), [0], 'a report does not count toward the judge speed')
 })
 
 test('the client is made once, from the key, for a browser, with 15 s and one retry', async () => {
@@ -155,7 +187,7 @@ test('a refusal, bad JSON and an API error are null with the reason in lastError
   const failing = new ClaudeJudge({ apiKey: 'x', pack, meter: m, client: new FakeClaude(() => { throw new AuthenticationError('401 invalid x-api-key') }) })
   assert.equal(await failing.judge(ctx), null)
   assert.equal(failing.lastError, 'AuthenticationError: 401 invalid x-api-key')
-  assert.equal(await failing.tidy(['a']), null)
+  assert.equal(await failing.long({ now: 'telling', piece: 'a' }), null)
   assert.equal(await failing.report({}), null)
   assert.equal(m.calls.length, 0, 'nothing metered for a failed call')
 })
@@ -198,4 +230,51 @@ test('helpers: the first text block, usage with missing fields, error names', ()
   assert.equal(errorText('boom'), 'Error: boom')
   assert.deepEqual(messageParams({ model: 'm', maxTokens: 1, system: 's', user: 'u', schema: {}, effort: 'low', thinking: 'disabled' }).messages,
     [{ role: 'user', content: 'u' }])
+})
+
+test('find: which of the lines that were left out he means (spec L-037)', async () => {
+  const lines = [{ text: 'turn on the lamp', ago: 1200, other: false }, { text: 'news at nine', ago: 62, other: true }, { text: 'show me the camera', ago: 3, other: false }]
+  const HE = 'Nandi, do what I said about the lamp'
+  const answers = ['{"about":"the lamp","asks":[1,3],"lines":[1]}', '{"lines":[3,1,1,7,0]}', '{"lines":[]}', '{"line":1}', 'no', '{"lines":["1"]}']
+  const wants = [[0], [0, 2], [], null, null, []]
+  const fake = new FakeClaude(() => message(answers[fake.calls.length - 1]))
+  const m = meter()
+  const judge = new ClaudeJudge({ apiKey: 'unused', pack, meter: m, client: fake })
+  for (const want of wants) assert.deepEqual(await judge.find(lines, HE, new AbortController().signal), want)
+  assert.equal(m.calls.length, wants.length)
+  const { params } = fake.calls[0]
+  assert.deepEqual([params.system[0].text, params.max_tokens, params.output_config.format.schema],
+    [pack.judge.find.system, pack.judge.find.maxTokens, pack.judge.find.schema])
+  assert.equal(params.messages[0].content, 'Lines that were left out:\n1. [20 min ago] "turn on the lamp"\n' +
+    '2. [62 s ago, maybe not his voice] "news at nine"\n3. [just now] "show me the camera"\n\nHe says now: "Nandi, do what I said about the lamp"')
+
+  const down = new ClaudeJudge({ apiKey: 'unused', pack, meter: m, client: new FakeClaude(() => { throw new Error('503') }) })
+  assert.equal(await down.find(lines, HE, new AbortController().signal), null)
+  const old = { ...pack, judge: { ...pack.judge, find: null } }
+  assert.equal(await new ClaudeJudge({ apiKey: 'unused', pack: old, meter: m, client: fake }).find(lines, HE, new AbortController().signal), null)
+  assert.equal(fake.calls.length, wants.length, 'an older pack asks nobody')
+  const ctl = new AbortController()
+  const gone = new ClaudeJudge({ apiKey: 'unused', pack, meter: m, client: new FakeClaude(() => new Promise(() => {})) }).find(lines, HE, ctl.signal)
+  ctl.abort(new CancelledError('not needed'))
+  await assert.rejects(gone, CancelledError)
+})
+
+test('long: what a piece of something long is (spec L-038), its own instructions and limit; null when it fails or the pack has none', async () => {
+  const fake = new FakeClaude(() => message('{"is":"done","ending":"that wraps it up"}'))
+  const m = meter()
+  const judge = new ClaudeJudge({ apiKey: 'unused', pack, meter: m, client: fake })
+  assert.deepEqual(await judge.long({ now: 'telling', before: 'Open the sheet.', piece: 'Mail it, that wraps it up' }), { is: 'done', ending: 'that wraps it up' })
+  const p = fake.calls[0].params
+  assert.deepEqual([p.model, p.max_tokens, p.system[0].text === pack.judge.long.system, p.thinking.type], ['claude-haiku-5-5', 120, true, 'disabled'])
+  assert.deepEqual(p.output_config.format.schema, pack.judge.long.schema)
+  assert.match(p.messages[0].content, /telling[\s\S]*Open the sheet\.[\s\S]*Mail it, that wraps it up/)
+  assert.deepEqual(m.calls.map(c => c[1]), [0], 'it does not count toward the judge speed')
+  for (const bad of ['{"is":"perhaps","ending":""}', 'no json']) {
+    fake.answer = () => message(bad)
+    assert.equal(await judge.long({ now: 'telling', piece: 'x' }), null, bad)
+  }
+  const old = new ClaudeJudge({ apiKey: 'unused', pack: { ...pack, judge: { ...pack.judge, long: null } }, meter: meter(), client: fake })
+  const before = fake.calls.length
+  assert.equal(await old.long({ now: 'telling', piece: 'x' }), null)
+  assert.equal(fake.calls.length, before)
 })

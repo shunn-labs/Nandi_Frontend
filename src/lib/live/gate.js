@@ -5,7 +5,9 @@
 //  client's barge-in gate, tuned on real hardware:
 //
 //    a speech window = VAD >= 0.5 AND level >= max(-50 dBFS, noise floor + 10 dB)
-//                      (+ while Nandi talks: >= its leftover echo + 12 dB)
+//                      (+ while Nandi talks: >= its leftover echo + 12 dB; and with the automatic
+//                      volume on (level.js) the -50 dBFS count as the mic gave them, so her echo is
+//                      not let through just because it was made louder)
 //    a stretch opens = 3 of the last 6 windows (~200 ms) are speech, one of them
 //                      clearly (>= 0.8): the 600 ms pre-roll goes first, then live audio
 //    it closes       = no speech for the hang time (700 ms; 1.2 s while dictating)
@@ -83,6 +85,8 @@ export class LiveGate {
     this.floorMarginDb = floorMarginDb
     this.echoMarginDb = echoMarginDb
     this.minSpeechDb = minSpeechDb
+    /** What the automatic volume adds now (dB); set by the engine before each frame, 0 without it (spec L-028). */
+    this.gainDb = 0
     this.short = []
     this.peaks = []
     this.long = []
@@ -150,7 +154,7 @@ export class LiveGate {
       }
     }
     let floor = Math.max(this.minSpeechDb, this.noiseDb + this.floorMarginDb)
-    if (guarding) floor = Math.max(floor, this.echoDb + this.echoMarginDb)
+    if (guarding) floor = Math.max(floor, this.echoDb + this.echoMarginDb, this.minSpeechDb + this.gainDb)
     return p >= this.prob && level >= floor
   }
 

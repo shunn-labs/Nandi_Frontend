@@ -4,14 +4,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { pyRound } from './pyfmt.js'
 import { LiveRules, Similarity } from './rules.js'
-import { JudgeContext, Tidy, Verdict } from './types.js'
+import { JudgeContext, Verdict, judgeRequest } from './types.js'
 import { parsePack } from './pack.js'
 import { cases, pack, packText } from './test/testRig.js'
 
 const rules = new LiveRules(pack.words, pack.thresholds)
 
 test('pack_reads_the_agents_numbers', () => {
-  assert.equal(pack.version, 21)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18); 11: dictation ends when he says so (2026-12-18); 12: quicker turns (2026-12-19); 13: Dak offers (2026-12-20); 14: cards asked aloud (2026-12-23); 15: three roads, day 1 — the phone and WhatsApp are not risky words by themselves, a task's own speed marks (2026-12-26); 16: early judge on stable partial words, short acks, clips.job_started, verbatim 12 (2026-12-26); 17: Chetana picks the quick action — `action` in both brain verdicts, the brain's QUICK ACTIONS list in the judge's context (2026-12-26); 18: four tasks at once — `effort` in both brain verdicts, brain.timing.max_running (2026-12-26); 19: a quick action only for his whole line — `covers` in both brain verdicts (2026-12-26); 20: bursts, short acks, the long road by the work (2026-12-26); 21: the PC agent mode (2026-12-27)
+  assert.equal(pack.version, 29)                                  // 3: sleep (2026-12-11); 4: risk + link ping; 5: persona + line versions; 6: brain-less rule reworded; 7: a command naming where is not dictation (2026-12-14); 8: voice ID (2026-12-16); 9: short, batched reports (2026-12-17); 10: the voice door (2026-12-18); 11: dictation ends when he says so (2026-12-18); 12: quicker turns (2026-12-19); 13: Dak offers (2026-12-20); 14: cards asked aloud (2026-12-23); 15: three roads, day 1 — the phone and WhatsApp are not risky words by themselves, a task's own speed marks (2026-12-26); 16: early judge on stable partial words, short acks, clips.job_started, verbatim 12 (2026-12-26); 17: Chetana picks the quick action — `action` in both brain verdicts, the brain's QUICK ACTIONS list in the judge's context (2026-12-26); 18: four tasks at once — `effort` in both brain verdicts, brain.timing.max_running (2026-12-26); 19: a quick action only for his whole line — `covers` in both brain verdicts (2026-12-26); 20: bursts, short acks, the long road by the work (2026-12-26); 21: the PC agent mode (2026-12-27); 22: the cards on his screen (2026-12-29); 23: dictated plans are written in English (2026-12-29); 24: hearing him from farther away — volume, languages, cut sentences, the unsure voice, `harmless` in both brain verdicts (2026-12-30); 25: several things in one line, sleep without asking, five quiet minutes (2026-12-30); 26: more ways to answer a Dak offer, now that it says what came (2026-12-30); 27: whom a line was for, by rule — words.whom instead of two phrase lists (2026-12-30); 28: the line he means — words.back, judge.find_* (2026-12-31)
   assert.equal(pack.hash.length, 12)
   assert.equal(pack.models.stt, 'scribe_v3_live')
   assert.equal(pack.models.judge, 'claude-haiku-5-5')
@@ -23,12 +23,10 @@ test('pack_reads_the_agents_numbers', () => {
   assert.ok(pack.judge.system.length > 1000)
   // pack v3: a device that can sleep
   assert.equal(pack.timing.wakePrerollMs, 2000)
-  assert.equal(pack.timing.sleepConfirmS, 10.0)
   assert.equal(pack.thresholds.sleepConf, 0.85)
   assert.ok(pack.words.sleepPhrases.includes('so jao') && pack.words.sleepPhrases.includes('bye bye'))
   assert.ok(pack.words.sleepFillers.includes('ek kaam karo'))
-  assert.ok(pack.clips.sleep[0].includes('सो रहा'))
-  assert.ok(pack.clips.sleep_ask[0].includes('सो जाऊँ'))
+  assert.equal(pack.clips.sleep[0], 'Okay sir.')
   const s = pack.sleep
   assert.ok(s.system.length > pack.judge.system.length && s.brainSystem.length > pack.brain.system.length)
   assert.equal(s.verdictSchema.type, 'object')
@@ -73,9 +71,6 @@ test('every_rule_answers_like_the_python', async (t) => {
       assert.equal(rules.isFiller(text), c.is_filler, `is_filler: ${text}`)
       assert.equal(rules.isStop(text), c.is_stop, `is_stop: ${text}`)
       assert.equal(rules.isPresence(text), c.is_presence, `is_presence: ${text}`)
-      assert.equal(rules.isDictationEnd(text), c.is_dictation_end, `is_dictation_end: ${text}`)
-      assert.equal(rules.isRemoveLast(text), c.is_remove_last, `is_remove_last: ${text}`)
-      assert.equal(rules.isCancelPlan(text), c.is_cancel_plan, `is_cancel_plan: ${text}`)
       assert.equal(rules.isBusyOn(text), c.is_busy_on, `is_busy_on: ${text}`)
       assert.equal(rules.isBusyOff(text), c.is_busy_off, `is_busy_off: ${text}`)
       assert.equal(rules.isNotForYou(text), c.is_not_for_you, `is_not_for_you: ${text}`)
@@ -88,28 +83,6 @@ test('every_rule_answers_like_the_python', async (t) => {
   assert.ok(lines.filter(c => c.is_sleep).length >= 15)
 })
 
-test('dictation_ends_when_he_says_so', async (t) => {               // spec L-014 (pack v11)
-  assert.ok(cases.dictation_end.length >= 15)
-  assert.equal(pack.thresholds.dictationEndMaxWords, 12)
-  for (const c of cases.dictation_end) {
-    await t.test(c.text, () => {
-      assert.equal(rules.isDictationEnd(c.text), c.end, `end: ${c.text}`)
-      assert.equal(rules.dictationEndAsk(c.text), c.ask, `ask: ${c.text}`)
-      assert.equal(rules.isMore(c.text), c.more, `more: ${c.text}`)
-    })
-  }
-  // the four closings of his 2026-12-18 test that the 5-word rule missed or took
-  assert.equal(rules.isDictationEnd('No, that\'s it. इतना ही बोलना था।'), true)
-  assert.equal(rules.isDictationEnd('Yeah, that\'s it complete. Please note that.'), true)
-  assert.equal(rules.isDictationEnd('Nandi? Are you note that point?'), false)
-  assert.equal(rules.isDictationEnd('யா, தட்ஸ் இட். நாட் மோர் தான் தட்.'), false)   // English in Tamil letters: no list can match it
-  // an older pack without the closers keeps the short-line rule
-  const old = parsePack({ ...JSON.parse(packText), words: Object.fromEntries(Object.entries(JSON.parse(packText).words).filter(([k]) => k !== 'dictation_end_tail' && k !== 'more')) })
-  const oldRules = new LiveRules(old.words, old.thresholds)
-  assert.equal(oldRules.isDictationEnd('bas'), true)
-  assert.equal(oldRules.isMore('more'), false)
-})
-
 test('echo_scores_match_rapidfuzz', async (t) => {
   for (const c of cases.echo) {
     await t.test(c.heard, () => {
@@ -118,6 +91,15 @@ test('echo_scores_match_rapidfuzz', async (t) => {
       assert.equal(rules.isEcho(c.heard, c.spoken), c.is_echo, `is_echo: ${c.heard}`)
     })
   }
+})
+
+test('her_short_word_inside_his_line_is_no_echo', async (t) => {   // spec L-039
+  const his = [['Activate long listening mode.', ['Listening.']], ['Okay, show me the garden camera.', ['Okay.']], ['Okay, show me the garden camera.', ['Yes?', 'Okay.']],
+    ['ठीक है, अब light बंद कर दो', ['ठीक है।']], ['Sure, but send it to Rahul first', ['Sure.']], ['Done with this one, open the next file', ['Done.']]]
+  for (const [heard, spoken] of his) await t.test(`his: ${heard}`, () => assert.equal(rules.isEcho(heard, spoken), false))
+  const hers = [['Listening.', ['Listening.']], ['Yes, that. Hello.', ['Yes, that.', 'Hello.']], ['Ubuntu PC needs your okay.', ['PC needs your okay.']],
+    ['Done. The printer is ready.', ['Done.', 'The printer is ready.']], ['VS Code खुल गया।', ['VS Code खुल गया। और कुछ?']], ['okay sure', ['Okay, sure.']]]
+  for (const [heard, spoken] of hers) await t.test(`hers: ${heard}`, () => assert.equal(rules.isEcho(heard, spoken), true))
 })
 
 test('judge_input_renders_like_the_python', async (t) => {
@@ -141,7 +123,7 @@ test('partial_ratio_edges', () => {
   assert.equal(Similarity.partialRatio(long, `zz${long}`), 100.0)
 })
 
-test('verdict_and_tidy_parse', () => {
+test('verdict_parse', () => {
   const v = Verdict.parse('{"to":"nandi","kind":"quick_command","confidence":0.9,"say":"Okay sir.","command":"lights off","lang":"mixed"}',
     900, { in: 5 })
   assert.equal(v.to, 'nandi')
@@ -152,8 +134,6 @@ test('verdict_and_tidy_parse', () => {
   assert.equal(missing.to, 'unclear')
   assert.equal(missing.kind, 'none')
   assert.equal(missing.lang, 'en')
-  const t = Tidy.parse('{"title":"Tomorrow","points":["gym","review"],"say":"Sir, 2 points."}')
-  assert.deepEqual(t.points, ['gym', 'review'])
 })
 
 test('verdict_action_is_read_as_the_pack_schema_sends_it', () => {
@@ -214,6 +194,14 @@ test('the_judge_context_carries_the_brains_quick_actions_before_recent', () => {
   assert.ok(long.includes(`quick_actions:\n${'a'.repeat(6000)}\nrecent:`), 'cut at 6000 code points')
 })
 
+test('the_judge_reads_the_line_with_its_known_mishearings_put_right', () => {
+  // spec L-031: his words as heard stay in `line` (the brain prepares his memory for those)
+  const ctx = new JudgeContext({ mode: 'idle', line: 'Open Brinki.', read: 'Open Bhringi.' })
+  assert.equal(ctx.render(), 'mode: idle\nnandi_last_spoke: never\ncommand_running: no\nrecent:\n(nothing)\nNEW LINE: "Open Bhringi."')
+  assert.equal(judgeRequest(pack, ctx).line, 'Open Brinki.')
+  for (const none of ['', null, undefined]) assert.ok(new JudgeContext({ mode: 'idle', line: 'x', read: none }).render().endsWith('NEW LINE: "x"'))
+})
+
 test('risky_commands_by_the_pack_word_list', () => {
   const r = new LiveRules(pack.words, pack.thresholds)
   for (const c of ['Call Papa', "Send Rahul a WhatsApp: I'm running late", 'Delete the file report.pdf', 'Shut down the PC',
@@ -228,4 +216,31 @@ test('risky_commands_by_the_pack_word_list', () => {
 test('without_a_name_or_earlier_chat_the_context_is_unchanged', () => {
   const ctx = new JudgeContext({ mode: 'idle', line: 'hello', ownerName: '  ', earlier: [] })
   assert.equal(ctx.render(), 'mode: idle\nnandi_last_spoke: never\ncommand_running: no\nrecent:\n(nothing)\nNEW LINE: "hello"')
+})
+
+test('whom_a_line_was_for', () => {                                 // spec L-035
+  const say = { nandi: ['I was talking to you.', 'नहीं, मैं तुमसे ही बात कर रहा था।', 'that was meant for you', 'अरे, वो तुम्हारे लिए ही था।', "It wasn't for anyone else, it was for you.",
+    'I meant you, not him.', 'tumhe hi bola tha', 'मैं किसी और से बात नहीं कर रहा था।', 'नहीं मैं तुमसे बोल रहा था'],
+  not_nandi: ["I wasn't talking to you, Nandi.", "Not you, I'm talking to Rahul.", 'Oh sorry, that was for my friend, not for you.', 'तुम नहीं, मैं फोन पर था।', 'नंदी, वो मैं किसी और को बोल रहा था।',
+    'Arre, wo to main papa se bol raha tha.', 'मैं तुम्हें थोड़ी बोल रहा था।', 'No, that was for somebody else.', "Ignore that, I was talking to myself."],
+  // … and what is something else: a command with it, what she did wrong, things for somebody, a question, what he told a third one
+  '': ['I was talking to you, turn on the fan', 'मैं तुमसे बोल रहा था, दरवाज़ा लॉक करो।', 'Not that light, the other one.', 'वो नहीं, टीवी बंद करो', "It's not for me, send it to Rahul.", 'ये मेरे लिए नहीं है।',
+    'No, no, Nandi. I am telling you to close this.', 'मैंने राहुल को बोला था', 'I told Rahul', 'Was I talking to you?', 'Can you hear me?', 'Thank you', 'I was asking you, is the geyser on?',
+    'for you', 'no', 'Nandi', '', 'It was for you not for them', 'Turn on the fan, I was talking to you', 'I was saying to close this', 'Not you, to close this one'] }
+  for (const [want, texts] of Object.entries(say)) for (const t of texts) assert.equal(rules.whom(t), want, t)
+})
+
+test('points_back_to_an_earlier_line', () => {                       // spec L-037
+  const say = { sure: ['The previous command was for you, Nandi.', 'Nandi, do the previous command', 'पिछला command तुम्हारे लिए था', 'पिछली बात तुमसे बोली थी',
+    'जो मैंने बोला वो करो', 'Nandi, that last sentence was a command', 'वो command था', 'that was a command, do it', 'what I just said was for you',
+    'the last two commands were for you', 'Nandi, last wala command karo'],
+  // more in it, or something else about it: somebody has to read it
+  maybe: ['what was the last command?', 'cancel the last command', 'read the last line of the file', 'the previous command, the one about the lights',
+    'The previous command was not for you', 'ignore the last command', 'पिछली command का क्या हुआ?', 'what I said about the camera, do that',
+    'वो balcony वाली बात, वो तेरे लिए थी', 'Jo maine alarm ke baare mein bola tha, wo kar do', 'Do the thing about the printer', 'That was for you, the one about the dentist', 'ok, I asked you something earlier'],
+  '': ['play the previous song', 'पिछले task का क्या हुआ?', 'send the last message again', 'turn on the light', 'do it', '', 'Nandi', 'before that open the door',
+    'Okay Nandi, on my PC first open that terminal command prompt which was already open before, and then after three seconds show me the file manager and the browser'] }
+  for (const [want, texts] of Object.entries(say)) for (const t of texts) assert.equal(rules.back(t), want, t)
+  assert.equal(rules.whom('The previous command was for you, Nandi.'), 'nandi')
+  assert.equal(rules.whom('The previous command was not for you'), 'not_nandi')
 })

@@ -12,6 +12,7 @@ globalThis.window = { addEventListener: (type, fn) => { (listeners[type] ||= [])
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
   userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', maxTouchPoints: 0,
   get userActivation() { return { hasBeenActive: page.used } },
+  mediaDevices: { next: null, async getUserMedia() { const t = this.next; return { getAudioTracks: () => [t] } } },
 } })
 const { registerFields, refreshPresence, sendPresence, setPresence, setPresenceSender, speechBlocked } = await import('./presence.js')
 
@@ -67,4 +68,31 @@ test('Do Not Disturb, or sound the browser refused: not here', () => {
   for (const fn of listeners.keydown) fn({ type: 'keydown', isTrusted: true })      // his next key unlocks sound
   refreshPresence()
   assert.equal(now(), true)
+})
+
+test('a call on this PC: no card is asked here, also with Live on; the brain hears it at once', () => {
+  page.hidden = false
+  setPresence({ asks: true, live_asks: true, dnd: false })
+  assert.equal(now(), true)
+  assert.equal(last().in_call, false)
+  const before = sent.length
+  setPresence({ in_call: true })
+  assert.equal(sent.length, before + 1)
+  assert.deepEqual([last().asks, last().in_call], [false, true])
+  setPresence({ in_call: false })
+  assert.equal(now(), true)
+  assert.ok(registerFields().features.includes('call'))
+})
+
+test("this page's own microphone is said at once, and that it is over", async () => {
+  assert.equal(now() && last().mic, false)
+  const track = { stop() {}, addEventListener() {} }
+  navigator.mediaDevices.next = track
+  const before = sent.length
+  await navigator.mediaDevices.getUserMedia({ audio: true })
+  assert.equal(sent.length, before + 1)
+  assert.equal(last().mic, true)
+  track.stop()
+  sendPresence()
+  assert.equal(last().mic, false)
 })

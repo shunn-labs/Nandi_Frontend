@@ -6,8 +6,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as desktopMod from './desktop.js'
 import {
-  canOpenDesktopSettings, canPopup, contractOf, desktopContract, desktopLoginRequest, desktopLoginUrl, desktopPopup, hasPopup,
-  hasSettingsWindow, isDesktop, openDesktopSettings, readySender, stateReporter, talkShortcut,
+  canOpenDesktopSettings, canCaption, canPopup, contractOf, desktopCaption, desktopContract, desktopLoginRequest, desktopLoginUrl, desktopPopup, hasCaption, hasPopup,
+  desktopPc, hasSettingsWindow, isDesktop, openDesktopSettings, pcOf, readySender, stateReporter, talkShortcut,
 } from './desktop.js'
 
 /** The slim shell's bridge (Nandi_Desktop_Assistant 0.2, src/preload.js), as far as these helpers use it. */
@@ -170,6 +170,24 @@ test('the pop-up card: only a contract-3 shell moves it; the heights are whole p
   assert.equal(typeof b.onState(() => {}), 'function')
 })
 
+test('the caption, the small globe with its line: contract 5 only, and safe anywhere', () => {
+  const calls = []
+  const bridge = { contract: 5, caption: { show: () => calls.push('show'), hide: () => calls.push('hide') } }
+  assert.equal(hasCaption(bridge), true)
+  assert.equal(hasCaption({ ...bridge, contract: 4 }), false)
+  assert.equal(hasCaption({ contract: 5 }), false, 'no caption object: nothing to call')
+  assert.equal(hasCaption(null), false)
+  assert.equal(canCaption, false, 'none in a browser')
+  const c = desktopCaption(bridge)
+  c.show()
+  c.hide()
+  assert.deepEqual(calls, ['show', 'hide'])
+  desktopCaption({ ...bridge, contract: 4 }).show()
+  desktopCaption(null).hide()
+  assert.equal(calls.length, 2, 'an older app gets no calls')
+  desktopCaption({ contract: 5, caption: { show: () => { throw new Error('gone') }, hide: () => {} } }).show()
+})
+
 test('the old voice, pop-up and desktop-settings calls are gone from the page', () => {
   for (const name of ['getDesktopDnd', 'onDesktopDnd', 'getDesktopSettings', 'setDesktopSetting', 'needsApp']) {
     assert.equal(name in desktopMod, false, `${name} is no longer exported`)
@@ -189,4 +207,14 @@ test('the sign-in hand-back: only a numeric loopback port and a well-formed stat
   assert.equal(url.pathname, '/done')
   assert.equal(url.searchParams.get('state'), state)
   assert.equal(url.searchParams.get('token'), 'tok en')
+})
+
+test('which of his PCs the app is on: only a PC id, and nothing in a browser or an older app', () => {
+  assert.equal(pcOf({ contract: 4, pc: 'pc2' }), 'pc2')
+  assert.equal(pcOf({ contract: 4, pc: 'pc' }), 'pc')
+  assert.equal(pcOf({ contract: 4 }), '')
+  assert.equal(pcOf({ pc: 'tablet' }), '')
+  assert.equal(pcOf({ pc: 2 }), '')
+  assert.equal(pcOf(null), '')
+  assert.equal(desktopPc, '')
 })

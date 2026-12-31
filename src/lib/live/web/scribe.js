@@ -148,13 +148,15 @@ const OPEN = 1
  * WebSocket is the browser's (or a test fake); timers are setTimeout / clearTimeout.
  */
 export class ScribeSession {
-  constructor({ url, tokens, onMessage, micRate = 16000, WebSocket = globalThis.WebSocket,
+  constructor({ url, tokens, onMessage, micRate = 16000, before = '', WebSocket = globalThis.WebSocket,
     setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (t) => clearTimeout(t), now = monotonicNow,
     openTimeoutS = OPEN_TIMEOUT_S }) {
     this.url = url
     this.tokens = tokens
     this.onMessage = onMessage
     this.micRate = micRate
+    /** What was said before (spec L-031): goes with the first message, then ''. */
+    this.before = before
     this.WebSocket = WebSocket
     this.setTimer = setTimer
     this.clearTimer = clearTimer
@@ -236,7 +238,8 @@ export class ScribeSession {
     const w = this.ws
     if (!w) throw new Error('transcriber not connected')
     if (w.readyState !== OPEN) throw new Error('transcriber connection closed')
-    w.send(ScribeProtocol.chunkMessage(bytes, false, this.micRate))
+    w.send(ScribeProtocol.chunkMessage(bytes, false, this.micRate, this.before))
+    this.before = ''
   }
 
   async commit() {
@@ -256,12 +259,19 @@ export class ScribeSession {
 }
 
 /**
- * The session factory the core's LiveEars (and LiveTestRun) takes: (multilang, onMessage) → session.
- * The URL is ScribeProtocol.buildUrl with the pack's model, key terms and mic rate.
+ * The session factory the core's LiveEars (and LiveTestRun) takes: (multilang, onMessage, withWords) → session.
+ * The URL is ScribeProtocol.buildUrl with the pack's model, key terms, languages and mic rate. A pack that names
+ * his languages (spec L-028) also gets each word's probability; multilang false (refused before): neither.
+ * words (spec L-031): his word list (WordsFeed) or null, read for each session: its key words instead of the
+ * pack's, and its sentence with the first sound; withWords false (refused before): neither.
  */
-export function scribeFactory({ pack, tokens, WebSocket, setTimer, clearTimer, now }) {
-  return (multilang, onMessage) => new ScribeSession({
-    url: ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, multilang, pack.micRate),
-    tokens, onMessage, micRate: pack.micRate, WebSocket, setTimer, clearTimer, now,
-  })
+export function scribeFactory({ pack, tokens, words = null, WebSocket, setTimer, clearTimer, now }) {
+  return (multilang, onMessage, withWords = true) => {
+    const list = withWords ? words : null
+    return new ScribeSession({
+      url: ScribeProtocol.buildUrl(pack.models.stt, list ? list.terms(pack.models.sttKeyterms) : pack.models.sttKeyterms, multilang, pack.micRate,
+        multilang ? { languages: pack.models.sttLanguages, times: pack.models.sttLanguages.length > 0 } : {}),
+      before: list ? list.context : '', tokens, onMessage, micRate: pack.micRate, WebSocket, setTimer, clearTimer, now,
+    })
+  }
 }

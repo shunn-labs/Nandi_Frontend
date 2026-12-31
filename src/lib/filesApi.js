@@ -50,7 +50,13 @@ export function listFiles({ q = '', kind = '', source = '', limit = 50, before =
 }
 
 export const updateFile = (id, patch) => request(`/api/files/${id}`, { method: 'PATCH', body: patch })
+/** Into "Recently deleted" for a week: { restore_until }. */
 export const deleteFile = (id) => request(`/api/files/${id}`, { method: 'DELETE' })
+export const deleteForGood = (id) => request(`/api/files/${id}?forever=1`, { method: 'DELETE' })
+/** What waits there: { days, files: [{ …, deleted_at, restore_until }] } */
+export const listDeleted = () => request('/api/files/deleted')
+/** Back in his files, and in the records it was in: { …, records: [title] } */
+export const restoreFile = (id) => request(`/api/files/${id}/restore`, { method: 'POST', body: {} })
 
 /** A signed download URL, usable without a login, for a limited time. */
 export async function fileLink(id, ttlSeconds) {
@@ -152,6 +158,10 @@ export const fetchDak = (limit = 50) => request(`/api/dak?limit=${limit}`)
 export const dakSeen = (ids = null) => request('/api/dak/seen', { method: 'POST', body: ids ? { ids } : {} })
 /** He cleared them (every item without ids) → { marked }. */
 export const dakDone = (ids = null) => request('/api/dak/done', { method: 'POST', body: ids ? { ids } : {} })
+/** Locked (on) or unlocked: it stays through "clear all". */
+export const dakLock = (ids, on = true) => request('/api/dak/lock', { method: 'POST', body: { ids, on } })
+/** What he cleared last comes back (10 minutes). */
+export const dakBack = () => request('/api/dak/back', { method: 'POST', body: {} })
 
 // ── Where the owner is (Brain: manager/presence.py, GET /api/presence) ───
 
@@ -195,6 +205,33 @@ export async function searchLogs({ source = 'brain-log', limit = 200, until = ''
   return (Array.isArray(data?.lines) ? data.lines : [])
     .filter(l => l && typeof l.msg === 'string')
     .map(l => ({ ts: typeof l.ts === 'string' ? l.ts : '', level: typeof l.level === 'string' ? l.level : '', msg: l.msg }))
+}
+
+/**
+ * What Nandi did (Brain: GET /api/journal), a page of whole cards, newest first: { cards, next }; before = the last
+ * page's `next`. null: a brain without the journal.
+ */
+export async function readJournal({ before = '', parts = [], failed = false, q = '', limit = 0 } = {}) {
+  const params = new URLSearchParams(parts.map(p => ['part', p]))
+  if (limit) params.set('limit', limit)
+  if (before) params.set('before', before)
+  if (failed) params.set('failed', '1')
+  if (q) params.set('q', q)
+  const res = await fetch(`${API_BASE}/api/journal?${params}`, { headers: authHeaders(), signal: AbortSignal.timeout(20000) })
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = await res.json()
+  return { cards: Array.isArray(data?.cards) ? data.cards : [], next: typeof data?.next === 'string' ? data.next : '' }
+}
+
+/** Everything in the order it happened (Brain: GET /api/journal/stream), newest first: { entries, next }. null: a brain without it. */
+export async function readStream({ before = '', q = '' } = {}) {
+  const params = new URLSearchParams({ ...(before && { before }), ...(q && { q }) })
+  const res = await fetch(`${API_BASE}/api/journal/stream?${params}`, { headers: authHeaders(), signal: AbortSignal.timeout(20000) })
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  const data = await res.json()
+  return { entries: Array.isArray(data?.entries) ? data.entries : [], next: typeof data?.next === 'string' ? data.next : '' }
 }
 
 export function humanSize(n) {

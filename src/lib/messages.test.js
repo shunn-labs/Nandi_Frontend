@@ -1,12 +1,15 @@
 // The conversation's card helpers (lib/messages.js): a card frame, and how a card is answered by voice.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { answerKind, jobPlanOf, memoryPlanOf, skipped, MEMORY_STORES, promptMessage, voiceHint } from './messages.js'
+import {
+  aboutCards, answerKind, jobPlanOf, letGo, memoryPlanOf, skipped, MEMORY_STORES, promptMessage, voiceHint,
+} from './messages.js'
 
 test('a card frame keeps the task it was asked for (its task card waits on it)', () => {
   const m = promptMessage({ id: 'p1', kind: 'confirm', title: 'Place a call?', request_id: 'live-1700000000-1' })
   assert.equal(m.requestId, 'live-1700000000-1')
   assert.equal(promptMessage({ id: 'p2' }).requestId, '')
+  assert.deepEqual([promptMessage({ id: 'p2' }).quiet, promptMessage({ id: 'p2', quiet: true }).quiet], [false, true])
 })
 
 test('the voice hint follows the brain: allow / deny, yes / no, an option, the steps, a typed answer, or tap', () => {
@@ -111,4 +114,31 @@ test('a long job\'s plan in a bad shape breaks nothing', () => {
   assert.deepEqual(jobPlanOf({ steps: 'x', found: 3, left_out: {}, cost_usd: 'a lot', revision: -1 }),
     { job_id: '', revision: 1, title: '', steps: [], found: [], assumptions: [], left_out: [], size: 'small', cost: 0, limit: 0 })
   assert.equal(promptMessage({ id: 'p21' }).jobPlan, null, 'an ordinary card has none')
+})
+
+// ── His line was about the cards on the screen (spec L-025) ────────────────────
+const line = (id, held = true) => [
+  { role: 'user', text: `line ${id}`, requestId: id, held },
+  { role: 'ai', text: '', thinking: true, requestId: id, held },
+]
+
+test('about the cards: his line is marked and its placeholder goes; the other lines are not touched', () => {
+  const list = [{ role: 'notification', id: 'n1' }, ...line('r1'), ...line('r2')]
+  const out = aboutCards(list, 'r1')
+  assert.deepEqual(out.map(m => m.id || `${m.role} ${m.requestId}`), ['n1', 'user r1', 'user r2', 'ai r2'])
+  assert.deepEqual([out[1].cards, out[1].held], [true, false])
+  assert.equal(out[2], list[3])
+})
+
+test('about the cards, and Nandi has one line to say: it takes the placeholder’s place', () => {
+  const out = aboutCards(line('r1'), 'r1', 'There is no card 5.')
+  assert.equal(out.length, 2)
+  assert.deepEqual([out[1].id, out[1].text, out[1].thinking, out[1].cards], ['answer-r1', 'There is no card 5.', undefined, true])
+})
+
+test('a line that was held back is let go, his and its placeholder; nothing to let go: the same list', () => {
+  const list = [...line('r1'), ...line('r2')]
+  assert.deepEqual(letGo(list, 'r1').map(m => m.held), [false, false, true, true])
+  const none = [...line('r1', false)]
+  assert.equal(letGo(none, 'r1'), none)
 })

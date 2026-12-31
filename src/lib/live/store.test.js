@@ -61,16 +61,6 @@ test('a_day_read_before_its_first_line_is_still_kept_for_the_next_page_load', ()
   assert.deepEqual(JSON.parse(storage.getItem('nandi.live.index')).logs, ['2026-12-10'])
 })
 
-test('a_dictated_plan_becomes_a_markdown_note', () => {
-  const storage = new MemoryStorage()
-  const s = new LiveStore({ storage, now: at('2026-12-10T21:05:00') })
-  const n = s.saveNote('Tomorrow: Gym & Review!', ['Gym at 6', 'Review at 10'], ['subah gym', 'das baje review'])
-  assert.equal(n.name, '2026-12-10_2105_tomorrow-gym-review.md')
-  assert.equal(n.text, '# Tomorrow: Gym & Review!\n\n_Dictated to Nandi (Live), 2026-12-10 21:05_\n\n1. Gym at 6\n2. Review at 10\n\n' +
-    '<details><summary>What was heard</summary>\n\n- subah gym\n- das baje review\n\n</details>\n')
-  assert.deepEqual(new LiveStore({ storage }).notes().map(x => x.name), [n.name])   // kept for the next page load
-})
-
 test('a_full_storage_never_stops_live', () => {
   const errors = []
   const storage = { getItem: () => null, setItem: () => { throw new Error('QuotaExceededError') } }

@@ -91,3 +91,80 @@ test('the words on the bell, the box and the cards', () => {
   assert.ok(whenLabel(Date.parse('2026-12-19T09:30:00'), now).startsWith('Yesterday'))
   assert.equal(whenLabel(0, now), '')
 })
+
+// ── the board ──────────────────────────────────────────────
+import {
+  dakActs, dakBoard, dakClosed, dakLockedHere, dakNumbered, dakPageThings, dakPages, dakPer, dakReport, dakRows, dakThings,
+} from './dak.js'
+
+const listed = (ids, extra = {}) => ({ items: ids.map((id, i) => row(id, { created_at: `2026-12-20T09:0${9 - i}:00+00:00`, ...extra[id] })), unseen: ids.length, back: 0 })
+const opened = (ids, extra) => dakFromList(dakInitial(), listed(ids, extra))
+
+test('the board numbers what it shows when it opens, and keeps the numbers while it is open', () => {
+  let s = opened(['a', 'b', 'c'])
+  assert.deepEqual(dakThings(s).map(t => [t.id, t.n]), [['a', 1], ['b', 2], ['c', 3]])
+  s = dakFromList(s, listed(['new', 'a', 'c']))                  // b went, a new one came
+  assert.deepEqual(dakThings(s).map(t => [t.id, t.n]), [['a', 1], ['c', 3], ['new', 4]], 'the next number, not a free one')
+  s = dakFromList(s, listed(['new', 'a', 'b', 'c']))             // b came back
+  assert.equal(dakThings(s).find(t => t.id === 'b').n, 2, 'one that comes back has its old number')
+  s = dakFromList(dakClosed(s), listed(['new', 'a', 'b', 'c']))
+  assert.deepEqual(dakThings(s).map(t => t.id), ['new', 'a', 'b', 'c'], 'opened again: numbered afresh, new first')
+})
+
+test('the boxes fill the card in rows of a good shape; a page holds what fits', () => {
+  assert.deepEqual(dakRows(1, 1200, 700), [1])
+  assert.deepEqual(dakRows(2, 1200, 700), [2])
+  assert.deepEqual(dakRows(5, 1200, 700), [3, 2])
+  assert.deepEqual(dakRows(3, 600, 900), [1, 1, 1], 'a tall card: one above the other')
+  assert.equal(dakRows(0, 100, 100).length, 0)
+  assert.equal(dakPer(1860, 800), 6, 'a large screen: six')
+  assert.equal(dakPer(500, 260), 4, 'a small card: four')
+  assert.equal(dakPer(500, 200), 2, 'lower: two')
+  assert.equal(dakPer(200, 100), 1, 'smaller than a box: one')
+  const s = dakBoard(opened(['a', 'b', 'c', 'd', 'e', 'f', 'g']), { per: 3 })
+  assert.equal(dakPages(s), 3)
+  assert.deepEqual(dakPageThings(dakBoard(s, { page: 3 })).map(t => t.id), ['g'])
+  assert.equal(dakBoard(s, { page: 9 }).board.page, 3, 'never past the last page')
+  assert.equal(dakBoard(s, { item: 'e' }).board.page, 2, 'a thing opened alone: its page')
+})
+
+test('what the brain asks of the board', () => {
+  const s = dakBoard(opened(['a', 'b', 'c', 'd']), { per: 2 })
+  let r = dakActs(s, [{ do: 'dak_open', numbers: [2] }], true)
+  assert.deepEqual([r.s.board.item, r.done[0].id, r.done[0].n, r.opens], ['b', 'b', 2, false], 'the second one alone')
+  r = dakActs(r.s, [{ do: 'dak_next' }], true)
+  assert.equal(r.s.board.item, 'c', 'next: the next thing')
+  r = dakActs(r.s, [{ do: 'dak_list' }], true)
+  assert.deepEqual([r.s.board.item, r.s.board.page, r.done.length], ['', 2, 1], 'back to the list, at the page it was on')
+  r = dakActs(r.s, [{ do: 'dak_prev' }, { do: 'dak_prev' }], true)
+  assert.deepEqual([r.s.board.page, r.done.length, r.left[0].why], [1, 1, 'none'], 'the page before; there is none before that')
+  r = dakActs(s, [{ do: 'dak_open', numbers: [7] }], true)
+  assert.deepEqual([r.done.length, r.left[0].why, r.left[0].n], [0, 'no thing', 7], 'a number it does not have')
+  r = dakActs(s, [{ do: 'dak_open', numbers: [-1] }], true)
+  assert.equal(r.s.board.item, 'd', 'the last one')
+})
+
+test('Dak shut: it opens first, and the thing he named opens when the list is there', () => {
+  const shut = dakClosed(opened(['a', 'b', 'c']))
+  let r = dakActs(shut, [{ do: 'dak_open', numbers: [2] }], false)
+  assert.deepEqual([r.opens, r.done.length, r.s.board.want.numbers], [true, 1, [2]])
+  const s = dakFromList(r.s, listed(['x', 'a', 'b', 'c']))
+  assert.equal(s.board.item, 'a', 'numbered as it shows them: the second is a')
+  r = dakActs(shut, [{ do: 'dak_open' }], false)
+  assert.deepEqual([r.opens, r.s.board.item], [true, ''])
+  r = dakActs(shut, [{ do: 'dak_next' }], false)
+  assert.deepEqual([r.opens, r.left[0].why], [false, 'none'], 'next, and no board: nothing')
+})
+
+test('locked things stay through clear all; the screen tells the brain its board', () => {
+  let s = opened(['a', 'b', 'c'], { b: { locked: true } })
+  assert.equal(dakItem(row('z', { locked: true })).locked, true)
+  s = dakDoneHere(s)
+  assert.deepEqual([s.items.map(i => i.id), s.back], [['b'], 2], 'all but the locked one; two can come back')
+  s = dakLockedHere(s, ['b'], false)
+  assert.equal(s.items[0].locked, false)
+  s = dakBoard(dakNumbered(dakFromList(s, listed(['a', 'b']))), { item: 'b' })
+  assert.deepEqual(dakReport(s), { item: 'b', page: 1, pages: 1,
+    items: [{ id: 'a', n: 1, title: 'Item a', locked: false }, { id: 'b', n: 2, title: 'Item b', locked: false }] })
+  assert.equal(dakFromList(s, listed(['a'])).board.item, '', 'the open one went: back to the list')
+})

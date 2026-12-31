@@ -92,8 +92,7 @@ test('a_line_a_rule_settles_starts_no_early_call', () => runTest(async (s) => {
 test('the_early_call_is_cancelled_when_the_words_judged_change', () => runTest(async (s) => {
   const { m, b } = rig(s)
   m.c.voiceGate = { check: async () => ({ verdict: 'owner', score: 0.7 }) }
-  m.c.lastIgnored = { id: 'x', text: FIRST }                     // "that was for you" judges the earlier line instead
-  m.c.rules.isWasForYou = () => true
+  m.c.skipped.add({ id: 'x', text: FIRST, to: 'person', what: 'none', source: 'judge' })     // "that was for you" judges the earlier line instead
   await m.c.handle(said('Nandi, wo tumhare liye tha', 999, 1000))
   await s.advanceUntilIdle()
   assert.equal(m.judge.calls.length, 1, 'no early call: a rule changes the words')

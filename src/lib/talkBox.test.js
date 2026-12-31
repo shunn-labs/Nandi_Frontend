@@ -1,7 +1,9 @@
 // When the Nandi box is up (lib/talkBox.js).
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { TALK_LINGER_MS, talkActivity, talkFoldsAt, talkIsUp } from './talkBox.js'
+import { HUSH_MS, initialLiveLog, liveLogStep } from './liveLog.js'
+import { aboutCards, letGo } from './messages.js'
+import { TALK_LINGER_MS, hush, onlyHushed, talkActivity, talkFoldsAt, talkIsUp } from './talkBox.js'
 
 const T = 1_700_000_000_000
 
@@ -123,4 +125,108 @@ test('Live: a second command heard restarts the quiet time the same way', () => 
   assert.equal(talkFoldsAt(talkActivity({ liveLines: lines })), T + 14_000)
   const more = [...lines, { who: 'you', to: 'nandi', text: 'and the fan', ts: T + 7000 }, { who: 'nandi', text: 'Fan off.', ts: T + 9000 }]
   assert.equal(talkFoldsAt(talkActivity({ liveLines: more })), T + 21_000)
+})
+
+test('a command about the cards does not open the box again; the next one does', () => {
+  const clear = T + 1000                                         // "clear the screen", asked at T, done a second later
+  const hushes = hush([], 'r1', clear)
+  const his = { role: 'user', text: 'clear the screen', ts: T }
+  const up = (more, now) => talkIsUp(talkActivity({ ...more, hushes }), now, clear)
+  // still running, its last step, its reply (typed), its answer card (Live)
+  assert.equal(up({ messages: [his, { role: 'ai', thinking: true, requestId: 'r1', ts: T }] }, clear + 10), false)
+  assert.equal(up({ cards: [{ id: 'r1', state: 'running', changedAt: clear + 200 }] }, clear + 300), false)
+  assert.equal(up({ cards: [{ id: 'r1', state: 'done', changedAt: clear + 900, doneAt: clear + 900 }] }, clear + 1000), false)
+  assert.equal(up({ messages: [his, { role: 'ai', id: 'answer-r1', ts: clear + 900 }] }, clear + 1000), false)
+  assert.equal(up({ messages: [{ role: 'ai', id: 'live-answer-r1', ts: clear + 900 }] }, clear + 1000), false)
+  // another command's reply does
+  assert.equal(up({ messages: [his, { role: 'ai', id: 'answer-r2', ts: clear + 900 }] }, clear + 1000), true)
+  // and so does this one, when it also does something else ("close this and tell me the weather")
+  const step = (domain, call) => ({ id: call, domain, call, state: 'ok' })
+  const card = (...steps) => ({ id: 'r1', state: 'done', changedAt: clear + 900, doneAt: clear + 900, steps })
+  assert.equal(up({ cards: [card(step('screen', 'close(front)'), step('files', 'hide(a.xlsx)'))] }, clear + 1000), false)
+  assert.equal(up({ cards: [card(step('screen', 'close(front)'), step('research', 'weather()'))] }, clear + 1000), true)
+})
+
+test('several such commands in a row: none of them opens it', () => {
+  const hushes = hush(hush(hush([], 'r1', T), 'r2', T + 4000), 'r1', T + 5000)
+  assert.deepEqual(hushes.map(h => h.id), ['r2', 'r1'], 'each once, the latest last')
+  const reply = (id, ts) => ({ role: 'ai', id: `answer-${id}`, ts })
+  assert.equal(talkActivity({ messages: [reply('r1', T + 100), reply('r2', T + 4100)], hushes }).at, 0)
+  assert.equal(talkActivity({ messages: [reply('r1', T + 100), reply('r3', T + 6000)], hushes }).at, T + 6000)
+})
+
+test('the box goes when all it holds is about the cards', () => {
+  const hushes = hush([], 'live-1', T)
+  assert.equal(onlyHushed([{ id: 'req:live-1' }], hushes), true)
+  assert.equal(onlyHushed([], hushes), true)
+  assert.equal(onlyHushed([{ id: 'req:live-1' }, { id: 'req:r2' }], hushes), false, 'an answer he still reads')
+  assert.equal(onlyHushed([{ id: 'live-said-1' }], hushes), false)
+})
+
+test('what Nandi says about it does not either: until his next line, or 20 seconds', () => {
+  const hushes = hush([], 'live-1', T)
+  const hers = (ts) => ({ who: 'nandi', text: 'Cleared. The camera stays.', ts })
+  const his = (ts, to = 'nandi') => ({ who: 'you', text: 'what is the time', to, ts })
+  const at = (...liveLines) => talkActivity({ liveLines, hushes }).at
+  assert.equal(at(his(T - 2000), hers(T + 1500)), T - 2000)
+  assert.equal(at(hers(T + 1500), his(T + 5000), hers(T + 6000)), T + 6000)
+  assert.equal(at(hers(T + 1500), his(T + 5000, 'ignored'), hers(T + 6000)), 0, 'room talk is not his next line')
+  assert.equal(at(hers(T + HUSH_MS + 1)), T + HUSH_MS + 1)
+})
+
+test('a task out of sight, a quiet question and a question that waits as a chip do not hold the box', () => {
+  assert.deepEqual(talkActivity({ cards: [{ id: 'a', state: 'running', tucked: true, changedAt: T }] }),
+    { at: 0, ongoing: false, busy: false, busyAt: 0 })
+  const ask = (more) => ({ role: 'prompt', id: 'p1', status: 'open', ts: T, ...more })
+  assert.deepEqual(talkActivity({ messages: [ask({ quiet: true })] }), { at: 0, ongoing: false, busy: false, busyAt: 0 })
+  const chip = talkActivity({ messages: [ask()], small: new Set(['p1']) })
+  assert.deepEqual([chip.at, chip.ongoing], [T, false])
+  assert.equal(talkActivity({ messages: [ask()], small: new Set() }).ongoing, true)
+})
+
+// ── A command the brain's client control did at once (spec L-025) ──────────────
+const typed = (id, held) => [
+  { role: 'user', text: 'close the second one', requestId: id, held, ts: T },
+  { role: 'ai', thinking: true, requestId: id, held, ts: T },
+]
+
+test('a typed line about the cards never brings the box up, with or without a word from Nandi', () => {
+  const up = (messages, now) => talkIsUp(talkActivity({ messages }), now)
+  const line = typed('r1', true)
+  assert.equal(up(line, T + 50), false, 'held back until the brain has said what it is')
+  assert.equal(up(aboutCards(line, 'r1'), T + 300), false)
+  assert.equal(up(aboutCards(line, 'r1', 'There is no card 5.'), T + 300), false)
+})
+
+test('a line that was held back and is something else brings the box up after all', () => {
+  const up = (messages, cards, now) => talkIsUp(talkActivity({ messages, cards }), now)
+  const line = typed('r1', true)
+  assert.equal(up(line, [{ id: 'r1', state: 'running', changedAt: T + 900, doneAt: 0, steps: [] }], T + 950), true, 'its first step')
+  assert.equal(up(letGo(line, 'r1'), [], T + 3001), true, 'the brain kept him waiting')
+  const answered = [line[0], { role: 'ai', id: 'answer-r1', text: 'It is five.', ts: T + 1200 }]
+  assert.equal(up(answered, [], T + 1250), true, 'its answer')
+})
+
+test('it takes nothing away from a box that is up for something else', () => {
+  const other = { id: 'r0', state: 'running', changedAt: T - 5000, doneAt: 0, steps: [] }
+  assert.equal(talkIsUp(talkActivity({ messages: aboutCards(typed('r1', true), 'r1'), cards: [other] }), T + 300), true)
+})
+
+test('Live: neither his line about the cards nor what she says about it is a move; his next line is', () => {
+  const steps = [
+    [{ lines: [{ id: 'a', text: 'close card 5', to: 'nandi', what: 'screen' }] }, T],
+    [{ said: 'There is no card 5.' }, T + 700],
+  ]
+  let log = initialLiveLog()
+  for (const [s, now] of steps) log = liveLogStep(log, s, now)
+  assert.equal(talkActivity({ liveLines: log.entries }).at, 0)
+  log = liveLogStep(log, { lines: [{ id: 'b', text: 'what time is it', to: 'nandi' }] }, T + 3000)
+  log = liveLogStep(log, { said: 'It is five.' }, T + 3500)
+  assert.equal(talkActivity({ liveLines: log.entries }).at, T + 3500)
+})
+
+test('while he tells something long the box may go: neither the pieces nor "Shall I start?" are moves (spec L-038)', () => {
+  const lines = [{ id: 'a', text: 'Open the sheet.', to: 'nandi', what: 'long listening' }]
+  const log = liveLogStep(initialLiveLog(), { on: true, listening: true, mode: 'dictation', lines, said: 'Shall I start?' }, T)
+  assert.equal(talkActivity({ liveLines: log.entries }).at, 0)
 })

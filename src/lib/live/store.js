@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════
-//  store.js  –  day logs, labels, task records and notes (agent store.py)
+//  store.js  –  day logs, labels and task records (agent store.py)
 //
 //  In memory, like the Kotlin LiveStore's folders:
 //
@@ -7,7 +7,6 @@
 //                       records when you mark a decision right or wrong
 //    tasks YYYY-MM-DD   brain mode: every task status change and what was told
 //    wakes YYYY-MM-DD   every wake (word / button), whether it was used, every sleep
-//    notes              dictated plans: { name: "<time>_<slug>.md", title, text }
 //
 //  With an injected key/value `storage` ({ getItem, setItem, removeItem? } –
 //  the page passes localStorage) everything is also kept there under
@@ -46,7 +45,6 @@ export class LiveStore {
     this.now = now
     this.onError = onError
     this.days = { logs: new Map(), tasks: new Map(), wakes: new Map() }
-    this.noteList = []
     this.loadIndex()
   }
 
@@ -64,8 +62,6 @@ export class LiveStore {
           if (DAY.test(day) && !this.days[kind].has(day)) this.days[kind].set(day, null)     // read when first used
         }
       }
-      const notes = JSON.parse(this.storage.getItem(`${this.prefix}notes`) || '[]')
-      if (Array.isArray(notes)) this.noteList = notes.filter(n => n && typeof n.name === 'string')
     } catch (e) {
       this.onError(e)
     }
@@ -163,6 +159,12 @@ export class LiveStore {
     return this.records('logs', localDay(this.now())).filter(r => r.type === 'line').slice(-n)
   }
 
+  /** The day log's records (lines and marks) of the days since `ms` (wall time), oldest first. */
+  linesSince(ms) {
+    const from = localDay(new Date(ms))
+    return [...this.days.logs.keys()].filter(day => day >= from).sort().flatMap(day => this.records('logs', day))
+  }
+
   /** [decided, marked]: line id → who it was judged for, line id → your last mark (today, as Maps). */
   todayMarks() {
     const decided = new Map()
@@ -215,31 +217,6 @@ export class LiveStore {
     }
     if (gone) this.saveIndex()
     return gone
-  }
-
-  // ── notes ───────────────────────────────────────────────────────────
-  /** A dictated plan as a Markdown note. Returns { name, title, text, time }. */
-  saveNote(title, points, raw) {
-    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'plan'
-    const t = this.now()
-    const stamp = `${localDay(t)} ${pad(t.getHours())}:${pad(t.getMinutes())}`
-    const name = `${localDay(t)}_${pad(t.getHours())}${pad(t.getMinutes())}_${slug}.md`
-    const body = [`# ${title}`, '', `_Dictated to Nandi (Live), ${stamp}_`, '']
-    points.forEach((p, i) => body.push(`${i + 1}. ${p}`))
-    body.push('', '<details><summary>What was heard</summary>', '')
-    for (const r of raw) body.push(`- ${r}`)
-    body.push('', '</details>', '')
-    const note = { name, title, text: body.join('\n'), time: timeText(t) }
-    const i = this.noteList.findIndex(n => n.name === name)      // the same minute and title: replaced, like the file
-    if (i >= 0) this.noteList[i] = note
-    else this.noteList.push(note)
-    if (this.storage) this.write(`${this.prefix}notes`, JSON.stringify(this.noteList))
-    return note
-  }
-
-  /** Every saved note, oldest first. */
-  notes() {
-    return [...this.noteList]
   }
 }
 

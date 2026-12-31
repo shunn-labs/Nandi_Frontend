@@ -64,6 +64,9 @@ function persona(root) {
 }
 
 /** The pack as the core uses it (the Kotlin LivePack's fields, camelCase). */
+const LONG_LISTS = ['mode', 'act', 'me', 'tell', 'size', 'thing', 'you', 'listen', 'note', 'small', 'end', 'end_alone', 'end_anywhere', 'close', 'over',
+  'start', 'yes', 'no', 'dont', 'wait', 'cancel', 'whole', 'remove', 'piece', 'sleep_lead', 'never', 'go_on', 'redo']
+
 export function parsePack(input) {
   const root = typeof input === 'string' ? JSON.parse(input) : input
   if (root == null || typeof root !== 'object') throw new Error('conversation pack: not a JSON object')
@@ -91,6 +94,11 @@ export function parsePack(input) {
     models: {
       stt: str(m, 'stt', 'models.'),
       sttKeyterms: list(m, 'stt_keyterms', 'models.'),
+      /**
+       * v24 (spec L-028): the languages he speaks, his main one first; the transcriber chooses among these only ("Hi
+       * Nandi" was written as Turkish, "Hello" as Italian). An older pack: none, any language as before.
+       */
+      sttLanguages: listOr(m, 'stt_languages', 'models.'),
       tts: str(m, 'tts', 'models.'),
       ttsFallback: str(m, 'tts_fallback', 'models.'),
       judge: str(m, 'judge', 'models.'),
@@ -108,6 +116,8 @@ export function parsePack(input) {
     micRate: int(a, 'mic_rate', 'audio.'),
     voiceRate: int(a, 'voice_rate', 'audio.'),
     frameMs: int(a, 'frame_ms', 'audio.'),
+    /** v24 (spec L-028): the automatic volume (level.js); null in an older pack: the sound as the device sends it. */
+    level: levelOf(a),
     timing: {
       prerollMs: int(t, 'preroll_ms', 'timing.'),
       hangMs: int(t, 'hang_ms', 'timing.'),
@@ -115,12 +125,10 @@ export function parsePack(input) {
       lingerS: dbl(t, 'linger_s', 'timing.'),
       finalWaitS: dbl(t, 'final_wait_s', 'timing.'),
       talkWindowS: dbl(t, 'talk_window_s', 'timing.'),
-      dictationPauseS: dbl(t, 'dictation_pause_s', 'timing.'),
-      backchannelGapS: dbl(t, 'backchannel_gap_s', 'timing.'),
       dictationTimeoutS: dbl(t, 'dictation_timeout_s', 'timing.'),
-      /** v11 (spec L-014): after "Is that all?", how long his next line may just answer it. */
-      dictationEndAnswerS: dblOr(t, 'dictation_end_answer_s', 'timing.', 10.0),
-      saveConfirmS: dbl(t, 'save_confirm_s', 'timing.'),
+      /** v29 (spec L-038): quiet after his ending words before "Shall I start?" (without them: dictationTimeoutS), and how long she waits for more. */
+      longEndS: dblOr(t, 'long_end_s', 'timing.', 2.0),
+      longGiveUpS: 60 * dblOr(t, 'long_give_up_min', 'timing.', 5),
       busyTimeoutS: dbl(t, 'busy_timeout_s', 'timing.'),
       callSuspectS: dbl(t, 'call_suspect_s', 'timing.'),
       holdS: dbl(t, 'hold_s', 'timing.'),
@@ -137,13 +145,20 @@ export function parsePack(input) {
       mergeWaitS: dblOr(t, 'merge_wait_s', 'timing.', 0),
       /** v16 (spec L-019): the judge starts on a partial transcript unchanged this long; 0 = only on the final line (older packs). */
       earlyJudgeMs: intOr(t, 'early_judge_ms', 'timing.', 0),
+      /** v24 (spec L-028): how long a cut sentence ("open the camera on…") waits in quiet for its other half; 0 = not at all. */
+      joinWaitS: dblOr(t, 'join_wait_s', 'timing.', 0),
+      /** v24: "Say that once more, a bit closer?" at most this often, unless he said her name. */
+      closerEveryS: dblOr(t, 'closer_every_s', 'timing.', 20),
       pretendWorkS: dbl(t, 'pretend_work_s', 'timing.'),
       echoTailS: dbl(t, 'echo_tail_s', 'timing.'),
       keepDays: int(t, 'keep_days', 'timing.'),
       /** Sleep and wake (pack v3; the Pi's config when an older pack has none). */
       wakePrerollMs: intOr(t, 'wake_preroll_ms', 'timing.', 2000),
       wakeSkipS: dblOr(t, 'wake_skip_s', 'timing.', 4.0),
-      sleepConfirmS: dblOr(t, 'sleep_confirm_s', 'timing.', 10.0),
+      /** v25 (spec L-029): awake this long with nothing said to Nandi or by her, she goes to sleep by herself; 0 = never. */
+      idleSleepS: 60 * dblOr(t, 'idle_sleep_min', 'timing.', 0),
+      /** v25: "… and then you can sleep": how long the line's commands may still take before she sleeps. */
+      sleepWaitS: dblOr(t, 'sleep_wait_s', 'timing.', 8),
       ownVoiceTailS: dblOr(t, 'own_voice_tail_s', 'timing.', 0.5),
       wakeOutcomeS: dblOr(t, 'wake_outcome_s', 'timing.', 30.0),
     },
@@ -155,13 +170,8 @@ export function parsePack(input) {
       stopHandledWindowS: dbl(th, 'stop_handled_window_s', 'thresholds.'),
       stopMaxWords: int(th, 'stop_max_words', 'thresholds.'),
       presenceMaxWords: int(th, 'presence_max_words', 'thresholds.'),
-      dictationEndMaxWords: int(th, 'dictation_end_max_words', 'thresholds.'),
-      /** v11 (spec L-014): a longer dictation line that opens with an end phrase gets "Is that all?" up to this length. */
-      dictationAskMaxWords: intOr(th, 'dictation_ask_max_words', 'thresholds.', 20),
-      saveAnswerMaxWords: int(th, 'save_answer_max_words', 'thresholds.'),
       callSuspectConf: dbl(th, 'call_suspect_conf', 'thresholds.'),
       sleepConf: dblOr(th, 'sleep_conf', 'thresholds.', 0.85),
-      sleepAnswerMaxWords: intOr(th, 'sleep_answer_max_words', 'thresholds.', 5),
       /** v5: a low-risk ack equal to one of Nandi's last n lines is dropped; 0 = off. */
       ackRepeatLines: intOr(th, 'ack_repeat_lines', 'thresholds.', 0),
       /**
@@ -170,6 +180,11 @@ export function parsePack(input) {
        */
       ackMaxWords: intOr(th, 'ack_max_words', 'thresholds.', Number.MAX_SAFE_INTEGER),
       ackRiskyMaxWords: intOr(th, 'ack_risky_max_words', 'thresholds.', Number.MAX_SAFE_INTEGER),
+      /**
+       * v24 (spec L-028): a line whose words the transcriber was less sure of than this (the mean of ln(probability))
+       * is not acted on, he is asked to say it again. An older pack: every line counts.
+       */
+      heardMin: dblOr(th, 'heard_min', 'thresholds.', -Infinity),
     },
     words: {
       name: new Set(list(w, 'name', 'words.')),
@@ -178,8 +193,7 @@ export function parsePack(input) {
       stopWords: new Set(list(w, 'stop_words', 'words.')),
       stopPhrases: list(w, 'stop_phrases', 'words.'),
       dictationEnd: list(w, 'dictation_end', 'words.'),
-      /** v11 (spec L-014): closers allowed around an end phrase ("please", "complete it", "बोलना था"), and the
-       *  words that answer "Is that all?" with "more". An older pack: none (the v10 rule, a short line only). */
+      /** Around the ending words of long listening ("please", "बोलना था"), and what asks for more time; see longWords.js. */
       dictationEndTail: listOr(w, 'dictation_end_tail', 'words.'),
       more: listOr(w, 'more', 'words.'),
       removeLast: list(w, 'remove_last', 'words.'),
@@ -187,8 +201,13 @@ export function parsePack(input) {
       presence: list(w, 'presence', 'words.'),
       busyOn: list(w, 'busy_on', 'words.'),
       busyOff: list(w, 'busy_off', 'words.'),
-      notForYou: list(w, 'not_for_you', 'words.'),
-      wasForYou: list(w, 'was_for_you', 'words.'),
+      /** v27 (spec L-035): the words a line is made of that only says whom another line was for; see LiveRules.whom. */
+      whom: Object.fromEntries(['you', 'you_alone', 'before', 'after', 'other', 'else', 'not', 'saying', 'said', 'was', 'small']
+        .map(k => [k, listOr(w.whom ?? {}, k, 'words.whom.')])),
+      /** v28 (spec L-037): the words that point back to an earlier line ("the previous command", "जो मैंने बोला"); see LiveRules.back. */
+      back: Object.fromEntries(['which', 'order', 'line', 'that', 'said', 'about', 'past', 'mine', 'do', 'no', 'small'].map(k => [k, listOr(w.back ?? {}, k, 'words.back.')])),
+      /** v29 (spec L-038): the words around a long command, see longWords.js; null in an older pack: no long listening. */
+      long: 'long' in w ? Object.fromEntries(LONG_LISTS.map(k => [k, list(w.long, k, 'words.long.')])) : null,
       yes: new Set(list(w, 'yes', 'words.')),
       no: new Set(list(w, 'no', 'words.')),
       yesPhrases: list(w, 'yes_phrases', 'words.'),
@@ -197,6 +216,9 @@ export function parsePack(input) {
       sleepFillers: listOr(w, 'sleep_fillers', 'words.'),
       /** v4: a command with one of these (sends, calls, deletes, pays, shuts down) is held, whatever the judge said. */
       risky: listOr(w, 'risky', 'words.'),
+      /** v24 (spec L-028): a line that ends in one of these is half a sentence (joiner.js); the second list only without a full stop. */
+      unfinishedLast: new Set(listOr(w, 'unfinished_last', 'words.')),
+      unfinishedOpen: new Set(listOr(w, 'unfinished_open', 'words.')),
     },
     /** Quick lines by key (presence, ok, go_on, …), each with one or more variants. */
     clips,
@@ -208,15 +230,16 @@ export function parsePack(input) {
     persona: persona(root),
     judge: {
       maxTokens: int(j, 'max_tokens', 'judge.'),
-      tidyMaxTokens: int(j, 'tidy_max_tokens', 'judge.'),
+      /** v28 (spec L-037): which of the lines that were left out he means; null in an older pack. */
+      find: 'find_system' in j ? { system: str(j, 'find_system', 'judge.'), schema: obj(j, 'find_schema', 'judge.'),
+        maxTokens: int(j, 'find_max_tokens', 'judge.') } : null,
+      /** v29 (spec L-038): what a piece of something long is, when the word lists do not know it; null in an older pack. */
+      long: 'long_system' in j ? { system: str(j, 'long_system', 'judge.'), schema: obj(j, 'long_schema', 'judge.'),
+        maxTokens: int(j, 'long_max_tokens', 'judge.') } : null,
       effort: str(j, 'effort', 'judge.'),
       thinking: str(j, 'thinking', 'judge.'),
       system: str(j, 'system', 'judge.'),
-      tidySystem: str(j, 'tidy_system', 'judge.'),
       verdictSchema: obj(j, 'verdict_schema', 'judge.'),
-      tidySchema: obj(j, 'tidy_schema', 'judge.'),
-      tidyUserPrefix: str(j, 'tidy_user_prefix', 'judge.'),
-      tidyLinePrefix: str(j, 'tidy_line_prefix', 'judge.'),
     },
     /** Brain mode: the judge's extra instructions, the reporter's prompt and the task timings. */
     brain: {
@@ -300,11 +323,12 @@ export function parsePack(input) {
        */
       voiceDoor: voiceDoorOf(b),
       /**
-       * Pack v13 (spec L-016), Dak: the brain offers what waits in the owner's Dak ("I have something for you
-       * from the backend. Shall I show you?"). The longest line that answers it, the extra words for yes and
-       * for later (besides words.yes / words.no), "and {n} more", how long his answer is waited for after the
-       * question (answerS) and how long an offer may wait for a quiet moment (waitS). Null in an older pack:
-       * Live takes no offers (the page answers "no_answer").
+       * Pack v13 (spec L-016), Dak: the brain offers what waits in the owner's Dak ("The weather report for
+       * tomorrow is in. Want to hear it?"). The longest line that answers it, the extra words for yes and for
+       * later (besides words.yes / words.no), "and {n} more", how long his answer is waited for after the
+       * question (answerS) and how long an offer may wait for a quiet moment (waitS). Pack v26 (spec L-032):
+       * the words that answer "Want to hear it / open it / read it?" (show) and the small words that may stand
+       * beside any of them (beside). Null in an older pack: Live takes no offers (the page answers "no_answer").
        */
       dak: dakOf(b, bt, clips),
       /**
@@ -316,8 +340,8 @@ export function parsePack(input) {
     },
     /**
      * Pack v3: the judge's instructions for a device that can sleep (agent: mind/prompt.py SYSTEM_SLEEP,
-     * SYSTEM_BRAIN_SLEEP and their schemas), with the "sleep" kind and the then_sleep field. Null in an
-     * older pack: Live never sleeps.
+     * SYSTEM_BRAIN_SLEEP and their schemas), with the "sleep" kind; "… and then sleep" is an entry of `more` in brain
+     * mode (v25, spec L-029) and the then_sleep field in the test build. Null in an older pack: Live never sleeps.
      */
     sleep: sleepOf(root),
     /**
@@ -325,7 +349,12 @@ export function parsePack(input) {
      * confirmed within followS; Nandi says she takes only his commands at most every refuseEveryS; under
      * minSpeechS of speech is too short to tell. Null in an older pack (the conductor's defaults).
      */
-    voiceId: voiceIdOf(root),
+    voiceId: voiceIdOf(root, clips),
+    /**
+     * Pack v22 (spec L-025), the cards on his screen: the words that make a line worth asking the brain's client
+     * control about, before Haiku decides (see screenLine.js). Null in an older pack: Live never asks.
+     */
+    screen: screenOf(root),
   }
 }
 
@@ -373,6 +402,8 @@ function dakOf(b, bt, clips) {
   return {
     answerMaxWords: int(d, 'answer_max_words', 'brain.dak.'),
     yes: list(d, 'yes', 'brain.dak.'),
+    show: listOr(d, 'show', 'brain.dak.'),                         // spec L-032 (pack v26)
+    beside: new Set(listOr(d, 'beside', 'brain.dak.')),
     later: list(d, 'later', 'brain.dak.'),
     more,
     answerS: dbl(bt, 'dak_answer_s', 'brain.timing.'),
@@ -396,13 +427,46 @@ function pcModeOf(b, clips) {
   }
 }
 
-function voiceIdOf(root) {
+function voiceIdOf(root, clips) {
   const v = root.voice_id
   if (v == null || typeof v !== 'object' || Array.isArray(v)) return null
+  if ('unsure_min' in v && !('closer' in clips)) throw new Error('conversation pack: missing clips.closer')
   return {
     followS: dbl(v, 'follow_s', 'voice_id.'),
     refuseEveryS: dbl(v, 'refuse_every_s', 'voice_id.'),
     minSpeechS: dbl(v, 'min_speech_s', 'voice_id.'),
+    /**
+     * v24 (spec L-028): from this score on a voice that was not recognised may still be his (the mark is 0.40): harmless
+     * things are done for it, when it spoke to Nandi. Unnamed, the judge must then be at least this sure it was for
+     * Nandi. Null in an older pack: such a line is dropped.
+     */
+    unsureMin: dblOr(v, 'unsure_min', 'voice_id.', null),
+    unsureConf: dblOr(v, 'unsure_conf', 'voice_id.', 1),
+    /**
+     * v25 (spec L-030): a line with too little speech to be sure still has a score. From shortHis on it is his voice;
+     * under shortNot it is somebody else's, also just after he spoke. An older pack: the score of such a line says nothing.
+     */
+    shortHis: dblOr(v, 'short_his', 'voice_id.', Infinity),
+    shortNot: dblOr(v, 'short_not', 'voice_id.', -Infinity),
+  }
+}
+
+function levelOf(a) {
+  const l = a.level
+  if (l == null || typeof l !== 'object' || Array.isArray(l)) return null
+  return { targetDb: dbl(l, 'target_db', 'audio.level.'), maxGainDb: dbl(l, 'max_gain_db', 'audio.level.'),
+    startDb: dbl(l, 'start_db', 'audio.level.') }
+}
+
+function screenOf(root) {
+  const s = root.screen
+  if (s == null || typeof s !== 'object' || Array.isArray(s)) return null
+  return {
+    maxWords: int(s, 'max_words', 'screen.'),
+    act: list(s, 'act', 'screen.'),
+    carry: list(s, 'carry', 'screen.'),
+    number: list(s, 'number', 'screen.'),
+    named: list(s, 'named', 'screen.'),
   }
 }
 

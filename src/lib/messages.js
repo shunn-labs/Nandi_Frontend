@@ -26,6 +26,31 @@ export const findPending = (list, requestId) =>
   list.findIndex(m => m.thinking && m.requestId === requestId)
 
 /**
+ * His line turned out to be about the cards on the screen (the answer's `screen`: the brain's client control,
+ * spec L-025). It is marked `cards`, so it stays in the transcript and never opens the conversation box. Its
+ * placeholder goes, or becomes the one line Nandi had to say about it (`said`: "There is no card 5.").
+ */
+export function aboutCards(list, requestId, said = '') {
+  const at = findPending(list, requestId)
+  const out = []
+  list.forEach((m, i) => {
+    if (m.role === 'user' && m.requestId === requestId) out.push({ ...m, held: false, cards: true })
+    else if (i !== at) out.push(m)
+    else if (said) {
+      out.push({ role: 'ai', id: `answer-${requestId}`, text: said, ts: Date.now(), fromServer: true, errors: [],
+        spoken: said, cards: true })
+    }
+  })
+  return out
+}
+
+/** A line that was held back (`held`: it may be about the cards) counts as part of the conversation after all. */
+export function letGo(list, requestId) {
+  const held = m => m.held && m.requestId === requestId
+  return list.some(held) ? list.map(m => (held(m) ? { ...m, held: false } : m)) : list
+}
+
+/**
  * Adds a card before a pending "Thinking…" placeholder, so the reply still
  * replaces the placeholder and lands under the card.
  */
@@ -62,6 +87,9 @@ export function promptMessage(f) {
     ref: asText(f.ref),
     // A key card this brain also opens by voice, when voice ID is sure it is him (Brain: manager/munshi).
     byVoice: f.by_voice === true,
+    // It waited 20 seconds on the screen he asked from, so now it waits here too: it opens behind what he
+    // has open and moves nothing (Brain: manager/client_control/router.py).
+    quiet: f.quiet === true,
   }
 }
 
@@ -138,7 +166,7 @@ export function skipped(steps, kept) {
 
 // Where a plan step runs (contract C4). Anything else is shown as "other".
 const PLAN_DEVICES = new Set(['pc', 'phone', 'tablet', 'nandi', 'web', 'home', 'other'])
-const PLAN_DEVICE_ALIAS = { tab: 'tablet', android: 'phone', ubuntu: 'pc', ubuntu_control: 'pc' }
+const PLAN_DEVICE_ALIAS = { tab: 'tablet', android: 'phone', ubuntu: 'pc', ubuntu_control: 'pc', pc2: 'pc' }
 
 const textList = (v) => (Array.isArray(v) ? v.map(asText).map(s => s.trim()).filter(Boolean) : [])
 
@@ -274,7 +302,7 @@ function answersOf(msg) {
 /** A prompt still waiting for the user (or for the device to take the answer). */
 export const isOpenPrompt = (m) => m.role === 'prompt' && ['open', 'sent', 'invalid'].includes(m.status)
 
-const DEVICE_NAME = { tab: 'Tablet', tablet: 'Tablet', pc: 'PC' }
+const DEVICE_NAME = { tab: 'Tablet', tablet: 'Tablet', pc: 'PC', pc2: 'Lab PC' }
 const SOURCE_LABEL = { android: 'Phone', ubuntu_control: 'PC', scheduler: 'Scheduled', system: 'Nandi' }
 const capitalise = (s) => s.replace(/^./, c => c.toUpperCase())
 

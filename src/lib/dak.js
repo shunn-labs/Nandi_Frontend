@@ -11,10 +11,21 @@
 //               the bell or by his "yes" to Live's offer (GET /api/dak)
 //
 //  Opening the box marks what it shows as seen (POST /api/dak/seen); Clear
-//  takes an item out (POST /api/dak/done). Pure functions only: ChatView
-//  keeps the state, DakBox draws it (dak.test.js).
+//  takes an item out (POST /api/dak/done), Lock keeps it through "clear all"
+//  (POST /api/dak/lock), Bring back undoes the last clearing for 10 minutes
+//  (POST /api/dak/back). Pure functions only: ChatView keeps the state,
+//  DakBox draws it (dak.test.js).
+//
+//  The board: a numbered box for each thing, filling the card in rows, with
+//  pages instead of a scroll. The numbers are given when the board opens and
+//  kept while it is open (a new thing gets the next one, one that comes back
+//  its old one), so "clear the second one" is the box he sees as 2. This page
+//  tells the brain (screen_state.dak), and does what it asks of the board
+//  (card_do: dak_open, dak_list, dak_next, dak_prev). Clearing, locking and
+//  bringing back the brain does itself; the board then loads again.
 // ═══════════════════════════════════════════════════════════
 
+import { roman } from './roman.js'
 import { isReport } from './report.js'
 
 const LEVELS = new Set(['info', 'success', 'warning', 'error'])
@@ -22,8 +33,16 @@ const KINDS = new Set(['note', 'result', 'reply', 'alert', 'relay', 'action'])
 
 const text = (v, max = 8000) => (typeof v === 'string' ? v : v == null ? '' : String(v)).slice(0, max)
 
+export const PER_MAX = 6                   // boxes on one page of the board
+const BOX_MIN = { w: 240, h: 120 }          // px: a smaller box is no use
+const BOX_ASPECT = 1.6                      // the shape a box reads best in
+export const LAST = -1                      // "the last one"
+const REPORTED = 60
+
+const board = (per = PER_MAX) => ({ numbers: {}, item: '', page: 1, per, want: null })
+
 export function dakInitial() {
-  return { unseen: 0, latest: null, items: [], loaded: false, error: '' }
+  return { unseen: 0, latest: null, items: [], loaded: false, error: '', back: 0, board: board() }
 }
 
 /** One item from the brain, checked: { id, kind, title, body, level, source, at, seen, files, action } | null. */
@@ -37,16 +56,17 @@ export function dakItem(raw) {
     .filter(f => f && typeof f === 'object' && f.file_id)
     .map(f => ({ id: text(f.file_id, 80), name: text(f.name, 200), mime: text(f.mime, 100), size: Number(f.size) || 0 }))
   const a = raw.action && typeof raw.action === 'object' ? raw.action : null
-  const action = a && text(a.then).trim() ? { say: text(a.say, 300).trim(), then: text(a.then, 1000).trim() } : null
+  const action = a && text(a.then).trim() ? { say: roman(text(a.say, 300).trim()), then: text(a.then, 1000).trim() } : null
   return {
     id,
     kind: KINDS.has(raw.kind) ? raw.kind : 'note',
-    title: text(raw.title, 300).trim() || 'Untitled',
+    title: roman(text(raw.title, 300).trim()) || 'Untitled',
     body: text(raw.body),
     level: LEVELS.has(raw.level) ? raw.level : 'info',
     source: text(raw.source, 40),
     at: Number.isFinite(at) ? at : 0,
     seen: !!raw.seen,
+    locked: !!raw.locked,
     files,
     action,
   }
@@ -57,7 +77,7 @@ export function dakFromState(s, f) {
   if (!f || typeof f !== 'object') return s
   const n = Math.max(0, Math.trunc(Number(f.unseen) || 0))
   const l = f.latest && typeof f.latest === 'object' && f.latest.id
-    ? { id: text(f.latest.id, 80), title: text(f.latest.title, 300), kind: text(f.latest.kind, 20), level: text(f.latest.level, 20) }
+    ? { id: text(f.latest.id, 80), title: roman(text(f.latest.title, 300)), kind: text(f.latest.kind, 20), level: text(f.latest.level, 20) }
     : null
   return { ...s, unseen: n, latest: n ? l : null }
 }
@@ -67,7 +87,8 @@ export function dakFromList(s, data) {
   const items = (Array.isArray(data?.items) ? data.items : []).map(dakItem).filter(Boolean)
   items.sort((a, b) => (a.seen === b.seen ? b.at - a.at : a.seen ? 1 : -1))
   const unseen = Number.isFinite(Number(data?.unseen)) ? Math.max(0, Math.trunc(Number(data.unseen))) : items.filter(i => !i.seen).length
-  return { ...s, items, unseen, loaded: true, error: '' }
+  const back = Math.max(0, Math.trunc(Number(data?.back) || 0))
+  return dakNumbered({ ...s, items, unseen, back, loaded: true, error: '' })
 }
 
 /** Marked seen here (ids, or every item without ids): the cards stay, muted. */
@@ -77,13 +98,164 @@ export function dakSeenHere(s, ids = null) {
   return { ...s, items }
 }
 
-/** Cleared here (ids, or every item without ids): the cards go. */
+/** Cleared here (ids, or every item but the locked ones without ids): the cards go. */
 export function dakDoneHere(s, ids = null) {
   const pick = ids ? new Set(ids) : null
-  const gone = s.items.filter(i => !pick || pick.has(i.id))
-  const items = pick ? s.items.filter(i => !pick.has(i.id)) : []
+  const goes = i => (pick ? pick.has(i.id) : !i.locked)
+  const gone = s.items.filter(goes)
+  const items = s.items.filter(i => !goes(i))
   const unseen = Math.max(0, s.unseen - gone.filter(i => !i.seen).length)
-  return { ...s, items, unseen, latest: unseen ? s.latest : null }
+  return dakNumbered({ ...s, items, unseen, latest: unseen ? s.latest : null, back: gone.length ? gone.length : s.back })
+}
+
+/** Locked (on) or unlocked here. */
+export function dakLockedHere(s, ids, on) {
+  const pick = new Set(ids || [])
+  return { ...s, items: s.items.map(i => (pick.has(i.id) ? { ...i, locked: !!on } : i)) }
+}
+
+// ── the board ──────────────────────────────────────────────
+
+/** Numbers for what is in the box: kept while the board is open; a new thing gets the next number, one that comes
+ *  back its old one. A thing he asked for before the list was there ("open the second one") opens now. */
+export function dakNumbered(s) {
+  const b = s.board || board()
+  const numbers = { ...b.numbers }
+  let top = Math.max(0, ...Object.values(numbers))
+  for (const it of s.items) if (!numbers[it.id]) numbers[it.id] = ++top
+  let next = { ...s, board: { ...b, numbers } }
+  if (b.want && s.loaded) {
+    const hit = picked(next, b.want)
+    next = { ...next, board: { ...next.board, item: hit.things[0]?.id || '', want: null } }
+  }
+  if (next.board.item && !s.items.some(i => i.id === next.board.item)) next = { ...next, board: { ...next.board, item: '' } }
+  return { ...next, board: { ...next.board, page: Math.min(Math.max(1, next.board.page), dakPages(next)) } }
+}
+
+/** The board closed: the next one numbers afresh. */
+export function dakClosed(s) {
+  return { ...s, board: board(s.board?.per) }
+}
+
+/** What is on the board, by its number: [{...item, n}]. */
+export function dakThings(s) {
+  const numbers = s.board?.numbers || {}
+  return s.items.filter(i => numbers[i.id]).map(i => ({ ...i, n: numbers[i.id] })).sort((a, b) => a.n - b.n)
+}
+
+export function dakPages(s) {
+  return Math.max(1, Math.ceil(dakThings(s).length / Math.max(1, s.board?.per || PER_MAX)))
+}
+
+/** The things on the page he sees. */
+export function dakPageThings(s) {
+  const per = Math.max(1, s.board?.per || PER_MAX)
+  const page = Math.min(Math.max(1, s.board?.page || 1), dakPages(s))
+  return dakThings(s).slice((page - 1) * per, page * per)
+}
+
+/** The board's own changes from this page: { item }, { page }, { per }. */
+export function dakBoard(s, change) {
+  const b = { ...s.board, ...change }
+  if ('per' in change) b.per = Math.max(1, Math.trunc(change.per) || 1)
+  const next = { ...s, board: b }
+  if ('item' in change && change.item) {                     // the page that holds it
+    const at = dakThings(next).findIndex(t => t.id === change.item)
+    if (at >= 0) next.board.page = Math.floor(at / b.per) + 1
+  }
+  next.board.page = Math.min(Math.max(1, next.board.page), dakPages(next))
+  return next
+}
+
+/** How many boxes stand in each row, so that n of them fill w × h in boxes of a good shape: [3, 2] for five. */
+export function dakRows(n, w, h) {
+  if (n <= 0) return []
+  let best = null
+  for (let r = 1; r <= n; r++) {
+    const base = Math.floor(n / r), extra = n % r
+    const rows = Array.from({ length: r }, (_, i) => base + (i < extra ? 1 : 0))
+    const score = rows.reduce((t, c) => t + c * Math.abs(Math.log((w / c) / (h / r) / BOX_ASPECT)), 0)
+    if (!best || score < best.score - 1e-9) best = { rows, score }
+  }
+  return best.rows
+}
+
+/** How many boxes one page holds in w × h: as many as fit at a useful size, at most PER_MAX. */
+export function dakPer(w, h) {
+  if (!(w > 0 && h > 0)) return PER_MAX
+  for (let n = PER_MAX; n > 1; n--) {
+    const rows = dakRows(n, w, h)
+    if (h / rows.length >= BOX_MIN.h && rows.every(c => w / c >= BOX_MIN.w)) return n
+  }
+  return 1
+}
+
+/** The things an act names: { things, missing } (numbers the board does not have). */
+function picked(s, a) {
+  const things = dakThings(s)
+  const out = [], missing = []
+  for (const id of a.ids || []) { const t = things.find(x => x.id === id); if (t) out.push(t) }
+  for (const n of a.numbers || []) {
+    const t = n === LAST ? things.at(-1) : things.find(x => x.n === n)
+    if (t) out.push(t)
+    else missing.push(n)
+  }
+  return { things: out, missing }
+}
+
+const DAK = { id: 'dak', kind: 'dak', title: 'Dak' }
+
+/**
+ * What the brain asks of the board (card_do: dak_open, dak_list, dak_next, dak_prev), on this page's state.
+ *   open    the Dak card is on the stage now
+ * → { s, done, left, opens }   opens: the card must open first (the list then loads, and a thing he named opens)
+ */
+export function dakActs(s, acts, open) {
+  const done = [], left = []
+  let opens = false
+  const ok = (a, t = null) => done.push({ do: a.do, ...DAK, ...(t ? { id: t.id, title: t.title } : {}), n: t ? t.n : 0 })
+  const no = (a, why, n = 0) => left.push({ do: a.do, ...DAK, id: '', title: '', n, why })
+  for (const a of acts) {
+    const names = !!((a.ids && a.ids.length) || (a.numbers && a.numbers.length))
+    if (a.do === 'dak_open' || a.do === 'dak_list') {
+      const shut = !open && !opens
+      if (a.do === 'dak_open' && names && (shut || !s.loaded)) {
+        s = { ...s, board: { ...(shut ? board(s.board?.per) : s.board), want: { ids: a.ids, numbers: a.numbers }, item: '' } }
+        opens = opens || shut
+        ok(a)
+        continue
+      }
+      if (shut) { s = dakClosed(s); opens = true }
+      if (a.do === 'dak_open' && names) {
+        const hit = picked(s, a)
+        hit.missing.forEach(n => no(a, 'no thing', n))
+        if (hit.things.length) { s = dakBoard(s, { item: hit.things[0].id }); ok(a, hit.things[0]) }
+        continue
+      }
+      s = { ...s, board: { ...s.board, item: '' } }
+      ok(a)
+      continue
+    }
+    if (!open) { no(a, 'none'); continue }                   // dak_next, dak_prev: there is no board
+    const step = a.do === 'dak_next' ? 1 : -1
+    if (s.board.item) {
+      const things = dakThings(s)
+      const t = things[things.findIndex(x => x.id === s.board.item) + step]
+      if (t) { s = dakBoard(s, { item: t.id }); ok(a, t) } else no(a, 'none')
+      continue
+    }
+    const page = s.board.page + step
+    if (page >= 1 && page <= dakPages(s)) { s = dakBoard(s, { page }); ok(a) } else no(a, 'none')
+  }
+  return { s, done, left, opens }
+}
+
+/** What this screen tells the brain of its board (screen_state.dak), while it is open. */
+export function dakReport(s) {
+  return {
+    item: s.board?.item || '', page: Math.min(s.board?.page || 1, dakPages(s)), pages: dakPages(s),
+    items: dakThings(s).slice(0, REPORTED).map(t => ({ id: t.id, n: t.n, title: t.title.slice(0, 120), locked: t.locked })),
+  }
 }
 
 /** The chime for a dak_state frame: '' (nothing new was posted), 'alert' (a warning or an error) or 'info'. */

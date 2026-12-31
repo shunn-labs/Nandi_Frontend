@@ -1,272 +1,188 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { LOGS_WS } from '../lib/endpoints.js'
-import { searchLogs } from '../lib/filesApi.js'
-import { followsTop, logRows } from '../lib/logOrder.js'
-
-// This panel used to carry its own hardcoded server list, headed by production,
-// and pick between them with a health probe. That bypassed endpoints.js
-// entirely, so a dev build streamed the LIVE server's logs — the same
-// dev-reaches-production problem the chat socket had, and a leak of one
-// environment's activity into another. The target now comes from the build mode
-// like every other connection.
-
-const RECONNECT_BASE_MS = 2000
-const RECONNECT_MAX_MS = 30000
-
-function backoffDelay(attempt) {
-  const base = Math.min(RECONNECT_BASE_MS * 2 ** Math.max(0, attempt), RECONNECT_MAX_MS)
-  return base * (0.75 + Math.random() * 0.5)   // jitter, so tabs don't sync up
-}
-
-function getToken() {
-  return localStorage.getItem('user_token')
-}
-
-function classifyLog(msg) {
-  if (!msg) return 'info'
-  // The brain marks each tool call's outcome itself: ✗ failed, ✓ worked. Its verdict wins over
-  // words in the result ("✓ … → no errors found" is not an error).
-  if (msg.includes('✗')) return 'error'
-  if (msg.includes('✓')) return 'ok'
-  const lower = msg.toLowerCase()
-  if (lower.includes('error') || lower.includes('failed') || lower.includes('❌')) return 'error'
-  if (lower.includes('warn') || lower.includes('⚠️')) return 'warn'
-  if (lower.includes('route') || lower.includes('→') || lower.includes('selected')) return 'step'
-  return 'info'
-}
-
-const clockTime = (d) => d.toLocaleTimeString('en-GB', { hour12: false })
-
-/** A line from the brain's log store as a row here; its time is the brain's, with the day when that is not today. */
-function storedRow(line, id) {
-  const d = new Date(line.ts)
-  const known = !Number.isNaN(d.getTime())
-  const today = known && d.toDateString() === new Date().toDateString()
-  const day = known && !today ? `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ` : ''
-  const type = line.level === 'error' ? 'error' : line.level === 'warn' ? 'warn' : classifyLog(line.msg)
-  return { id, iso: line.ts, msg: line.msg, ts: known ? `${day}${clockTime(d)}` : '', type }
-}
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { clock, Day, Detail } from './LogParts.jsx'
+import LogStream from './LogStream.jsx'
+import RawLog, { liveRow } from './RawLog.jsx'
+import useLogStream from '../hooks/useLogStream.js'
+import { readJournal, readStream } from '../lib/filesApi.js'
+import {
+  append, facts, filterOf, FILTERS, flow, flowBack, flowEnd, flowRenew, headline, hits, MARK, merge, PART, readEntry, renew, rows, took, under,
+} from '../lib/journal.js'
+import { followsTop } from '../lib/logOrder.js'
 
 /**
- * The brain's live log, shown in the console's Logs tab, newest line on top
- * (lib/logOrder.js), so the tab opens on what just happened. The stream starts
- * when the page opens; "Earlier" (at the bottom) brings what was logged before
- * that from the brain's log store, 200 lines at a time, below the live lines.
+ * The Logs tab (Brain: docs/journal.md), newest first. "All" is the stream: every step in the brain on its own line, as
+ * it happens (LogStream). "Commands" has one card per command, which opens to its steps; the other buttons list one part
+ * only. A row opens to its real content; the words search everything kept (30 days). A brain without the journal has
+ * only its printed lines (RawLog).
  *
- * onLatest(msg)  called with each new line, for the folded console's status line
- * active         the tab is showing: the log store is asked once whether it exists
+ * onLatest(text)  called with each new entry, for the folded console's line
+ * active          the tab is showing: the past is read then
  */
 export default function LogPanel({ onLatest, active }) {
-  const [logs, setLogs] = useState([])
-  // Lines loaded with "Earlier", oldest first. Kept apart from the live lines,
-  // which are cut to the last 200 as new ones arrive.
-  const [earlier, setEarlier] = useState([])
-  const earlierSeq = useRef(0)
-  // The brain's log store: null = not asked yet, false = this brain has none
-  // (or it is not open to this login), so "Earlier" is not offered.
-  const [store, setStore] = useState(null)
+  const [cards, setCards] = useState([])
+  const [next, setNext] = useState('')                 // where the page before the oldest card starts; '' = no more
+  const [stream, setStream] = useState([])             // "All", newest first
+  const [filter, setFilter] = useState('all')
+  const [typed, setTyped] = useState('')
+  const [words, setWords] = useState('')               // what is searched, a moment after he stops typing
+  const [open, setOpen] = useState(() => new Set())    // the ids of opened rows
+  const [lines, setLines] = useState([])
+  const [old, setOld] = useState(false)                // a brain without the journal: only its printed lines
   const [loading, setLoading] = useState(false)
   const [note, setNote] = useState('')
-  const [connected, setConnected] = useState(false)
+  const [asked, setAsked] = useState(0)                // read the past again (connected, also after a break)
+  const query = useRef(0)
+  const arrived = useRef([])                           // what came since the page was asked for
+  const told = useRef(false)                           // the folded line has something to show
   const bodyRef = useRef(null)
   const followRef = useRef(true)
-  // Read through a ref: the socket handler below is set up once.
-  const onLatestRef = useRef(onLatest)
-  useEffect(() => { onLatestRef.current = onLatest }, [onLatest])
-  const wsRef = useRef(null)
+
+  const { connected, refused } = useLogStream({
+    onEntry: (frame) => {
+      const entry = readEntry(frame)
+      if (!entry) return
+      arrived.current.push(entry)
+      setStream(prev => flow(prev, entry))
+      if (entry.part === 'line') return                // the cards and the folded line are in plain words
+      told.current = true
+      onLatest?.(headline(entry))
+      setCards(prev => merge(prev, entry))
+    },
+    onLine: (msg) => {
+      if (old) onLatest?.(msg)
+      setLines(prev => [...prev.slice(-300), liveRow(msg)])
+    },
+    onOpen: () => setAsked(n => n + 1),
+  })
+
+  // The folded line shows the last thing she did, also before anything new happens.
+  useEffect(() => {
+    if (!asked || told.current) return
+    readJournal({ limit: 1 }).then(page => {
+      const last = readEntry(page?.cards[0]?.head)
+      if (last && !told.current) onLatest?.(headline(last))
+    }).catch(() => {})                                 // the next entry fills it
+  }, [asked, onLatest])
 
   useEffect(() => {
-    let cancelled = false
-    let attempt = 0
-    let retryTimer = null
+    const id = setTimeout(() => setWords(typed.trim()), 350)
+    return () => clearTimeout(id)
+  }, [typed])
 
-    function connect() {
-      if (cancelled) return
-
-      // Checked BEFORE opening the socket, not in onopen. Closing from inside
-      // onopen produces a close event with code 1005, which is not the 1008
-      // the reconnect guard below looks for — so every signed-out tab opened a
-      // socket, closed it, and scheduled another, forever. Now there is simply
-      // no socket until there is a token.
-      if (!getToken()) {
-        console.warn('[logs] no token — not connecting')
-        setConnected(false)
-        return
-      }
-
-      if (wsRef.current) {
-        // Detach handlers before closing. Otherwise the outgoing socket's
-        // onclose fires and schedules a reconnect that races the one we are
-        // opening right now — the same storm the chat socket suffered.
-        const old = wsRef.current
-        old.onopen = old.onmessage = old.onerror = old.onclose = null
-        try { old.close() } catch {}
-      }
-
-      const ws = new WebSocket(LOGS_WS)
-      wsRef.current = ws
-
-      const isStale = () => cancelled || wsRef.current !== ws
-
-      ws.onopen = () => {
-        if (isStale()) return
-        const token = getToken()
-        if (!token) {
-          // Signed out between connect() and onopen.
-          try { ws.close() } catch {}
-          return
-        }
-        ws.send(JSON.stringify({ type: 'auth', token }))
-      }
-
-      ws.onmessage = (event) => {
-        if (isStale()) return
-        let data
-        try { data = JSON.parse(event.data) } catch { return }
-
-        if (data.status === 'authenticated') {
-          attempt = 0            // reset backoff only on a confirmed success
-          setConnected(true)
-          return
-        }
-
-        if (data.error) return
-
-        const msg = data.log || data.message || JSON.stringify(data)
-        const now = new Date()
-        onLatestRef.current?.(msg)
-
-        setLogs(prev => [...prev.slice(-200), {   // keep last 200
-          id: Date.now() + Math.random(),
-          msg,
-          ts: clockTime(now),
-          at: now.getTime(),                      // "Earlier" asks for what came before the oldest line shown
-          type: classifyLog(msg),
-        }])
-      }
-
-      ws.onerror = () => {
-        if (isStale()) return
-        setConnected(false)
-      }
-
-      ws.onclose = (event) => {
-        if (isStale()) return
-        setConnected(false)
-
-        // 1008 is the server rejecting our auth frame. Reconnecting with the
-        // same token just repeats the rejection forever; the chat socket's
-        // auth-failure path is what sends the user back to login.
-        if (event && event.code === 1008) return
-
-        if (retryTimer) return
-        retryTimer = setTimeout(() => {
-          retryTimer = null
-          connect()
-        }, backoffDelay(attempt++))
-      }
-    }
-
-    connect()
-    return () => {
-      cancelled = true
-      if (retryTimer) clearTimeout(retryTimer)
-      const sock = wsRef.current
-      if (sock) {
-        sock.onopen = sock.onmessage = sock.onerror = sock.onclose = null
-        try { sock.close() } catch {}
-      }
-      wsRef.current = null
-    }
-  }, [])
-
-  // New lines arrive on top: stay on them unless the user has scrolled down to read. The tab is
-  // hidden while another one shows (its scroll cannot follow then), so it goes back to the newest
-  // line each time it is opened.
-  useEffect(() => {
-    const el = bodyRef.current
-    if (el && followRef.current) el.scrollTop = 0
-  }, [logs])
-  useEffect(() => {
-    const el = bodyRef.current
-    if (!active || !el) return
-    followRef.current = true
-    el.scrollTop = 0
-  }, [active])
-
-  const onScroll = () => {
-    const el = bodyRef.current
-    followRef.current = followsTop(el.scrollTop)
-  }
-
-  // Is there a log store to ask? One line is asked for the first time the tab
-  // shows; an older brain answers 404 and "Earlier" never appears.
-  useEffect(() => {
-    if (!active || store !== null) return undefined
-    let live = true
-    searchLogs({ limit: 1 })
-      .then((lines) => { if (live) setStore(lines !== null) })
-      .catch(() => { /* not reachable now: asked again when the tab is shown the next time */ })
-    return () => { live = false }
-  }, [active, store])
-
-  const loadEarlier = async () => {
+  const load = useCallback(async (before) => {
+    const mine = ++query.current
+    if (!before) arrived.current = []
     setLoading(true)
     setNote('')
     try {
-      // Before the oldest line on screen: a stored line carries the brain's own
-      // time, a live one only the moment it arrived here.
-      const until = earlier[0]?.iso || (logs[0]?.at ? new Date(logs[0].at).toISOString() : '')
-      const lines = await searchLogs({ until })
-      if (lines === null) { setStore(false); return }
-      // The line asked from may come back again: skip what is already shown.
-      const shown = new Set(earlier.map(e => `${e.iso}\n${e.msg}`))
-      const rows = lines.filter(l => !shown.has(`${l.ts}\n${l.msg}`)).reverse()
-        .map(l => storedRow(l, `earlier-${earlierSeq.current++}`))
-      if (!rows.length) { setNote('Nothing earlier in the log store.'); return }
-      // Older than everything shown: they go at the bottom, under the button he pressed.
-      setEarlier(prev => [...rows, ...prev])
+      const { parts = [], failed = false, stream: all } = filterOf(filter)
+      const page = all ? await readStream({ before, q: words }) : await readJournal({ before, parts, failed, q: words })
+      if (mine !== query.current) return               // another filter was chosen meanwhile
+      if (page === null) { setOld(true); return }
+      const since = arrived.current
+      if (all) setStream(prev => (before ? flowBack(prev, page.entries) : flowRenew(prev, page.entries, since)))
+      else setCards(prev => (before ? append(prev, page.cards) : renew(prev, page.cards, since.filter(e => e.part !== 'line'))))
+      setNext(page.next)
     } catch (err) {
-      setNote(`Could not load earlier logs (${err.message}).`)
+      if (mine === query.current) setNote(`The log could not be read (${err.message}).`)
     } finally {
-      setLoading(false)
+      if (mine === query.current) { setLoading(false); arrived.current = [] }
     }
-  }
+  }, [filter, words])
+  // Another question starts from an empty list: pages of two questions would leave holes in the past.
+  useEffect(() => { setCards([]); setStream([]); setNext('') }, [filter, words])
+  useEffect(() => { if (active && !old) load('') }, [active, old, asked, load])
 
-  const clear = () => {
-    setLogs([])
-    setEarlier([])
-    setNote('')
-  }
+  // New ones arrive on top: stay there unless he has scrolled down to read; back to the top on every opening.
+  useEffect(() => { if (followRef.current && bodyRef.current) bodyRef.current.scrollTop = 0 }, [cards, stream, lines])
+  useEffect(() => { followRef.current = true; if (bodyRef.current) bodyRef.current.scrollTop = 0 }, [active, filter, words])
 
-  const rows = logRows(logs, earlier)
+  const toggle = useCallback((id) => setOpen(prev => {
+    const now = new Set(prev)
+    if (!now.delete(id)) now.add(id)
+    return now
+  }), [])
 
+  if (refused) return <div className="console__pane console__empty">{refused}</div>
+  const all = Boolean(filterOf(filter).stream)
+  const shown = old ? [] : all ? (words ? stream.filter(e => hits(e, filter, words)) : stream) : rows(cards, filter, words)
   return (
-    <div className="console__pane" ref={bodyRef} onScroll={onScroll}>
-      <div className="logs__head">
-        <span className={`logs__dot${connected ? '' : ' logs__dot--off'}`} />
-        {connected ? 'Streaming brain logs · newest first' : 'Log stream not connected'}
-        <button className="logs__clear" onClick={clear}>Clear</button>
+    <div className="console__pane journal" ref={bodyRef} onScroll={() => { followRef.current = followsTop(bodyRef.current.scrollTop) }}>
+      <div className="journal__bar">
+        <span className={`logs__dot${connected ? '' : ' logs__dot--off'}`} title={connected ? 'Live' : 'Not connected'} />
+        {!old && (
+          <>
+            <div className="journal__filters" role="group" aria-label="What to show">
+              {FILTERS.map(f => (
+                <button key={f.key} type="button" aria-pressed={filter === f.key}
+                  className={`journal__filter${filter === f.key ? ' journal__filter--on' : ''}`} onClick={() => setFilter(f.key)}>{f.label}</button>
+              ))}
+            </div>
+            <input className="journal__search" type="search" value={typed} onChange={e => setTyped(e.target.value)}
+              placeholder="Search 30 days" aria-label="Search the log" />
+          </>
+        )}
+        {old && <span>This Nandi has no journal yet: her printed lines</span>}
       </div>
-      {rows.length === 0 ? (
-        <div className="console__empty">Waiting for activity…</div>
-      ) : (
-        rows.map(log => (
-          <div key={log.id} className={`log-entry log-entry--${log.type}`}>
-            <span className="log-entry__ts">{log.ts}</span>
-            <span className="log-entry__msg">{log.msg}</span>
-          </div>
-        ))
-      )}
-      {note && <div className="console__empty">{note}</div>}
-      {store && (
-        <div className="logs__foot">
-          <button className="logs__clear" onClick={loadEarlier} disabled={loading}
-            title="Load what the brain logged before the oldest line here">
-            {loading ? 'Loading…' : 'Earlier'}
-          </button>
-        </div>
+      {old ? <RawLog lines={lines} /> : (
+        <>
+          {all ? <LogStream entries={shown} open={open} toggle={toggle} /> : shown.map((row, i) => (
+            <React.Fragment key={row.entry.id}>
+              <Day at={row.entry.at} before={shown[i - 1]?.entry.at ?? Date.now()} />
+              <Card row={row} open={open} toggle={toggle} />
+            </React.Fragment>
+          ))}
+          {shown.length === 0 && !loading && !note && (
+            <div className="console__empty">{words || !all ? 'Nothing like that in the log.' : 'Nothing yet. What Nandi does appears here.'}</div>
+          )}
+          {note && <div className="console__empty">{note}</div>}
+          {loading && <div className="console__empty">Reading…</div>}
+          {next && !loading && <div className="logs__foot"><button className="logs__clear" onClick={() => load(all ? flowEnd(stream) : next)}>Earlier</button></div>}
+        </>
       )}
     </div>
   )
 }
+
+/** A command with its steps, or a row of its own. */
+const Card = React.memo(function Card({ row, open, toggle }) {
+  const { entry, entries } = row
+  const isOpen = open.has(entry.id)
+  const small = under(row)
+  return (
+    <div className={`jcard${entries.length ? ' jcard--steps' : ''}${isOpen ? ' jcard--open' : ''}`}>
+      <button type="button" className="jrow" aria-expanded={isOpen} onClick={() => toggle(entry.id)}>
+        <span className="jrow__time">{clock(entry.at)}</span>
+        <Mark state={entry.state} />
+        <span className="jrow__main">
+          <span className="jrow__title">{entry.part !== 'command' && <em className={`jpart jpart--${entry.part}`}>{PART[entry.part]}</em>}{entry.title}</span>
+          {small && <span className="jrow__small">{small}</span>}
+        </span>
+        <span className="jrow__facts">{facts(row)}</span>
+      </button>
+      {isOpen && (
+        <div className="jcard__body">
+          <Detail entry={entry} />
+          {entries.map(e => <Step key={e.id} entry={e} isOpen={open.has(e.id)} toggle={toggle} />)}
+        </div>
+      )}
+    </div>
+  )
+})
+
+const Step = React.memo(function Step({ entry, isOpen, toggle }) {
+  const more = entry.detail.length > 0
+  return (
+    <div className="jstep">
+      <button type="button" className="jrow jrow--step" aria-expanded={more ? isOpen : undefined} disabled={!more} onClick={() => toggle(entry.id)}>
+        <Mark state={entry.state} />
+        <em className={`jpart jpart--${entry.part}`}>{PART[entry.part]}</em>
+        <span className="jrow__main"><span className="jrow__title">{entry.title}</span></span>
+        <span className="jrow__facts">{[entry.note, took(entry.ms)].filter(Boolean).join(' · ')}</span>
+      </button>
+      {isOpen && <Detail entry={entry} />}
+    </div>
+  )
+})
+
+const Mark = ({ state }) => <span className={`jmark jmark--${state}`} title={state}>{MARK[state] || '·'}</span>

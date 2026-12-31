@@ -9,6 +9,7 @@
 //                        stays and the rest is added as he goes on
 //    sent to Nandi       gone at once: the Nandi box at the top right has it
 //    not sent            (room talk, skipped) shown a moment, marked, then gone
+//    something long      (Live's mode "dictation", spec L-038) all he has told so far, across his pauses, until it is over
 //    asleep, off         nothing; and a line from before is never shown again
 //  Plain logic (tests: liveWords.test.js).
 // ═══════════════════════════════════════════════════════════
@@ -18,6 +19,15 @@ export const NOT_SENT = { ignored: 'not for Nandi', skip: 'skipped', error: 'not
 
 /** The words shown are the latest this many characters: a long sentence keeps its newest end in view. */
 export const LIVE_WORDS_MAX = 220
+/** … and of a long command (spec L-038), which he looks over while he thinks. */
+export const LONG_WORDS_MAX = 900
+/** What stands under those: how it ends. */
+export const LONG_NOTE = 'Long listening · say “that’s it” when you are done'
+
+/** Is he telling Nandi something long now? (the mode's name on the wire is an older one) */
+export function longListening(s) {
+  return !!(s && s.on && s.listening && !s.asleep && s.mode === 'dictation')
+}
 
 /** A fresh memory for liveWordsStep (one per Live client). */
 export function liveWordsMemory() {
@@ -25,7 +35,7 @@ export function liveWordsMemory() {
 }
 
 /**
- * prev  what is shown now ({ text, final, to } or null); s: the Live state; mem: liveWordsMemory()
+ * prev  what is shown now ({ text, final, to }, with long: true while he tells something long, or null); s: the Live state; mem: liveWordsMemory()
  * → what to show next: the same object when nothing changed, a new one, or null
  */
 export function liveWordsStep(prev, s, mem) {
@@ -39,8 +49,16 @@ export function liveWordsStep(prev, s, mem) {
     mem.first = !awake
     mem.lineId = lineId
     mem.prefix = ''
+    if (longListening(s)) return { text: partial, final: false, to: '', long: true }
     if (awake && partial) return prev && !prev.final && prev.text === partial ? prev : { text: partial, final: false, to: '' }
     return null
+  }
+  if (longListening(s)) {
+    const fresh = lineId !== mem.lineId
+    mem.lineId = lineId
+    mem.prefix = ''
+    if (prev && prev.long && (prev.text === partial || (fresh && !partial))) return prev      // (his text comes again right after each line)
+    return { text: partial, final: false, to: '', long: true }
   }
   if (lineId && lineId !== mem.lineId) {
     mem.lineId = lineId
@@ -57,6 +75,6 @@ export function liveWordsStep(prev, s, mem) {
     const text = mem.prefix ? `${mem.prefix} ${partial}` : partial
     return prev && !prev.final && prev.text === text ? prev : { text, final: false, to: '' }
   }
-  if (prev && !prev.final && !mem.prefix) return null       // he stopped and nothing came of it
+  if (prev && !prev.final && (prev.long || !mem.prefix)) return null       // he stopped and nothing came of it
   return prev
 }

@@ -17,25 +17,25 @@ const nextBoxId = () => `vbox_${++boxCounter}_${Date.now()}`
 
 // Every vision answer can push a frame, and every spoken announcement an
 // audio clip, so both are capped. Only those are ever dropped to make room —
-// never a stream, a live audio card or the user's camera preview.
+// never a stream, a live audio card or the user's camera preview, and never
+// one he has locked.
 const MAX_FRAME_BOXES = 12
 const MAX_AUDIO_BOXES = 6
 
 const NO_SOUND_PATH = 'The camera is on, but without sound: this device cannot reach the video relay right now.'
 
 /** Drops the oldest boxes of `type` beyond `max`, leaving the rest alone. */
-function capType(boxes, type, max) {
+function capType(boxes, type, max, isLocked) {
   let excess = boxes.filter(b => b.type === type).length - max
   if (excess <= 0) return boxes
   return boxes.filter(b => {
-    if (b.type !== type || excess <= 0) return true
+    if (b.type !== type || excess <= 0 || isLocked(b.id)) return true
     excess -= 1
     return false
   })
 }
 
-const capFrames = (boxes) => capType(boxes, 'frame', MAX_FRAME_BOXES)
-const capAudio = (boxes) => capType(boxes, 'audio', MAX_AUDIO_BOXES)
+const now = () => Date.now() / 1000
 
 /** Adds a live audio card for `streamId` unless one is already open. */
 function withAudioStream(boxes, id, streamId, label) {
@@ -63,10 +63,13 @@ const NANDI_VOICE_LABEL = 'Nandi'
  *                                                   Nandi speaking, so interrupting her stops it)
  *   audio_stream  streamId                 (a live mic on the audio server; deduped by wid)
  *
- * focusRequest { id, n }: the brain showed again a live mic (or stream) that is
- * already open — the screen brings that window to the front.
+ * focusRequest { id, n }: the brain showed again a file, a live mic or a stream
+ * that is already open — the screen brings that window to the front.
+ *
+ * `desk` (lib/stage/desk.ts): the brain's close goes through it, like every
+ * other way a card closes, and it knows which ones he has locked.
  */
-export default function useVisionBoxes() {
+export default function useVisionBoxes(desk) {
   const [boxes, setBoxes] = useState([])
   const [ctrlConnected, setCtrlConnected] = useState(false)
   // Why the server refused this browser's client-control registration, if it did.
@@ -86,6 +89,8 @@ export default function useVisionBoxes() {
 
   // ── Client-control socket ──────────────────────────────
   useEffect(() => {
+    const capFrames = (list) => capType(list, 'frame', MAX_FRAME_BOXES, desk.isLocked)
+    const capAudio = (list) => capType(list, 'audio', MAX_AUDIO_BOXES, desk.isLocked)
     startClientControl()
     const pollId = setInterval(() => {
       setCtrlConnected(isClientControlConnected())
@@ -117,6 +122,7 @@ export default function useVisionBoxes() {
         const id = wid || `file_${file.file_id || nextBoxId()}`
         const preview = msg.preview && typeof msg.preview === 'object' ? msg.preview : null
         const box = { id, type: 'file', label: label || file.filename || 'File', file, url: msg.url || '', preview, at: Date.now() }
+        if (boxesRef.current.some(b => b.id === id)) askFocus(id)
         setBoxes(prev => {
           const existing = prev.find(b => b.id === id)
           if (!existing) return [...prev, box]
@@ -171,20 +177,25 @@ export default function useVisionBoxes() {
       } else if (action === 'close' && (wid || file_id)) {
         // By window id, or by file: "close that photo" closes every window
         // showing that file (a frame from a tool, or the file itself).
-        setBoxes(prev => prev.filter(b => !(
-          (wid && b.id === wid)
-          || (file_id && (b.fileId === file_id || b.file?.file_id === file_id))
-        )))
+        closeWhere(b => (wid && b.id === wid) || (file_id && (b.fileId === file_id || b.file?.file_id === file_id)))
       } else if (action === 'close_all') {
         // Server-initiated, so it only clears what the server put up — audio
         // cards included (they stop and hang up as they unmount). The user's
         // own camera preview stays, and its producer keeps running.
-        setBoxes(prev => prev.filter(b => b.type === 'camera'))
+        closeWhere(b => b.type !== 'camera')
       }
     })
 
+    // The desk closes them (the page then takes the boxes away); one that came
+    // in this very moment, and that the desk has not seen yet, just goes.
+    function closeWhere(meant) {
+      const ids = boxesRef.current.filter(meant).map(b => b.id).filter(desk.has)
+      if (ids.length) desk.act([{ do: 'close', ids }], now())
+      setBoxes(prev => (prev.some(b => meant(b) && !ids.includes(b.id)) ? prev.filter(b => !meant(b) || ids.includes(b.id)) : prev))
+    }
+
     return () => clearInterval(pollId)
-  }, [])
+  }, [desk])
 
   const releaseCamera = () => {
     if (producerRef.current) {
@@ -202,9 +213,9 @@ export default function useVisionBoxes() {
     })
   }, [])
 
-  const closeAll = useCallback(() => {
-    releaseCamera()
-    setBoxes([])
+  /** "Bring it back": a box that was closed, with what it showed. `backAt`: it is an older one, not a new picture. */
+  const reopen = useCallback((box) => {
+    setBoxes(prev => (prev.some(b => b.id === box.id) ? prev : [...prev, { ...box, backAt: Date.now() }]))
   }, [])
 
   const openStream = useCallback((streamId, label) => {
@@ -307,7 +318,7 @@ export default function useVisionBoxes() {
   // every render rebuilt them all (and everything that depended on them).
   return useMemo(() => ({
     boxes, ctrlConnected, ctrlError, cameraError, cameraOn, cameraPath, clearCameraError, focusRequest,
-    close, closeAll, openStream, openAudioStream, startCamera, stopCamera, toggleCamera, setCameraSound,
+    close, reopen, openStream, openAudioStream, startCamera, stopCamera, toggleCamera, setCameraSound,
   }), [boxes, ctrlConnected, ctrlError, cameraError, cameraOn, cameraPath, clearCameraError, focusRequest,
-    close, closeAll, openStream, openAudioStream, startCamera, stopCamera, toggleCamera, setCameraSound])
+    close, reopen, openStream, openAudioStream, startCamera, stopCamera, toggleCamera, setCameraSound])
 }

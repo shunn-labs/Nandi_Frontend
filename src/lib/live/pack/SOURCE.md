@@ -139,6 +139,46 @@ Version history:
   `agent`, `start`, `stop`, and `small`, the words that may stand around them: anything else makes the line an
   ordinary one), `idle_s` (180: it ends after this long without a sentence for the PC) and `hang_ms` (500: the pause
   that ends a sentence in the mode). `clips.pc_on` and `clips.pc_off`. An older pack has no such mode.
+- **22** (2026-12-29): his words about the cards on the screen (spec L-025). `screen`: four word lists (`act` 185,
+  `carry` 46, `number` 104, `named` 27 words, English, Hindi and Hinglish) and `max_words` (16). A line with such a word
+  goes to the brain's client control first, through the voice door, with `screen` and `only`: "close the second card",
+  "screen saaf karo", "make it bigger" are done there at once, by rules, and the line is finished with a soft sound (or one
+  sentence when it could not be done). Nothing in the pack decides that: the lists only say which lines are worth asking
+  about, and "none" comes back in a few milliseconds. A free sentence ("the picture can go now") is read by a small model
+  of the brain beside the judge; when the judge is done and the brain has an act for exactly these words (`screen: true` in
+  the judge's answer), the line goes to the door once more (`judged`) instead of becoming a task. In the PC agent mode only
+  a `named` word counts, because "close this window" is about the PC there. An older pack has no `screen`, and a brain that
+  does not offer "screen" is never asked: both as before.
+- **23** (2026-12-29): a dictated plan's title and points are written in English, whatever language he spoke
+  (`brain.tidy_system`; spec L-026).
+- **24** (2026-12-30): hearing him from farther away (spec L-028).
+  - `audio.level` (`target_db` -26, `max_gain_db` 30, `start_db` -38): the automatic volume (`level.js`), before the speech
+    gate. `models.stt_languages` (`hi`, `en`, `bn`; the first is the main one): the transcriber no longer guesses among all
+    languages, and gives each word's certainty.
+  - `timing.join_wait_s` (1.6) with `unfinished_last` and `unfinished_open` (word lists): a line that ends in the middle of a
+    thought ("and", "then", "और", "फिर", a dash …) waits that long for the rest before it is judged; both halves are then one line.
+  - `voice_id.unsure_min` (0.3) and `unsure_conf` (0.7): a line too short to know the voice, or just under the voice check's
+    limit, is no longer dropped when it has her name or a conversation is open. `harmless` in both verdict schemas (with a
+    rule in both brain prompts): such a line may switch the lights, change what a screen shows, put her to sleep. For the
+    rest she asks once: `clips.closer` ("Say that once more, a bit closer?"), at most every `timing.closer_every_s` (20) s
+    unless he said her name.
+  - `thresholds.heard_min` (-1.1): a line whose words the transcriber was this unsure of counts as misheard; the same rule.
+  An older pack has none of these fields: everything as before.
+- **25** (2026-12-30): several things in one line, and sleep without asking (spec L-029); whose voice a short line was (spec L-030).
+  - Both brain verdict schemas: `parts` (how many commands the line gives, written before the first one), `more` (up to three
+    further commands or questions, each with its own `after`, `risk`, `harmless`, `action`, `covers` and `effort`) and `then` (what
+    the line asks of Nandi itself: `pc_on`, `pc_off`, on a device that can sleep also `sleep`). New kinds `pc_on` and `pc_off`. `more`
+    has one flat shape on purpose: a choice between two shapes made every answer a quarter of a second slower. `then_sleep` stays
+    only in the test build's schema (`sleep.verdict_schema`).
+  - `brain.system`: section 9 for these fields, "decide `to` first", "a line that makes no sense is unclear", and commands in the
+    first person ("my room"). `sleep.brain_addendum` (new) is the sleep part of `sleep.brain_system`; `sleep.addendum` is the test
+    build's. `judge.max_tokens` 600.
+  - `clips.sleep`: short goodbyes, none of them a question. `clips.sleep_ask`, `timing.sleep_confirm_s` and
+    `thresholds.sleep_answer_max_words` are read by no web engine any more; ports that still ask keep them.
+  - `timing.idle_sleep_min` (5; 0 = never) and `timing.sleep_wait_s` (8.0): by itself after quiet minutes; how long "…, then sleep"
+    waits for the results. `words.sleep_phrases` and `brain.pc_mode.small` got more of what he says.
+  - `voice_id.short_his` (0.5) and `short_not` (0.12): the voice check's number for a line too short to be sure of it.
+  An older pack has none of these fields: one command per line, no sleep by itself.
 
 `src/lib/live/test/rule-cases.json` is the reference repo's rule cases (`spec/cases/rule-cases.json`);
 `rules.test.js` runs every one.

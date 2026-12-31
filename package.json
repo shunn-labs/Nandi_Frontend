@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test src/lib/*.test.js src/lib/live/*.test.js src/lib/live/web/*.test.js"
+    "test": "node --test src/lib/*.test.js src/lib/stage/*.test.js src/lib/live/*.test.js src/lib/live/web/*.test.js",
+    "types": "tsc --noEmit",
+    "layout-cases": "node scripts/layout-cases.mjs",
+    "cards": "node scripts/cards/run.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.19.0",
@@ -22,6 +25,7 @@
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.0",
     "playwright-core": "1.65.2",
+    "typescript": "5.9.3",
     "vite": "^5.4.0"
   }
 }

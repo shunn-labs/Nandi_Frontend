@@ -162,7 +162,7 @@ test('not for the PC: no sound, no words, no task on the screen; it can still be
   assert.equal(m.tl.tasks.length, 0)
   assert.equal(m.c.bus.history.filter(e => e.kind === 'task').length, 0)
   assert.equal(last(lines(m.c)).to, 'person')
-  assert.equal(m.c.lastIgnored.text, 'mummy is coming tomorrow')
+  assert.equal(m.c.skipped.last(60).rec.text, 'mummy is coming tomorrow')
 }))
 
 test('a refused card has its own sound; a question is answered at once in the brain\'s words', () => runTest(async (s) => {
@@ -244,4 +244,22 @@ test('sleep ends it without a word of its own', () => runTest(async (s) => {
   assert.equal(m.c.pcOn, false)
   assert.deepEqual(last(m.modes()), [false, 'sleep'])
   assert.deepEqual(m.voice.clips, [])
+}))
+
+test('the screen follows each sentence (spec L-027): the short line first, no sound for it, then its end', () => runTest(async (s) => {
+  const m = await make(s)
+  const steps = []
+  m.c.bus.subscribe((e) => { if (e.kind === 'pc_line') steps.push([e.id, e.state, e.line]) })
+  const t = await m.hear('can you please open the YouTube website in my Brave browser')
+  m.tl.onPc(t, 'doing', 'Open YouTube in Brave')
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.sounds, [])
+  assert.equal(last(lines(m.c)).what, 'pc agent on', 'whom it was for is decided only at its end')
+  m.end(t, 'done')
+  await s.advanceUntilIdle()
+  const talk = await m.hear('mummy is coming')
+  m.end(talk, 'ignored')
+  await s.advanceUntilIdle()
+  assert.deepEqual(steps, [[t.id, 'doing', 'Open YouTube in Brave'], [t.id, 'done', ''], [talk.id, 'ignored', '']], 'and nothing of what was not for the PC')
+  assert.deepEqual(m.sounds, ['ok'])
 }))

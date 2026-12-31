@@ -7,7 +7,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 
-const STUB = 'export const AUDIO_BASE = "https://voice.example"'
+const STUB = 'export const AUDIO_BASE = "https://voice.example"; export const API_BASE = "https://brain.example"'
 register(`data:text/javascript,${encodeURIComponent(`
   export async function resolve(specifier, context, next) {
     if (specifier === './endpoints.js') return { url: 'stub:endpoints', shortCircuit: true }

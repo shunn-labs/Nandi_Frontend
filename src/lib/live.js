@@ -66,26 +66,30 @@ export function initialLive() {
     control: false,       // this page drives Live: its mic, its sign-in and its brain are the ones used
     listening: false,     // Live's microphone is on
     asleep: false,        // Live is on but asleep: only the wake word listens, nothing is sent
+    call: '',             // he is on a call on this device: '' | ringing | on (Live is quiet, spec L-034)
     wakes: {},            // wakes since Live was switched on, by why: { word, tap, shortcut, … }
     lastWake: '',         // why it last woke
     speed: null,          // {start, brain, speak, n}: medians (ms) of the last commands' timing marks
     lastHeard: '',        // the last line meant for Nandi
+    lastEcho: '',         // the id of the last line that was Nandi's own voice (its words were on the screen while heard)
     link: 'none',         // Live ↔ Nandi's brain: none | ok | down | refused
     linkWhy: '',
     pcMode: false,        // the PC agent mode: his sentences go to the brain's PC buttons (spec L-024)
+    pcLine: null,         // {id, state, line}: his last sentence in that mode, and what it came to (spec L-027)
     door: false,          // he can answer cards by voice: the brain's voice door, with voice ID (spec L-013)
     mode: 'idle',         // Live's own mode: idle | talking | dictation | busy
     speaking: false,      // Nandi is talking through Live
     partial: '',          // what is being heard right now
     said: '',             // the last thing Nandi said
     lines: [],            // [{id, text, to, what}], oldest first
-    tasks: [],            // [{id, text, words, status, step, answer, shown, error, told}], newest first
+    tasks: [],            // [{id, text, words, status, step, answer, shown, error, screen, told}], newest first
     notice: '',
     error: '',
   }
 }
 
-export const TASK_FIELDS = ['id', 'text', 'words', 'status', 'step', 'answer', 'shown', 'error']
+/** screen (spec L-025): ok | no once the brain did it as a command about the cards on his screen; '' = an ordinary task. */
+export const TASK_FIELDS = ['id', 'text', 'words', 'status', 'step', 'answer', 'shown', 'error', 'screen']
 
 function taskOf(t) {
   const out = {}
@@ -110,7 +114,8 @@ export function liveReduce(s, msg) {
   switch (msg.type) {
     case 'hello_ok':
       return {
-        ...s, control: !!msg.control, listening: !!msg.listening, asleep: !!msg.listening && !!msg.asleep,
+        ...s, conn: s.on && msg.listening ? 'open' : s.conn,
+        control: !!msg.control, listening: !!msg.listening, asleep: !!msg.listening && !!msg.asleep, call: asText(msg.call),
         link: asText(msg.link) || 'none', door: !!msg.door, pcMode: !!msg.pc_mode, error: '',
         tasks: (Array.isArray(msg.tasks) ? msg.tasks : []).filter(t => t && t.id).map(taskOf).reverse().slice(0, KEEP_TASKS),
       }
@@ -129,12 +134,18 @@ export function liveReduce(s, msg) {
       const wakes = msg.wakes && typeof msg.wakes === 'object' ? { ...msg.wakes } : s.wakes
       return { ...s, asleep, partial: '', wakes, lastWake: asleep ? s.lastWake : asText(msg.reason) }
     }
+    case 'again':                                      // the voice server or the microphone went away: Live tries again by itself
+      return { ...s, conn: 'connecting', listening: false, asleep: false, partial: '', speaking: false, pcMode: false, pcLine: null, call: '' }
+    case 'call':
+      return { ...s, call: asText(msg.state) }
     case 'link':
       return { ...s, link: asText(msg.state) || 'none', linkWhy: asText(msg.why) }
     case 'door':
       return { ...s, door: !!msg.on }
     case 'pc_mode':
-      return { ...s, pcMode: !!msg.on }
+      return { ...s, pcMode: !!msg.on, pcLine: null }
+    case 'pc_line':
+      return { ...s, pcLine: { id: asText(msg.id), state: asText(msg.state), line: asText(msg.line) } }
     case 'state':
       return { ...s, mode: asText(msg.mode) || s.mode, speaking: !!msg.speaking }
     case 'partial':
@@ -142,7 +153,7 @@ export function liveReduce(s, msg) {
     case 'said':
       return msg.how === 'error' ? s : { ...s, said: asText(msg.text) }
     case 'line': {
-      if (msg.to === 'echo') return s.partial ? { ...s, partial: '' } : s      // Nandi's own voice
+      if (msg.to === 'echo') return s.partial ? { ...s, partial: '', lastEcho: asText(msg.id) } : s      // Nandi's own voice
       const line = { id: asText(msg.id), text: asText(msg.text), to: asText(msg.to), what: asText(msg.what) }
       return { ...s, partial: '', lines: [...s.lines.filter(l => l.id !== line.id), line].slice(-KEEP_LINES),
         lastHeard: line.to === 'nandi' ? line.text : s.lastHeard }
@@ -171,11 +182,12 @@ function siteStorage() {
 
 /**
  * Live on Nandi's voice server where it offers it (no keys in this browser), else Live in this page with
- * the owner's keys. Asked again at each first start of a page's Live.
+ * the owner's keys. Asked again at each first start of a page's Live; no answer at all (the network is not
+ * there yet) counts as what it said the last time.
  */
 async function loadBrowserEngine({ brain, onMessage }) {
-  const { serverLiveInfo, serverLiveUrl } = await import('./live/web/serverLive.js')
-  if (await serverLiveInfo({ fresh: true })) {
+  const { serverLiveInfo, serverLiveKnown, serverLiveUrl } = await import('./live/web/serverLive.js')
+  if (await serverLiveInfo({ fresh: true }) || serverLiveKnown()) {
     const [{ RemoteEngine }, b] = await Promise.all([import('./live/web/remoteEngine.js'), import('./live/web/browserDeps.js')])
     return new RemoteEngine({ deps: b.browserDeps(), url: serverLiveUrl(), brain, storage: siteStorage(), onMessage })
   }
@@ -214,7 +226,7 @@ export async function testLiveKeys() {
  *   locks          navigator.locks (a page that follows waits on the lock to see the driver go)
  *
  * Returns { getState, subscribe, onLevel, onAnswer, onDak, start, stop, resume, wake, sleep, cancelAll, pcModeOff, needsYou, offer,
- * echoCheck, dispose }.
+ * callState, echoCheck, dispose }.
  */
 export function createLiveClient({
   brain = null, createEngine = loadBrowserEngine, audioAllowed = browserAudioAllowed, channel = browserChannel,
@@ -228,6 +240,7 @@ export function createLiveClient({
   let chan = null
   let watch = null              // a follower's wait for the lock (the driver gone)
   let starting = false
+  let inCall = ''               // a call on this device (spec L-034): '' | ringing | on; kept for a Live started in the middle of it
   let gen = 0                   // dispose() makes earlier starts moot
   const subs = new Set()
   const levelSubs = new Set()
@@ -287,6 +300,9 @@ export function createLiveClient({
   }
   function endPcMode() {
     if (engine && typeof engine.pcModeOff === 'function') engine.pcModeOff()
+  }
+  function tellCall() {
+    if (engine && typeof engine.callState === 'function') Promise.resolve(engine.callState(inCall)).catch(() => {})
   }
   function fromPage(m) {
     if (!m || typeof m !== 'object') return
@@ -390,7 +406,8 @@ export function createLiveClient({
     return enginePromise
   }
 
-  async function begin() {
+  /** keep: Live was on here before: a voice server that cannot be reached yet is waited for. */
+  async function begin(keep = false) {
     const g = gen
     starting = true
     wakeOnDrive = ''
@@ -402,7 +419,7 @@ export function createLiveClient({
         if (g === gen) starting = false
         return
       }
-      r = await e.start()
+      r = await e.start({ keep })
     } catch (e) {
       r = { error: `Live couldn't start: ${errText(e)}` }
     }
@@ -415,7 +432,8 @@ export function createLiveClient({
       }
       role = 'driver'
       openChannel()
-      if (state.conn !== 'open') set({ ...state, conn: 'open' })
+      if (state.conn !== 'open' && !r.waiting) set({ ...state, conn: 'open' })
+      if (inCall) tellCall()
       if (wakeOnDrive) {
         const reason = wakeOnDrive
         wakeOnDrive = ''
@@ -489,7 +507,7 @@ export function createLiveClient({
       let ok = false
       try { ok = !!(await audioAllowed()) } catch { ok = false }
       if (g !== gen || !state.on || state.conn !== 'connecting' || starting) return
-      if (ok) begin()
+      if (ok) begin(true)
       else set({ ...state, tap: true })
     },
     /**
@@ -524,6 +542,16 @@ export function createLiveClient({
       const c = cardOf(card)
       if (role === 'follower') post({ t: 'needs_you', title: t, open: !!isOpen, ...(c ? { card: c } : {}) })
       else if (engine) tellCard(t, !!isOpen, c)
+    },
+    /**
+     * A call on this device (spec L-034): 'ringing' | 'on' | '' (over). The page that drives Live here is told by the
+     * brain itself, as every page is, so nothing goes over the channel.
+     */
+    callState(next) {
+      const c = next === 'ringing' || next === 'on' ? next : ''
+      if (c === inCall) return
+      inCall = c
+      if (role === 'driver') tellCall()
     },
     /**
      * Settings › Check echo, on the page that drives Live (a page that follows asks it; the result

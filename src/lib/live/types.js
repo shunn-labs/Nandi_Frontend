@@ -3,7 +3,6 @@
 //
 //    HeardLine     one committed sentence from the transcriber
 //    Verdict       the judge's answer for one line (who for, what kind, reply)
-//    Tidy          a dictated plan, tidied
 //    JudgeContext  what the judge is told about one line; render() must give
 //                  the Python text exactly (rule-cases.json "context")
 //
@@ -109,12 +108,24 @@ export class HeardLine {
     this.ended = ended
     this.sttMs = sttMs
     this.audio = audio
+    // how it was heard (spec L-028); null = not measured (no levelling, no word times, an older pack)
+    /** The same sound as the device sent it, before the automatic volume (kept only where recordings are kept). */
+    this.raw = null
+    /** Loudness of the loud part as the mic gave it (dBFS), and what the automatic volume added (dB). */
+    this.db = null
+    this.gainDb = null
+    /** How sure the transcriber was: the mean over the words of ln(probability); 0 = certain. And its doubtful words. */
+    this.sure = null
+    this.unclear = null
+    /** How many cut pieces it was put together from (joiner.js). */
+    this.pieces = 1
   }
 }
 
 /** The judge's answer for one line: who it was for, what kind, the reply. */
 export class Verdict {
-  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false, risk = '', action = null, effort = '', covers = '') {
+  constructor(to, kind, confidence, say, command, lang, ms = 0, tokens = {}, thenSleep = false, risk = '', action = null, effort = '', covers = '',
+    harmless = false, more = []) {
     this.to = to
     this.kind = kind
     this.confidence = confidence
@@ -123,8 +134,14 @@ export class Verdict {
     this.lang = lang
     this.ms = ms
     this.tokens = tokens
-    /** A device that can sleep: the same line gives a command AND tells Nandi to sleep afterwards. */
-    this.thenSleep = thenSleep
+    /**
+     * v25 (spec L-029): what the same line asks for besides, in his order: further commands { do: 'command', after,
+     * ask, command, risk, harmless, action, effort, covers } (each its own task; `after`: only once the one before it
+     * is done; `ask`: he wants to hear the answer), then Nandi's own states { do: 'sleep' | 'pc_on' | 'pc_off' }
+     * unless the line's kind says that already. `thenSleep` is how an older pack, and the test build's, says "… and
+     * then sleep".
+     */
+    this.more = (more.length || !thenSleep ? more : [{ do: 'sleep' }]).filter(x => x.do !== kind)
     /** v4, brain mode: "low" (lights, a question) goes at once; "high" or missing is held. */
     this.risk = risk
     /**
@@ -145,6 +162,16 @@ export class Verdict {
      * the brain only on "all" or ''.
      */
     this.covers = covers
+    /**
+     * v24, brain mode (spec L-028): the whole command is harmless (lights, volume and play / pause, Nandi's own screen, a
+     * camera's view), so it is done even when it is not sure that this is his voice. Missing (an older pack) = false.
+     */
+    this.harmless = harmless
+    /**
+     * spec L-025: the brain, which runs the judge for us, says that his words are about the cards on his screen and that
+     * it knows what to do with them. Not from the judge's JSON: web/judge.js sets it from the answer around it.
+     */
+    this.screen = false
   }
 
   /** The judge's JSON (agent: judge.py), or null when it isn't a JSON object. */
@@ -155,8 +182,40 @@ export class Verdict {
     const c = d.confidence
     const primitive = c !== undefined && (c === null || typeof c !== 'object')
     return new Verdict(s('to', 'unclear'), s('kind', 'none'), primitive ? num(d, 'confidence') : 0,
-      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep), s('risk', ''), action(d.action), effort(d.effort), covers(d.covers))
+      s('say', ''), s('command', ''), s('lang', 'en'), ms, tokens, flag(d.then_sleep), s('risk', ''), action(d.action), effort(d.effort), covers(d.covers),
+      flag(d.harmless), more(d.more, d.then))
   }
+
+  /** Does the line also ask for this state of Nandi's own: 'sleep', 'pc_on' or 'pc_off'? */
+  wants(state) {
+    return this.more.some(x => x.do === state)
+  }
+
+  /** The further commands of the line (without its first one). */
+  get commands() {
+    return this.more.filter(x => x.do === 'command')
+  }
+}
+
+/** Further commands one line may hold (spec L-029); more than that is one big task for the brain. */
+export const MORE_MAX = 3
+const STATES = new Set(['sleep', 'pc_on', 'pc_off'])
+
+/**
+ * The judge's `more` (at most MORE_MAX further commands, in his order; a "question" is one whose answer he wants to hear)
+ * and its `then` (Nandi's own states, each once). What is not one of these is left out.
+ */
+function more(list, then) {
+  const out = []
+  for (const m of Array.isArray(list) ? list : []) {
+    if (m == null || typeof m !== 'object' || Array.isArray(m) || out.length >= MORE_MAX) continue
+    const command = pyStrip(asText(m.command))
+    if (command === '' || !['command', 'question'].includes(m.do)) continue
+    out.push({ do: 'command', after: flag(m.after), ask: m.do === 'question', command, risk: asText(m.risk), harmless: flag(m.harmless),
+      action: action(m.action), effort: effort(m.effort), covers: covers(m.covers) })
+  }
+  for (const x of new Set(Array.isArray(then) ? then : [])) if (STATES.has(x)) out.push({ do: x })
+  return out
 }
 
 /** The pack's effort levels (spec L-021); anything else, or nothing, is '' (auto). */
@@ -199,25 +258,10 @@ function flag(v) {
   return typeof v === 'string' && v.toLowerCase() === 'true'
 }
 
-/** A dictated plan, tidied: what is saved and what Nandi reads back. */
-export class Tidy {
-  constructor(title, points, say) {
-    this.title = title
-    this.points = points
-    this.say = say
-  }
-
-  static parse(text) {
-    const d = jsonObj(text)
-    if (!d) return null
-    return new Tidy(str(d, 'title', 'Plan') || 'Plan', arr(d, 'points').map(asText), str(d, 'say'))
-  }
-}
-
 /** What the judge is told about one line (agent: judge.Context). render() must match the Python text exactly. */
 export class JudgeContext {
   constructor({ mode, sinceNandiSpoke = null, nandiLastSaid = '', commandRunning = false, recent = [], line, tasks = null, canSleep = false,
-    ownerName = '', earlier = [], quickActions = '' }) {
+    ownerName = '', earlier = [], quickActions = '', read = '' }) {
     this.mode = mode
     /** Seconds since Nandi last spoke; null = not recently. */
     this.sinceNandiSpoke = sinceNandiSpoke
@@ -238,6 +282,8 @@ export class JudgeContext {
      * out, or a brain without a quick road). In the user context, not the cached system text: the list changes.
      */
     this.quickActions = String(quickActions ?? '')
+    /** spec L-031: the line as the judge reads it, its known mishearings put right (WordsFeed.correct); '' = as it was heard. */
+    this.read = String(read ?? '')
   }
 
   /** Nandi's brain is connected: the judge gets the brain-mode instructions and may answer "status". */
@@ -256,7 +302,7 @@ export class JudgeContext {
       ? `earlier_in_chat (before this conversation, oldest first):\n${this.earlier.map(x => cpTake(x, 200)).join('\n')}\n` : ''
     const quickText = this.quickActions.trim() ? `quick_actions:\n${cpTake(this.quickActions, 6000)}\n` : ''
     return `mode: ${this.mode}\nnandi_last_spoke: ${spoke}\ncommand_running: ${this.commandRunning ? 'yes' : 'no'}\n` +
-      `${nameText}${brainText}${earlierText}${quickText}recent:\n${recentText}\nNEW LINE: "${this.line}"`
+      `${nameText}${brainText}${earlierText}${quickText}recent:\n${recentText}\nNEW LINE: "${this.read || this.line}"`
   }
 }
 
@@ -265,7 +311,7 @@ export class JudgeContext {
 // Each is { model, maxTokens, system, user, schema, effort, thinking }: send it
 // as one Claude Messages call with the system text cached, thinking off, low
 // effort and the schema as the JSON output format, then hand the text back to
-// Verdict.parse / Tidy.parse / parseReportSay.
+// Verdict.parse / parseFound / parseLong / parseReportSay.
 
 function request(pack, system, user, schema, maxTokens) {
   return { model: pack.models.judge, maxTokens, system, user, schema, effort: pack.judge.effort, thinking: pack.judge.thinking }
@@ -273,7 +319,7 @@ function request(pack, system, user, schema, maxTokens) {
 
 /**
  * One line to judge: the brain-mode instructions when the brain is connected; on a device that can
- * sleep, the sleep versions (kind "sleep" and then_sleep) of either (phone: LiveNet ClaudeJudge).
+ * sleep, the sleep versions (with the kind "sleep") of either (phone: LiveNet ClaudeJudge).
  * `line` (v16, spec L-019) is the judged text itself (the joined text when two pieces merged): not part of
  * the Messages call, but a judge that goes through the brain hands it over, so the brain can prepare his
  * memory for these words while Haiku decides.
@@ -286,10 +332,40 @@ export function judgeRequest(pack, ctx) {
   return { ...request(pack, system, ctx.render(), schema, pack.judge.maxTokens), line: ctx.line }
 }
 
-/** A dictated plan to tidy. */
-export function tidyRequest(pack, lines) {
-  const user = pack.judge.tidyUserPrefix + lines.map(x => pack.judge.tidyLinePrefix + x).join('\n')
-  return request(pack, pack.judge.tidySystem, user, pack.judge.tidySchema, pack.judge.tidyMaxTokens)
+/** How long ago, as the finder reads it: "just now", "40 s ago", "12 min ago". */
+function agoText(s) {
+  return s < 10 ? 'just now' : s < 90 ? `${Math.round(s)} s ago` : `${Math.round(s / 60)} min ago`
+}
+
+/**
+ * Which of the lines Nandi left out does he mean (spec L-037)? lines: [{ text, ago (seconds), other (perhaps not his voice) }],
+ * oldest first; words: what he says now. null with a pack that has no such instructions.
+ */
+export function findRequest(pack, lines, words) {
+  const f = pack.judge.find
+  if (f == null) return null
+  const list = lines.map((x, i) => `${i + 1}. [${agoText(x.ago)}${x.other ? ', maybe not his voice' : ''}] "${x.text}"`)
+  return request(pack, f.system, `Lines that were left out:\n${list.join('\n')}\n\nHe says now: "${words}"`, f.schema, f.maxTokens)
+}
+
+/** The finder's answer → the lines' places in the list (0 = the first), each once, in their order; null when it is unreadable. */
+export function parseFound(text, count) {
+  const d = jsonObj(text)
+  if (d == null || !Array.isArray(d.lines)) return null
+  return [...new Set(d.lines.filter(n => Number.isInteger(n) && n >= 1 && n <= count).map(n => n - 1))].sort((a, b) => a - b)
+}
+
+/** What a new piece of something long is (spec L-038). now: 'not begun' | 'telling' | 'asked'; before: the piece before it. */
+export function longRequest(pack, { now, before = '', piece }) {
+  const l = pack.judge.long
+  if (l == null) return null
+  return request(pack, l.system, `now: ${now}\n${before ? `before: "${before}"\n` : ''}new piece: "${piece}"`, l.schema, l.maxTokens)
+}
+
+/** Its answer → { is: announces | task | done | more | drop, ending }, or null when it is unreadable. */
+export function parseLong(text) {
+  const d = jsonObj(text)
+  return d != null && ['announces', 'task', 'done', 'more', 'drop'].includes(d.is) ? { is: d.is, ending: asText(d.ending) } : null
 }
 
 /**

@@ -31,6 +31,8 @@
 //  components/WorkStack.jsx draws the cards.
 // ═══════════════════════════════════════════════════════════
 
+import { roman } from './roman.js'
+
 // How long a finished card stays on the screen (the owner's parameters: about ten seconds, longer
 // after a failure so the reason can be read). The Nandi box has its own time (lib/talkBox.js).
 export const FOLD_OK_MS = 10000         // a card that went well folds this long after it ended
@@ -38,6 +40,7 @@ export const FOLD_FAILED_MS = 15000     // one that failed or was cut short stay
 export const LEAVE_MS = 450             // its fold animation (WorkStack.css .wcard--leaving)
 export const MAX_SHOWN = 3              // full cards at once; older running ones become pills
 export const KEEP_DONE = 300            // finished cards kept (the console's Transcript shows their steps)
+const QUIET_MAX = 20
 const TITLE_MAX = 120
 const CALL_MAX = 200                    // a step's call and result lines (the brain clips them at 160)
 
@@ -53,6 +56,7 @@ export function initialWork() {
   return {
     known: false,         // this brain sends task cards (a `work` frame, or `work` in ui_snapshot)
     cards: {},            // request_id → card
+    quiet: [],            // the commands that did something with the cards on the stage (quieten), the last few
   }
 }
 
@@ -74,7 +78,7 @@ function stepOf(s) {
   }
 }
 
-function cardOf(f, prev, now) {
+function cardOf(f, prev, now, quiet) {
   const state = TASK_STATES.has(f.state) ? f.state : 'running'
   const steps = (Array.isArray(f.steps) ? f.steps : []).map(stepOf).filter(s => s.id)
   const endedAt = num(f.ended_at)
@@ -83,7 +87,9 @@ function cardOf(f, prev, now) {
     seq: num(f.seq) ?? 0,
     state,
     status: state === 'done' ? (asText(f.status) || 'error') : '',
-    title: asText(f.title).slice(0, TITLE_MAX) || 'Working',
+    title: roman(asText(f.title).slice(0, TITLE_MAX)) || 'Working',
+    // What he said himself, when the title is Live's English for it.
+    words: roman(asText(f.words).slice(0, TITLE_MAX)),
     source: SOURCES.has(f.source) ? f.source : 'chat',
     device: asText(f.device),
     startedAt: num(f.started_at) ?? now,
@@ -102,6 +108,10 @@ function cardOf(f, prev, now) {
     // The Nandi box showed it finished and took it along when it folded (foldWithBox): it is not
     // shown again on its own, even within its fold time.
     boxed: !!(prev && prev.boxed) && state === 'done',
+    // Put out of sight while it ran (tuckAway): no later step brings the card back.
+    tucked: !!(prev && prev.tucked),
+    // It did something with the cards on the stage (quieten): shown only when it does more than that.
+    quiet: !!quiet,
     // By this screen's clock (the brain's started_at is its own clock): when this screen first saw
     // the card, and when it last changed. The Nandi box follows changedAt (lib/talkBox.js).
     seenAt: prev && prev.seenAt ? prev.seenAt : now,
@@ -117,7 +127,7 @@ function upsert(state, f, now) {
   const seq = num(f.seq) ?? 0
   if (prev && seq < prev.seq) return state                        // an older frame, late
   if (prev && prev.state === 'done' && f.state !== 'done') return state
-  const card = cardOf(f, prev, now)
+  const card = cardOf(f, prev, now, state.quiet.includes(id))
   if (prev && prev.asked && (card.stopping || card.steps.some(s => s.stopping) || card.state === 'done')) {
     card.asked = null                                             // the brain took the Stop over
   }
@@ -190,6 +200,7 @@ export function foldMs(card) {
 
 /** running | leaving (its fold animation) | gone (in the console only). */
 export function cardPhase(card, now) {
+  if (card.tucked || (card.quiet && onlyCards(card))) return 'gone'
   if (card.state !== 'done') return 'running'
   if (card.boxed) return 'gone'
   const left = card.doneAt + foldMs(card) - now
@@ -212,7 +223,7 @@ export function shownCards(state, now = Date.now()) {
 export function nextChangeAt(state, now = Date.now()) {
   let next = 0
   for (const c of Object.values(state.cards)) {
-    if (c.state !== 'done' || c.boxed) continue
+    if (c.state !== 'done' || cardPhase(c, now) === 'gone') continue
     for (const t of [c.doneAt + foldMs(c), c.doneAt + foldMs(c) + LEAVE_MS]) {
       if (t > now && (!next || t < next)) next = t
     }
@@ -235,6 +246,35 @@ export function foldWithBox(state, at) {
     if (take) changed = true
   }
   return changed ? { ...state, cards } : state
+}
+
+/**
+ * "Clear the screen", or one task card closed (`ids`): out of sight. A finished card leaves as it does with
+ * the box; a running one is tucked away: the work goes on, and the core and the Activity tab still say so.
+ */
+export function tuckAway(state, at, ids = null) {
+  let changed = false
+  const cards = {}
+  for (const [id, c] of Object.entries(state.cards)) {
+    const take = (!ids || ids.includes(id)) && cardPhase(c, at) !== 'gone'
+    cards[id] = !take ? c : c.state === 'done' ? { ...c, boxed: true } : { ...c, tucked: true }
+    if (take) changed = true
+  }
+  return changed ? { ...state, cards } : state
+}
+
+const isCardStep = (s) => s.domain === 'screen' || (s.domain === 'files' && s.call.startsWith('hide'))
+/** Every step of it so far was about the cards on the stage: closed one, locked one, made one large. */
+export const onlyCards = (card) => (card.steps || []).every(isCardStep)
+
+/**
+ * The command `id` did something with the cards on the stage. That is seen there: it gets no task card, unless
+ * it does more than that. (The act comes before the task's own frame, so the id is kept.)
+ */
+export function quieten(state, id) {
+  if (!id || state.quiet.includes(id)) return state
+  const card = state.cards[id]
+  return { ...state, quiet: [...state.quiet, id].slice(-QUIET_MAX), cards: card ? { ...state.cards, [id]: { ...card, quiet: true } } : state.cards }
 }
 
 /** The finished cards, newest first: the console's Activity tab. */

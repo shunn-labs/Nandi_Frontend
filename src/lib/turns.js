@@ -5,8 +5,8 @@
 //  from lib/work.js, with each tool call, ✓ / ✗ and one line of what came back)
 //  and what she said back. The pieces arrive separately and are joined by the
 //  brain's request id, which all of them carry:
-//    chat    the 'user' message and the 'ai' reply after it ({requestId} while it
-//            thinks, then id answer-<requestId>; cards may sit between the two)
+//    chat    the 'user' message ({requestId}) and the 'ai' reply after it ({requestId}
+//            while it thinks, then id answer-<requestId>; cards may sit between the two)
 //    Live    task.id (lib/live.js): his words (task.words) and her answer; the
 //            line Live heard and the line she said (lib/liveLog.js) are matched
 //            to them by their text, and give the turn its time
@@ -18,6 +18,8 @@
 //  (lib/conversationApi.js `steps` → lib/work.js cardFromSteps).
 //  Anything that belongs to no request — a notification, room talk Live ignored,
 //  a quick line of hers with no command open — is a turn of its own.
+//  A command about the cards on the screen (`you.cards`, or a Live line's
+//  `what: 'screen'`; spec L-025) is in the Transcript, and never in the box.
 //
 //  Plain logic, no browser (tests: turns.test.js). components/Transcript.jsx
 //  draws the turns newest first; components/TalkWindow.jsx the recent ones,
@@ -56,7 +58,7 @@ function newTurn(id, ts) {
   return {
     id, ts,
     source: '',        // live | voice | chat | scheduled (lib/work.js sourceLabel)
-    you: null,         // his line: a 'user' message, or {text, live: true, ts} from Live
+    you: null,         // his line: a 'user' message, or {text, live: true, ts} from Live; `cards`: about the cards
     command: '',       // what Live took from his words and sent to the brain, when it differs from them
     nandi: null,       // her line: an 'ai' message, or {text, live: true, ts} from Live
     lines: [],         // what Live said while the command was with the brain ("On it…"), {text, ts}
@@ -94,8 +96,11 @@ export function buildTurns({ messages = [], liveLines = [], cards = [], liveTask
     if (!m || m.role !== 'user') continue
     let j = i + 1
     while (j < messages.length && messages[j] && messages[j].role !== 'ai' && messages[j].role !== 'user') j++
-    const ai = j < messages.length && messages[j] && messages[j].role === 'ai' ? messages[j] : null
-    const rid = ai ? requestOf(ai) : ''
+    const next = j < messages.length && messages[j] && messages[j].role === 'ai' ? messages[j] : null
+    // A command about the cards may have no reply at all: then the next one is another command's.
+    const own = asText(m.requestId)
+    const ai = next && (!own || !requestOf(next) || requestOf(next) === own) ? next : null
+    const rid = own || (ai ? requestOf(ai) : '')
     const ts = Number(m.ts) || now
     let t
     if (rid) t = turnFor(rid, ts)
@@ -139,7 +144,9 @@ export function buildTurns({ messages = [], liveLines = [], cards = [], liveTask
     const t = turnFor(task.id)
     const words = asText(task.words).trim() || asText(task.text).trim()
     // His own words, rather than the command the brain kept (an earlier visit's line).
-    if (words && (!t.you || t.you.history)) t.you = { role: 'user', text: words, live: true, ts: (t.you && t.you.ts) || 0 }
+    if (words && (!t.you || t.you.history)) {
+      t.you = { role: 'user', text: words, live: true, ts: (t.you && t.you.ts) || 0, ...(task.screen ? { cards: true } : {}) }
+    }
     t.liveAt = liveTaskTime(task.id)
     // The command Live pulled out of his words (its judge): shown under them when it says something else.
     const command = asText(task.text).trim()
@@ -177,6 +184,7 @@ export function buildTurns({ messages = [], liveLines = [], cards = [], liveTask
     if (!l) continue
     if (l.who === 'you' && l.to === 'merged') continue          // its words are in the next line, joined (spec L-015)
     const ts = Number(l.ts) || now
+    if (l.what === 'long') { single(l, asText(l.id) || `live:${ts}`, ts); continue }      // a piece of something long (spec L-038)
     const key = norm(l.text)
     let hit = null
     if (l.who === 'you' && l.to === 'nandi') {
@@ -207,14 +215,21 @@ export function buildTurns({ messages = [], liveLines = [], cards = [], liveTask
 }
 
 /**
- * The turns the Nandi box shows, newest first (as buildTurns gives them): those since the box came
- * up (`since`), and any still moving. Of the lines that stand alone, only Live's own conversation —
- * what she said, what it heard for her — belongs in the box; notifications and room talk have
- * their own places.
+ * The turns the Nandi box shows, newest first (as buildTurns gives them): those that began, or were
+ * answered, since the box came up (`since`), and any still moving. Of the lines that stand alone, only
+ * Live's own conversation — what she said, what it heard for her — belongs in the box; notifications
+ * and room talk have their own places. Something long (spec L-038) is here as one command, once it is
+ * started, not piece by piece. What was about the cards is seen on the stage, not here; a
+ * line that may be (`held`) waits until the brain has said so.
  */
 export function boxTurns(turns, since) {
   return turns.filter(t => {
-    if (t.single) return t.ts >= since && t.single.role === 'live' && (t.single.who === 'nandi' || t.single.to === 'nandi')
-    return t.ts >= since || t.pending || (t.card && t.card.state === 'running')
+    const { single, you, card } = t
+    if (single) {
+      return t.ts >= since && single.role === 'live' && single.what !== 'screen' && single.what !== 'long'
+        && (single.who === 'nandi' || single.to === 'nandi')
+    }
+    if (you && (you.cards || (you.held && t.pending && !card))) return false
+    return t.ts >= since || t.pending || (card && card.state === 'running') || (!!t.nandi && t.nandi.ts >= since)
   })
 }

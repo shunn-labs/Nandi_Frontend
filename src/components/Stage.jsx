@@ -1,24 +1,19 @@
 import React, {
   forwardRef, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
 } from 'react'
-import { HEAD, fitOf, fitRect, layoutTiles, tileSpec } from '../lib/tiling.js'
+import Fit, { FitContext } from './Fit.jsx'
+import { HEAD, LARGE, arrange, lettersIn } from '../lib/stage/layout.ts'
+import { cardsFor, tileOf, withNeed } from '../lib/stage/looks.ts'
+import { isSmall, ruleOf } from '../lib/stage/rules.ts'
 
-const GAP = 10
-const LEAVE_MS = 180          // the fade-out before a closed window is removed
 const DRAG_PX = 4             // a press that moves less than this is a click
-const MIN_W = 200
+const MIN_W = 200             // the smallest a card can be made by hand
 const MIN_H = HEAD + 90
 const KEEP_VISIBLE = 80       // px of a dragged window that must stay on the stage
-const TICK_MS = 500           // how often windows that close by themselves are checked
-const GRACE_MS = 10000        // a window you stop holding stays at least this long
-const TRAY_H = 44             // the row of minimised windows at the bottom right
-
-// Dev only: shorten every auto-close time (localStorage nandi_autoclose_scale,
-// e.g. 0.05), so the behaviour can be tested without waiting minutes.
-function closeScale() {
-  if (!import.meta.env.DEV) return 1
-  try { return Number(localStorage.getItem('nandi_autoclose_scale')) || 1 } catch { return 1 }
-}
+const TRAY_H = 44             // the row of small cards at the bottom right
+const TOUCHED_MS = 3000       // a card he touched this lately keeps its place, as far as possible
+// Narrower than this, a window's title bar keeps only its number and buttons (no room for a name).
+const SLIM_W = 240
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 
@@ -32,73 +27,71 @@ const ICON = {
   unmax: 'M8 8h11v11H8zM5 15V5h10',
   full: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   unfull: 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
+  lock: 'M8 11V8a4 4 0 0 1 8 0v3M6 11h12v9H6z',
+  unlock: 'M8 11V8a4 4 0 0 1 7.6-1.7M6 11h12v9H6z',
 }
 
+/** The number he can say ("close card 2"), while two or more cards have one; else a dot. */
+const Mark = ({ n }) => (n ? <b className="win__n" title={`Say “card ${n}”`}>{n}</b> : <i className="win__dot" />)
+
 const winSelector = (id) => `[data-win="${CSS.escape(id)}"]`
+// An item the desk has not seen yet (this render only).
+const FRESH = { n: 0, state: 'open', locked: false }
+/** A question that still waits is never closed: it is put aside as a chip. */
+const waits = (item) => ruleOf(item.rule).waits && item.waiting
 
 /**
- * The stage: everything Nandi shows, as pop-up windows that share the space.
+ * The stage: everything Nandi shows, as cards that share the space.
  *
- *   auto        windows tile themselves over the stage (lib/tiling.js): each gets a place, and
- *               takes what it needs of it: a picture or video its own shape (no black bars), a
- *               card its content's height (measured here), a document the whole place
- *   manual      drag a title bar to move a window, its corner to resize it; it then stays where
- *               you put it, floating, while the others keep tiling. Auto-arrange (O) puts every
- *               window back.
- *   minimise    the window waits as a chip at the bottom right; a click brings it back
+ * Where a card stands is the desk's (lib/stage/desk.ts, by the rule book): its number, open or small or
+ * full, locked, what lies on top, when it closes. The stage draws that, and every button here is an act
+ * on the desk, the same one his words and the brain use. What it keeps itself is only how things look:
+ *
+ *   auto        the cards share the whole stage, side by side and one above the other (lib/stage/layout.ts).
+ *               What each is for that is in lib/stage/looks.ts: a picture keeps its shape, a text's letters
+ *               grow with its box (components/Fit.jsx, which also measures it). Nothing moves while he holds
+ *               the mouse button or his finger down.
+ *   by hand     drag a title bar to move a card, its corner to resize it; it then stays where you put
+ *               it, floating, while the others share the stage. Auto-arrange (O) puts every card back.
+ *   small       a pill at the bottom right; a click brings it back. A question waits there as a chip.
  *   maximise    the button or a double-click on the title bar: the whole stage
- *   full screen the button: the browser's own full screen (the whole monitor; Esc leaves).
- *               By voice (windowDo): the whole Nandi window, nothing else of Nandi showing
- *               (a browser allows the monitor only after a click); Esc leaves.
- *   close       ✕ (Esc closes the front window; Esc Esc clears the stage)
+ *   full screen the button: the browser's own full screen (the whole monitor; Esc leaves). By voice:
+ *               the whole Nandi window (a browser gives the monitor only after a click); Esc leaves.
  *
- * Narrow screens get a scrolling list instead (no dragging).
+ * Narrow screens get a scrolling list instead (the card in front first; no dragging).
  *
- * Windows that close by themselves (item.closeMs; useStageItems sets it for
- * answers, notifications, snapshots, files, clips, answered prompts and
- * finished jobs — never live views) close through the same fade as ✕, once
- * their time is up. A window you are holding stays: hovered, with focus
- * inside, moved or resized by hand, maximised, minimised or full screen; when
- * you let go it gets at least GRACE_MS more. With item.closeAfterSpeech the
- * count starts only once Nandi has stopped speaking (`speaking`).
+ * Why it does not blink: windows are memoised on their item (useStageItems keeps an unchanged item the
+ * same object), keyed by id and rendered in the order they first appeared, never re-sorted, because
+ * moving a DOM node reloads an iframe (a PDF) and restarts media. Front-to-back is z-index only. The
+ * entrance is a CSS animation that runs once, when the node mounts.
  *
- * Why it does not blink: windows are memoised on their item (useStageItems
- * keeps an unchanged item the same object), keyed by id and rendered in the
- * order they first appeared — never re-sorted, because moving a DOM node
- * reloads an iframe (a PDF) and restarts media. Front-to-back is z-index only.
- * The entrance is a CSS animation that runs once, when the node mounts.
- *
- * items           [{ id, kind, aspect, title, source, alert, ... }] (useStageItems)
- * renderContent   item → the window's body (memoised per item)
- * onClose(id), onClear()
- * onArrangedChange(bool)  true while a window is moved/resized by hand or
- *                         maximised (so Auto-arrange is worth offering)
- * speaking        Nandi is talking (answers wait for her to finish)
- * ref             closeTop() → bool, focus(id), autoArrange(),
- *                 close(ids) — fade out and close now,
- *                 expire(ids) — close as soon as they are not held,
- *                 touch(id) — restart a window's time, order() → ids back → front,
- *                 windowDo(ids, 'minimise' | 'maximise' | 'fullscreen' | 'restore') → how many changed,
- *                 leaveFull() → true when it left full screen (Esc)
+ * items           useStageItems; view: the desk's view (hooks/useDesk.js)
+ * renderContent   item → the card's body (memoised per item)
+ * act(acts)       do this with the cards (lib/stage/rules.ts Act); onRaise(id): he touched it
+ * corner          { w, h } the Nandi box takes at the top right, or null
+ * onUnder(yes)    cards stand under it (true), only beside it (false); null: there is no card
+ * onRoom(n, one)  so many cards have room here; one: it is the narrow list
+ * onArrangedChange(bool)  true while a card is moved/resized by hand, by a wish or maximised (so Auto-arrange is
+ *                         worth offering)
+ * ref             held(id) → he has his hand on it: hovered, moved by hand, focus inside, a clip playing
+ *                 autoArrange(), reveal(id): scroll to it (the narrow list)
  */
-const Stage = forwardRef(function Stage({ items, renderContent, onClose, onClear, narrow, onArrangedChange, speaking = false }, ref) {
+const Stage = forwardRef(function Stage({
+  items, view, renderContent, act, onRaise, narrow, corner = null, onUnder, onRoom, onArrangedChange,
+}, ref) {
   const rootRef = useRef(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [manual, setManual] = useState({})          // id → { x, y, w, h, W, H } (px at stage size W×H)
-  const [maxId, setMaxId] = useState(null)
-  const [fullId, setFullId] = useState(null)        // full window (voice): the whole Nandi window
   const [fsId, setFsId] = useState(null)            // the browser's own full screen (the button)
-  const [minimised, setMinimised] = useState([])    // ids, in the order they were minimised
-  const [sizes, setSizes] = useState({})            // id → the height its content needs (content-sized windows)
-  const [zOrder, setZOrder] = useState([])          // back → front
-  const [leaving, setLeaving] = useState(() => new Set())
-  // Auto-close: id → when it closes (ms since epoch), and the windows hovered now.
-  const deadlines = useRef(new Map())
+  const [whole, setWhole] = useState(null)          // the size of the window, while a card fills it
+  const [measured, setMeasured] = useState({})      // id → what its text needs (lib/stage/looks.ts Measured)
+  const [pressed, setPressed] = useState(false)     // the mouse button or his finger is down on a card
   const hovered = useRef(new Set())
-  // Asked to close (a new turn, a newer picture): goes as soon as it is not held.
-  const expired = useRef(new Set())
+  const touched = useRef(new Map())                 // id → when he last touched it
 
-  // ── The order windows first appeared in (render and tiling order) ──
+  const seatOf = (id) => view.seats.get(id) || view.closing.get(id) || FRESH
+
+  // ── The order cards first appeared in (they are drawn, and laid out, in that order) ──
   const orderRef = useRef([])
   const byId = useMemo(() => new Map(items.map(i => [i.id, i])), [items])
   const ordered = useMemo(() => {
@@ -110,10 +103,18 @@ const Stage = forwardRef(function Stage({ items, renderContent, onClose, onClear
   }, [items, byId])
   const idsKey = ordered.map(i => i.id).join('\n')
 
-  // ── Stage size ──
+  const inState = (state) => ordered.find(i => seatOf(i.id).state === state)?.id || null
+  const maxId = inState('max')
+  const fullId = inState('full')
+  const fullwinId = fullId !== fsId ? fullId : null       // full by voice: the whole Nandi window
+  const fullwinRef = useRef(false)
+  fullwinRef.current = !!fullwinId
+
+  // ── Stage size (not while a card fills the window: the others keep their boxes meanwhile) ──
   useLayoutEffect(() => {
     const el = rootRef.current
     const ro = new ResizeObserver(([entry]) => {
+      if (fullwinRef.current) return
       const { width, height } = entry.contentRect
       setSize(s => (Math.abs(s.w - width) < 0.5 && Math.abs(s.h - height) < 0.5 ? s : { w: width, h: height }))
     })
@@ -121,300 +122,204 @@ const Stage = forwardRef(function Stage({ items, renderContent, onClose, onClear
     return () => ro.disconnect()
   }, [])
 
-  // ── The browser's own full screen (Esc there is the browser's) ──
-  useEffect(() => {
-    const onChange = () => {
-      const el = document.fullscreenElement
-      setFsId(el && rootRef.current?.contains(el) ? el.getAttribute('data-win') : null)
-    }
-    document.addEventListener('fullscreenchange', onChange)
-    return () => document.removeEventListener('fullscreenchange', onChange)
-  }, [])
-
-  // ── Windows coming and going ──
-  const prevIds = useRef([])
+  // ── Cards that are gone leave nothing behind ──
   useLayoutEffect(() => {
-    const ids = ordered.map(i => i.id)
-    const now = new Set(ids)
-    const before = new Set(prevIds.current)
-    const added = ids.filter(id => !before.has(id))
-    prevIds.current = ids
-    // New windows pop up in front; a maximised window makes way so they are seen. A full-screen one
-    // stays (only an Allow card breaks in, below).
-    setZOrder(z => {
-      const kept = z.filter(id => now.has(id))
-      return added.length || kept.length !== z.length ? [...kept, ...added] : z
-    })
-    if (added.length) setMaxId(null)
-    else setMaxId(m => (m && !now.has(m) ? null : m))
-    setFullId(f => (f && !now.has(f) ? null : f))
-    setMinimised(m => (m.some(id => !now.has(id)) ? m.filter(id => now.has(id)) : m))
-    setSizes(s => {
-      const gone = Object.keys(s).filter(id => !now.has(id))
-      if (!gone.length) return s
-      const next = { ...s }
-      for (const id of gone) delete next[id]
-      return next
-    })
-    setManual(m => {
-      const gone = Object.keys(m).filter(id => !now.has(id))
-      if (!gone.length) return m
-      const next = { ...m }
-      for (const id of gone) delete next[id]
-      return next
-    })
-    setLeaving(l => {
-      const gone = [...l].filter(id => !now.has(id))
-      if (!gone.length) return l
-      const next = new Set(l)
-      for (const id of gone) next.delete(id)
-      return next
-    })
+    const here = new Set(ordered.map(i => i.id))
+    const keep = (was) => (Object.keys(was).some(id => !here.has(id))
+      ? Object.fromEntries(Object.entries(was).filter(([id]) => here.has(id))) : was)
+    setMeasured(keep)
+    setManual(keep)
+    for (const id of [...hovered.current]) if (!here.has(id)) hovered.current.delete(id)
+    for (const id of [...touched.current.keys()]) if (!here.has(id)) touched.current.delete(id)
   }, [idsKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // An approval that opens comes to the front, un-maximising the stage (and leaving full screen).
-  const alertKey = ordered.filter(i => i.alert).map(i => i.id).join('\n')
-  const prevAlerts = useRef('')
-  useLayoutEffect(() => {
-    const before = new Set(prevAlerts.current.split('\n'))
-    prevAlerts.current = alertKey
-    const fresh = alertKey ? alertKey.split('\n').filter(id => !before.has(id)) : []
-    if (!fresh.length) return
-    setMaxId(null)
-    setFullId(null)
-    if (document.fullscreenElement && rootRef.current?.contains(document.fullscreenElement)) document.exitFullscreen?.().catch(() => {})
-    setMinimised(m => (m.some(id => fresh.includes(id)) ? m.filter(id => !fresh.includes(id)) : m))
-    setZOrder(z => [...z.filter(id => !fresh.includes(id)), ...fresh])
-  }, [alertKey])
-
-  // ── Auto layout (memoised on what changes it) ──
-  // Minimised windows take no place; while there are any, their chips keep the bottom row.
-  const minKey = minimised.join('\n')
-  const specKey = ordered.map(i => `${i.id}|${i.kind}|${i.aspect ? i.aspect.toFixed(3) : ''}`).join('\n')
   const manualKey = Object.keys(manual).sort().join('\n')
-  const layout = useMemo(() => {
-    if (narrow) return null
-    const min = new Set(minimised)
-    const auto = ordered.filter(i => !manual[i.id] && !min.has(i.id)).map(tileSpec)
-    const room = min.size ? { w: size.w, h: Math.max(0, size.h - TRAY_H) } : size
-    return layoutTiles(auto, room, { gap: GAP })
-  }, [narrow, size, specKey, manualKey, minKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const seenRef = useRef(null)                          // the arrangement he sees: the next one starts from it
 
-  const contentH = layout ? Math.max(size.h, layout.contentH) : size.h
+  // ── What he asked for ("the camera larger, to the left"): the layout does it, also with a card he had moved by hand ──
+  const wishKey = ordered.map(i => `${seatOf(i.id).size || ''} ${seatOf(i.id).side || ''}`).join('\n')
+  const wishes = useRef(new Map())
+  useLayoutEffect(() => {
+    const now = new Map(ordered.map(i => [i.id, `${seatOf(i.id).size || ''} ${seatOf(i.id).side || ''}`]))
+    const asked = [...now].filter(([id, wish]) => wish !== ' ' && wish !== wishes.current.get(id)).map(([id]) => id)
+    wishes.current = now
+    if (asked.length) setManual(was => (asked.some(id => was[id]) ? Object.fromEntries(Object.entries(was).filter(([id]) => !asked.includes(id))) : was))
+  }, [idsKey, wishKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    if (!view.arranged) return
+    setManual({})
+    seenRef.current = null
+  }, [view.arranged])
+
+  // ── The layout ──
+  const tiles = useMemo(() => new Map(narrow ? [] : ordered.map((i) => {
+    const { size: large, side } = seatOf(i.id)
+    return [i.id, tileOf(i, measured[i.id], ruleOf(i.rule).weight, { words: i.words, size: large, side })]
+  })), [narrow, ordered, measured, wishKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Small cards take no place; while there are any, their row at the bottom is kept free.
+  const open = ordered.filter(i => !isSmall(seatOf(i.id)))
+  const room = { w: size.w, h: open.length < ordered.length ? Math.max(0, size.h - TRAY_H) : size.h, corner }
+  const besideW = corner ? Math.max(MIN_W, size.w - corner.w - LARGE.gap) : size.w      // what the Nandi box leaves beside it
+  const planRef = useRef({ key: '', plan: null, arranged: view.arranged })     // the one in use
+  const still = pressed || !!fullwinId                  // nothing moves now (or nothing of it shows)
+  const auto = open.filter(i => !manual[i.id]).map(i => tiles.get(i.id)).filter(Boolean)
+  const key = narrow || size.w <= 0 ? '' : JSON.stringify([auto, room, view.arranged])
+  const plan = useMemo(() => {
+    const had = planRef.current
+    if (!key || key === had.key || (still && had.plan)) return key ? had.plan : null
+    // "Arrange": as if they had all just come
+    const was = view.arranged === had.arranged ? seenRef.current : null
+    const since = Date.now() - TOUCHED_MS
+    const now = arrange(auto.map(t => (was && touched.current.get(t.id) > since ? { ...t, held: true } : t)), room, LARGE, was)
+    planRef.current = { key, plan: now, arranged: view.arranged }
+    return now
+  }, [key, still]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A new text is measured, and laid out again by that, before anything of it is painted.
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(() => { seenRef.current = plan })
+    return () => cancelAnimationFrame(frame)
+  }, [plan])
+
+  const under = auto.length ? !!plan?.under : null
+  useLayoutEffect(() => { onUnder?.(under) }, [under, onUnder])
+  useEffect(() => {
+    if (!fullwinId && size.w > 0) onRoom?.(narrow ? Infinity : cardsFor(size.w, size.h), !!narrow)
+  }, [narrow, size, fullwinId, onRoom])
+  useEffect(() => {
+    if (!pressed) return undefined
+    const up = () => setPressed(false)
+    const ends = ['pointerup', 'pointercancel', 'blur']
+    for (const e of ends) window.addEventListener(e, up)
+    return () => { for (const e of ends) window.removeEventListener(e, up) }
+  }, [pressed])
 
   // ── What the windows (memoised) call: one stable object ──
   const live = useRef({})
-  live.current = { size, contentH, zOrder, onClose, ordered, leaving, manual, maxId, fullId, fsId, minimised, speaking }
+  live.current = { size, besideW, view, manual, fsId, narrow, act, onRaise }
   const api = useMemo(() => {
-    const front = (id) => setZOrder(z => (z[z.length - 1] === id ? z : [...z.filter(x => x !== id), id]))
     const el = (id) => rootRef.current?.querySelector(winSelector(id))
-    const exitBrowserFull = (id) => {
-      if (live.current.fsId === id && document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
-    }
-    const a = {
-      bounds: () => ({ w: live.current.size.w, h: live.current.contentH }),
-      focus: front,
+    const seat = (id) => live.current.view.seats.get(id) || FRESH
+    const say = (what, id) => live.current.act([{ do: what, ids: [id] }])
+    return {
+      el, seat, say,
+      bounds: () => ({ w: live.current.besideW, h: live.current.size.h }),
+      raise: (id) => { if (!live.current.narrow) live.current.onRaise(id) },   // in the list it would jump away from the finger
+      touch: (id) => { touched.current.set(id, Date.now()) },
+      hover: (id, on) => { if (on) hovered.current.add(id); else hovered.current.delete(id) },
       toggleMax: (id) => {
-        if (live.current.fullId === id) { setFullId(null); return }
-        setMaxId(m => (m === id ? null : id))
-        front(id)
+        say(seat(id).state === 'open' ? 'max' : 'restore', id)
         rootRef.current?.scrollTo?.({ top: 0 })
       },
-      close: (id) => {
-        deadlines.current.delete(id)
-        expired.current.delete(id)
-        exitBrowserFull(id)
-        setLeaving(l => new Set(l).add(id))
-        setTimeout(() => live.current.onClose(id), LEAVE_MS)
-      },
-      hover: (id, on) => { if (on) hovered.current.add(id); else hovered.current.delete(id) },
-      // Called when a drag or resize starts: the window becomes manual at the
-      // rect it has now, so a re-tile mid-drag cannot move it.
-      beginManual: (id, r) => {
-        const { w: W, h: H } = live.current.size
-        setManual(m => ({ ...m, [id]: { ...r, W, H } }))
-        setMaxId(m => (m === id ? null : m))
-      },
-      commitManual: (id, r) => {
-        const { w: W, h: H } = live.current.size
-        setManual(m => ({ ...m, [id]: { ...r, W, H } }))
-      },
-      // A content-sized window's whole height (title bar, padding and border included).
-      measure: (id, need) => setSizes(s => (Math.abs((s[id] || 0) - need) < 1 ? s : { ...s, [id]: need })),
-      // Minimised: a chip at the bottom right; its sound stops (a hidden video must not play on).
-      minimise: (id) => {
-        el(id)?.querySelectorAll('video, audio').forEach(m => { try { m.pause() } catch { /* not playing */ } })
-        exitBrowserFull(id)
-        setMaxId(m => (m === id ? null : m))
-        setFullId(f => (f === id ? null : f))
-        setMinimised(m => (m.includes(id) ? m : [...m, id]))
-        setZOrder(z => (z[0] === id ? z : [id, ...z.filter(x => x !== id)]))   // "front" is now the next one
-      },
-      unminimise: (id) => {
-        setMinimised(m => (m.includes(id) ? m.filter(x => x !== id) : m))
-        front(id)
-      },
+      toggleLock: (id) => say(seat(id).locked ? 'unlock' : 'lock', id),
       // The button: the browser's own full screen (allowed after a click); again leaves it.
       toggleFull: (id) => {
-        const l = live.current
-        if (l.fsId === id) { document.exitFullscreen?.().catch(() => {}); return }
-        if (l.fullId === id) { setFullId(null); return }
+        if (live.current.fsId === id) { document.exitFullscreen?.().catch(() => {}); return }
+        if (seat(id).state === 'full') { say('restore', id); return }
         const node = el(id)
-        front(id)
-        if (node && typeof node.requestFullscreen === 'function') {
-          node.requestFullscreen().catch(() => { setMaxId(null); setFullId(id) })
-        } else {
-          setMaxId(null)
-          setFullId(id)
-        }
+        if (typeof node?.requestFullscreen === 'function') node.requestFullscreen().catch(() => say('full', id))
+        else say('full', id)
       },
+      // Called when a drag or resize starts (the window becomes manual at the rect it has now, so a
+      // re-tile mid-drag cannot move it), and when it ends.
+      place: (id, r) => {
+        const { besideW: W, size: { h: H } } = live.current
+        setManual(m => ({ ...m, [id]: { ...r, W, H } }))
+      },
+      // Its text is this high at this width (components/Fit.jsx).
+      measure: (id, need, about, fresh) => setMeasured((was) => {
+        const now = withNeed(was[id], need, about, fresh)
+        return now === was[id] ? was : { ...was, [id]: now }
+      }),
     }
-    return a
   }, [])
 
-  const autoArrange = useCallback(() => { setManual({}); setMaxId(null) }, [])
-
-  // ── Windows that close by themselves ──
-  const isHeld = useCallback((id) => {
-    const l = live.current
-    if (hovered.current.has(id) || l.manual[id] || l.maxId === id || l.fullId === id || l.fsId === id
-        || l.minimised.includes(id)) return true
-    const el = rootRef.current?.querySelector(winSelector(id))
-    return !!(el && document.activeElement && el !== document.activeElement && el.contains(document.activeElement))
-  }, [])
-  const timed = ordered.some(i => i.closeMs)
+  // ── The browser's own full screen (Esc there is the browser's) ──
+  // It and the desk say the same: entered or left here → an act; the desk says "no longer" (a question
+  // came, "exit full screen" said) → the browser leaves.
   useEffect(() => {
-    if (!timed) return undefined
-    const tick = () => {
-      const { ordered: list, leaving: l, speaking: talking } = live.current
-      const now = Date.now()
-      const scale = closeScale()
-      const d = deadlines.current
-      const present = new Set()
-      for (const item of list) {
-        present.add(item.id)
-        if (!item.closeMs || l.has(item.id)) { if (!item.closeMs) d.delete(item.id); continue }
-        const ms = item.closeMs * scale
-        if (!d.has(item.id)) d.set(item.id, (item.closeFrom || now) + ms)
-        if (item.closeAfterSpeech && talking && !expired.current.has(item.id)) {
-          d.set(item.id, Math.max(d.get(item.id), now + ms))
-          continue
-        }
-        if (isHeld(item.id)) { d.set(item.id, Math.max(d.get(item.id), now + GRACE_MS * scale)); continue }
-        if (now >= d.get(item.id)) api.close(item.id)
-      }
-      for (const id of [...d.keys()]) if (!present.has(id)) d.delete(id)
-      for (const id of [...expired.current]) if (!present.has(id)) expired.current.delete(id)
-      for (const id of [...hovered.current]) if (!present.has(id)) hovered.current.delete(id)
+    const onChange = () => {
+      const node = document.fullscreenElement
+      const id = node && rootRef.current?.contains(node) ? node.getAttribute('data-win') : null
+      const was = live.current.fsId
+      live.current.fsId = id
+      setFsId(id)
+      if (id && api.seat(id).state !== 'full') api.say('full', id)
+      if (was && was !== id && api.seat(was).state === 'full') api.say('restore', was)
     }
-    const t = setInterval(tick, TICK_MS)
-    return () => clearInterval(t)
-  }, [timed, api, isHeld])
+    document.addEventListener('fullscreenchange', onChange)
+    return () => document.removeEventListener('fullscreenchange', onChange)
+  }, [api])
+  const fills = fsId || fullwinId
+  useLayoutEffect(() => {
+    if (!fills) { setWhole(null); return undefined }
+    const measure = () => setWhole({ w: window.innerWidth, h: window.innerHeight })
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [fills])
+  const fsIsFull = !!fsId && seatOf(fsId).state === 'full'
+  const fsWasFull = useRef(false)
+  useEffect(() => {
+    if (fsId && fsWasFull.current && !fsIsFull && document.fullscreenElement) document.exitFullscreen?.().catch(() => {})
+    fsWasFull.current = fsIsFull
+  }, [fsId, fsIsFull])
+
+  const autoArrange = useCallback(() => { live.current.act([{ do: 'arrange' }]) }, [])
 
   useImperativeHandle(ref, () => ({
-    closeTop: () => {
-      const { zOrder: z, ordered: list, leaving: l, minimised: min } = live.current
-      const open = new Set(list.map(i => i.id))
-      const top = [...z].reverse().find(id => open.has(id) && !l.has(id) && !min.includes(id))
-      if (!top) return false
-      api.close(top)
-      return true
-    },
-    focus: (id) => {
-      if (live.current.minimised.includes(id)) api.unminimise(id)
-      api.focus(id)
-      const el = rootRef.current?.querySelector(winSelector(id))
-      el?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+    held: (id) => {
+      if (hovered.current.has(id) || live.current.manual[id]) return true
+      const el = api.el(id)
+      if (!el) return false
+      const focus = document.activeElement
+      if (focus && el !== focus && el.contains(focus)) return true
+      return [...el.querySelectorAll('video, audio')].some(m => !m.paused && !m.ended && !m.loop && !m.srcObject)
     },
     autoArrange,
-    close: (ids) => {
-      const open = new Set(live.current.ordered.map(i => i.id))
-      for (const id of ids) if (open.has(id) && !live.current.leaving.has(id)) api.close(id)
-    },
-    expire: (ids) => {
-      const now = Date.now()
-      for (const id of ids) { deadlines.current.set(id, now); expired.current.add(id) }
-    },
-    touch: (id) => { deadlines.current.delete(id); expired.current.delete(id) },
-    order: () => [...live.current.zOrder],
-    // The brain's screen__control op=window ("make the video full screen", "minimise it",
-    // "exit full screen"). Full screen by voice is the whole Nandi window: a browser lets a page
-    // take the whole monitor only right after a click or a key.
-    windowDo: (ids, act) => {
-      const l = live.current
-      const open = new Set(l.ordered.map(i => i.id))
-      const list = (Array.isArray(ids) ? ids : []).filter(id => open.has(id) && !l.leaving.has(id))
-      if (act === 'minimise') {
-        for (const id of list) api.minimise(id)
-        return list.length
-      }
-      if (act === 'maximise' || act === 'fullscreen') {
-        const id = list[list.length - 1]          // of several (videos), the newest
-        if (!id) return 0
-        if (l.minimised.includes(id)) api.unminimise(id)
-        if (l.fsId && l.fsId !== id) document.exitFullscreen?.().catch(() => {})
-        if (act === 'maximise') { setFullId(null); setMaxId(id) } else { setMaxId(null); setFullId(id) }
-        api.focus(id)
-        rootRef.current?.scrollTo?.({ top: 0 })
-        return 1
-      }
-      if (act === 'restore') {
-        let n = 0
-        for (const id of list) {
-          if (l.minimised.includes(id)) { api.unminimise(id); n++ }
-          if (l.maxId === id) { setMaxId(null); n++ }
-          if (l.fullId === id) { setFullId(null); n++ }
-          if (l.fsId === id) { document.exitFullscreen?.().catch(() => {}); n++ }
-        }
-        if (n) return n
-        // Nothing of those was changed ("bring it back", "exit full screen" said of another window):
-        // whatever is full screen leaves it, else the last one minimised comes back, else un-maximise.
-        if (l.fullId) { setFullId(null); return 1 }
-        if (l.fsId) { document.exitFullscreen?.().catch(() => {}); return 1 }
-        if (l.minimised.length) { api.unminimise(l.minimised[l.minimised.length - 1]); return 1 }
-        if (l.maxId) { setMaxId(null); return 1 }
-        return 0
-      }
-      return 0
-    },
-    leaveFull: () => {
-      if (!live.current.fullId) return false
-      setFullId(null)
-      return true
-    },
+    reveal: (id) => api.el(id)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }),
   }), [api, autoArrange])
 
-  const arranged = !!maxId || manualKey !== ''
+  const arranged = !!maxId || manualKey !== '' || wishKey.trim() !== ''
   useEffect(() => { onArrangedChange?.(arranged) }, [arranged, onArrangedChange])
 
-  // A window's rect: full window or maximised, manual (scaled to the stage's current size), or tiled
-  // and fitted to what it shows.
+  // A window's rect: the whole window (full by voice), all beside the Nandi box (maximised), by hand (scaled
+  // to what the stage is now), or its box in the layout. null: it has none yet (he holds the button down).
   const rectOf = (item) => {
     const id = item.id
-    if (fullId === id || maxId === id) return { x: 0, y: rootRef.current?.scrollTop || 0, w: size.w, h: size.h }
+    if (fullwinId === id) return { x: 0, y: 0, ...(whole || size) }
+    if (fullId === id || maxId === id) return { x: 0, y: 0, w: besideW, h: size.h }
     const m = manual[id]
     if (m) {
-      const sx = m.W ? size.w / m.W : 1, sy = m.H ? size.h / m.H : 1
-      const w = clamp(m.w * sx, MIN_W, Math.max(MIN_W, size.w))
-      const h = clamp(m.h * sy, MIN_H, Math.max(MIN_H, contentH))
-      return { x: clamp(m.x * sx, KEEP_VISIBLE - w, size.w - KEEP_VISIBLE), y: clamp(m.y * sy, 0, Math.max(0, contentH - HEAD)), w, h }
+      const sx = m.W ? besideW / m.W : 1, sy = m.H ? size.h / m.H : 1
+      const w = clamp(m.w * sx, MIN_W, Math.max(MIN_W, besideW))
+      const h = clamp(m.h * sy, MIN_H, Math.max(MIN_H, size.h))
+      return { x: clamp(m.x * sx, KEEP_VISIBLE - w, besideW - KEEP_VISIBLE), y: clamp(m.y * sy, 0, Math.max(0, size.h - HEAD)), w, h }
     }
-    const slot = layout?.rects.get(id)
-    if (!slot) return { x: 0, y: 0, w: Math.min(size.w, 480), h: Math.min(size.h, 320) }
-    return fitRect(slot, fitOf(item), { aspect: item.aspect, need: sizes[id] })
+    return plan?.boxes.get(id) || null
+  }
+  // How its text stands in that box. A PDF, and a file that is still loading, says nothing of itself: normal letters.
+  const lettersOf = (item, r) => {
+    const tile = tiles.get(item.id)
+    if (!r || !tile || tile.kind === 'picture') return null
+    const box = (fsId === item.id && whole) || r
+    return tile.kind === 'text' ? lettersIn(tile, box.w, box.h) : { s: 1, col: Math.max(1, box.w - 34), cols: 1 }
   }
 
+  const chips = ordered.filter(i => view.seats.has(i.id) && isSmall(seatOf(i.id)))
   const empty = ordered.length === 0
-  const minSet = new Set(minimised)
+  const onlyChips = !empty && ordered.every(i => isSmall(seatOf(i.id)))
+  const cls = ['stage', narrow && 'stage--list', empty && 'stage--empty',
+    onlyChips && 'stage--chips', fullwinId && 'stage--fullwin'].filter(Boolean).join(' ')
   return (
-    <div ref={rootRef}
-      className={`stage${narrow ? ' stage--list' : ''}${layout?.overflow ? ' stage--scroll' : ''}${empty ? ' stage--empty' : ''}${fullId ? ' stage--fullwin' : ''}`}
-      aria-label="What Nandi is showing" aria-hidden={empty}>
-      <div className="stage__inner" style={narrow ? undefined : { height: contentH }}>
-        {ordered.map((item, i) => {
-          const isMin = minSet.has(item.id)
-          const r = narrow || isMin ? null : rectOf(item)
-          const z = 10 + Math.max(0, zOrder.indexOf(item.id)) + (maxId === item.id ? 100 : 0) + (fullId === item.id ? 200 : 0)
+    <div ref={rootRef} className={cls} aria-label="What Nandi is showing" aria-hidden={empty}
+      onPointerDownCapture={() => setPressed(true)}>
+      <div className="stage__inner">
+        {ordered.map((item) => {
+          const seat = seatOf(item.id)
+          const small = isSmall(seat)
+          const rank = view.order.indexOf(item.id)
+          const r = narrow || small ? null : rectOf(item)
+          const text = lettersOf(item, r)
           return (
             <StageWindow
               key={item.id}
@@ -423,15 +328,21 @@ const Stage = forwardRef(function Stage({ items, renderContent, onClose, onClear
               y={r ? Math.round(r.y) : 0}
               w={r ? Math.round(r.w) : 0}
               h={r ? Math.round(r.h) : 0}
-              z={z}
-              order={narrow ? -i : 0}
-              fit={fitOf(item).mode}
-              isMax={maxId === item.id}
-              isMin={isMin}
-              isFull={fullId === item.id || fsId === item.id}
-              isFullwin={fullId === item.id}
+              z={10 + Math.max(0, rank) + (maxId === item.id ? 100 : 0) + (fullwinId === item.id ? 200 : 0)}
+              order={narrow ? -rank : 0}
+              waiting={!r && !narrow && !small}
+              s={text ? text.s : 0}
+              col={text ? text.col : 0}
+              cols={text ? text.cols : 0}
+              n={view.numbered ? seat.n : 0}
+              locked={seat.locked}
+              isFront={view.front === item.id && view.open > 1}
+              isMax={seat.state === 'max'}
+              isMin={small}
+              isFull={seat.state === 'full' || fsId === item.id}
+              isFullwin={fullwinId === item.id}
               isManual={!!manual[item.id]}
-              leaving={leaving.has(item.id)}
+              leaving={view.closing.has(item.id)}
               narrow={!!narrow}
               renderContent={renderContent}
               api={api}
@@ -439,17 +350,10 @@ const Stage = forwardRef(function Stage({ items, renderContent, onClose, onClear
           )
         })}
       </div>
-      {minimised.length > 0 && (
-        <div className="stage__tray" aria-label="Minimised windows">
-          {minimised.map(id => byId.get(id)).filter(Boolean).map(item => (
-            <span key={item.id} className={`stage__chip${item.alert ? ' stage__chip--alert' : ''}`}>
-              <button className="stage__chip-open" onClick={() => api.unminimise(item.id)} title={`Bring back: ${item.title}`}>
-                <i className="win__dot" aria-hidden="true" /><span>{item.title}</span>
-              </button>
-              <button className="stage__chip-x" onClick={() => api.close(item.id)} aria-label={`Close ${item.title}`} title="Close">
-                <Icon d={ICON.close} />
-              </button>
-            </span>
+      {chips.length > 0 && (
+        <div className="stage__tray" aria-label="Small cards">
+          {chips.map(item => (
+            <Chip key={item.id} item={item} n={view.numbered ? seatOf(item.id).n : 0} locked={seatOf(item.id).locked} api={api} />
           ))}
         </div>
       )}
@@ -457,53 +361,60 @@ const Stage = forwardRef(function Stage({ items, renderContent, onClose, onClear
   )
 })
 
-/**
- * One window. Re-renders only when its item, rect, z or flags change; its
- * body (renderContent) only when its item changes. Dragging writes the DOM
- * directly and commits to state on release, so nothing re-renders per move.
- * A content-sized window (fit 'content') measures its content's own height
- * and reports it (api.measure), so the stage can make it just that tall.
- */
-// Narrower than this, a window's title bar keeps only its dot and buttons (no room for a name).
-const SLIM_W = 240
+/** A small card: its number and name; a click brings it back. */
+function Chip({ item, n, locked, api }) {
+  const name = item.name || item.title
+  return (
+    <span className={`stage__chip${waits(item) ? ' stage__chip--alert' : ''}`}>
+      <button className="stage__chip-open" onClick={() => api.say('restore', item.id)}
+        title={waits(item) ? `Needs your answer: ${name}` : `Bring back: ${name}`}>
+        <Mark n={n} /><span>{name}</span>{locked && <Icon d={ICON.lock} />}
+      </button>
+      {!waits(item) && (
+        <button className="stage__chip-x" onClick={() => api.say('close', item.id)} aria-label={`Close ${name}`} title="Close">
+          <Icon d={ICON.close} />
+        </button>
+      )}
+    </span>
+  )
+}
 
+/** Its body is one text, which fills the card. A file does that itself (FileViewer.jsx), Dak and pictures do not. */
+const isOneText = (item) => item.type !== 'dak' && (item.type !== 'vision' || item.kind === 'compact')
+
+/**
+ * One card on the stage. Re-renders only when its item, rect, letters, z or flags change; its body
+ * (renderContent) only when its item changes. Dragging writes the DOM directly and commits to state on
+ * release, so nothing re-renders per move.
+ */
 const StageWindow = memo(function StageWindow({
-  item, x, y, w, h, z, order, fit, isMax, isMin, isFull, isFullwin, isManual, leaving, narrow, renderContent, api,
+  item, x, y, w, h, z, order, waiting, s, col, cols, n, locked, isFront, isMax, isMin, isFull, isFullwin, isManual, leaving, narrow,
+  renderContent, api,
 }) {
   const elRef = useRef(null)
-  const fitRef = useRef(null)
   const drag = useRef(null)
   const content = useMemo(() => renderContent(item), [renderContent, item])
+  const fit = useMemo(() => (col ? { s, col, cols, w, measure: (...m) => api.measure(item.id, ...m) } : null),
+    [s, col, cols, w, api, item.id])
 
-  // ── Its content's own height (content-sized windows) ──
-  const measuring = fit === 'content' && !narrow
+  // Its first box is set at once: what it was before its text was measured is not worth gliding from.
   useLayoutEffect(() => {
-    if (!measuring) return undefined
-    const inner = fitRef.current
-    const body = inner?.parentElement
-    const win = elRef.current
-    if (!inner || !body || !win) return undefined
-    let first = true
-    const report = () => {
-      const cs = getComputedStyle(body)
-      const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
-      const border = win.offsetHeight - win.clientHeight
-      // Layout sizes (offsetHeight), not what is on screen: the window pops in scaled down, and a
-      // size read from the screen during that would come out short. +1 for the rounding.
-      const need = inner.offsetHeight + Math.ceil(pad) + HEAD + border + 1
-      if (first) {
-        // Its first size is set at once, not animated from the place's height.
-        first = false
-        win.dataset.fitting = '1'
-        requestAnimationFrame(() => { delete win.dataset.fitting })
-      }
-      api.measure(item.id, need)
+    const el = elRef.current
+    el.dataset.fresh = '1'
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { delete el.dataset.fresh }) })
+    return () => cancelAnimationFrame(frame)
+  }, [])
+
+  // ── Small: what plays in it stops, and goes on when it is back ──
+  const paused = useRef([])
+  useEffect(() => {
+    if (isMin) {
+      paused.current = [...elRef.current.querySelectorAll('video, audio')].filter(m => !m.paused)
+      for (const m of paused.current) m.pause()
+    } else {
+      for (const m of paused.current.splice(0)) if (m.isConnected) m.play?.()?.catch?.(() => {})
     }
-    report()
-    const ro = new ResizeObserver(report)
-    ro.observe(inner)
-    return () => ro.disconnect()
-  }, [measuring, api, item.id])
+  }, [isMin])
 
   // ── Move by the title bar ──
   const onHeadDown = (e) => {
@@ -527,7 +438,7 @@ const StageWindow = memo(function StageWindow({
       if (Math.hypot(dx, dy) < DRAG_PX) return
       d.moved = true
       elRef.current.dataset.moving = '1'      // no transition while dragging (not a React-managed attribute)
-      api.beginManual(item.id, { x: d.x, y: d.y, w: d.w, h: d.h })
+      api.place(item.id, { x: d.x, y: d.y, w: d.w, h: d.h })
     }
     const b = api.bounds()
     const el = elRef.current
@@ -556,59 +467,61 @@ const StageWindow = memo(function StageWindow({
     drag.current = null
     if (!d?.moved) return
     delete elRef.current.dataset.moving
-    const r = d.mode === 'move'
+    api.place(item.id, d.mode === 'move'
       ? { x: Math.round(d.nx), y: Math.round(d.ny), w: d.w, h: d.h }
-      : { x: d.x, y: d.y, w: Math.round(d.nw), h: Math.round(d.nh) }
-    api.commitManual(item.id, r)
+      : { x: d.x, y: d.y, w: Math.round(d.nw), h: Math.round(d.nh) })
   }
 
   const style = narrow
     ? { order, '--aspect': item.kind === 'media' && item.aspect ? item.aspect : undefined }
-    : { transform: `translate3d(${x}px, ${y}px, 0)`, width: `${w}px`, height: `${h}px`, zIndex: z }
+    : { transform: `translate3d(${x}px, ${y}px, 0)`, width: `${w}px`, height: `${h}px`, zIndex: z, visibility: waiting ? 'hidden' : undefined }
+  const cls = ['win', `win--${item.kind}`, item.alert && 'win--alert', isFront && 'win--front', isMax && 'win--max',
+    isManual && 'win--manual', isMin && 'win--min', isFullwin && 'win--fullwin',
+    !narrow && !isFull && w < SLIM_W && 'win--slim', leaving && 'win--leaving'].filter(Boolean).join(' ')
 
+  // The buttons that mean something for this type of card.
+  const rule = ruleOf(item.rule)
+  const big = item.kind !== 'compact'                            // an audio clip or a key has nothing to enlarge
+  const folds = rule.on_clear === 'fold'                         // Dak: small and closed are the same
+  const button = (what, icon, title, onClick, on = false) => (
+    <button key={what} className={`win__btn${on ? ' win__btn--on' : ''}`} onClick={onClick} title={title}
+      aria-label={`${title}: ${item.title}`} aria-pressed={what === 'lock' ? on : undefined}>
+      <Icon d={icon} />
+    </button>
+  )
   return (
     <section
       ref={elRef}
       data-win={item.id}
-      className={`win win--${item.kind}${item.alert ? ' win--alert' : ''}${isMax ? ' win--max' : ''}${isManual ? ' win--manual' : ''}${isMin ? ' win--min' : ''}${isFullwin ? ' win--fullwin' : ''}${!narrow && !isFull && w < SLIM_W ? ' win--slim' : ''}${leaving ? ' win--leaving' : ''}`}
+      className={cls}
       style={style}
       aria-label={item.title}
       aria-hidden={isMin || undefined}
-      onPointerDownCapture={() => api.focus(item.id)}
+      onPointerDownCapture={() => { api.touch(item.id); api.raise(item.id) }}
+      onWheelCapture={() => api.touch(item.id)}
+      onKeyDownCapture={() => api.touch(item.id)}
       onPointerEnter={(e) => { if (e.pointerType !== 'touch') api.hover(item.id, true) }}
       onPointerLeave={() => api.hover(item.id, false)}
     >
       <header className="win__head"
         onPointerDown={onHeadDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
-        onDoubleClick={(e) => { if (!narrow && !e.target.closest('button')) api.toggleMax(item.id) }}>
-        <i className="win__dot" />
+        onDoubleClick={(e) => { if (!narrow && big && !e.target.closest('button')) api.toggleMax(item.id) }}>
+        <Mark n={n} />
         <h2 className="win__title" title={item.title}>{item.title}</h2>
         {item.source && <span className="win__source" title={item.source}>{item.source}</span>}
-        <div className="win__btns">
-          {!isFull && (
-            <button className="win__btn" onClick={() => api.minimise(item.id)}
-              title="Minimise" aria-label={`Minimise ${item.title}`}>
-              <Icon d={ICON.min} />
-            </button>
-          )}
-          {!narrow && !isFull && (
-            <button className="win__btn" onClick={() => api.toggleMax(item.id)}
-              title={isMax ? 'Restore size' : 'Maximise'} aria-label={isMax ? `Restore ${item.title}` : `Maximise ${item.title}`}>
-              <Icon d={isMax ? ICON.unmax : ICON.max} />
-            </button>
-          )}
-          <button className="win__btn" onClick={() => api.toggleFull(item.id)}
-            title={isFull ? 'Leave full screen (Esc)' : 'Full screen (Esc leaves)'}
-            aria-label={isFull ? `Leave full screen: ${item.title}` : `Full screen: ${item.title}`}>
-            <Icon d={isFull ? ICON.unfull : ICON.full} />
-          </button>
-          <button className="win__btn" onClick={() => api.close(item.id)} title="Close (Esc)" aria-label={`Close ${item.title}`}>
-            <Icon d={ICON.close} />
-          </button>
+        {/* A click here does not take the focus: a card with the focus inside is held, and would not close by itself. */}
+        <div className="win__btns" onMouseDown={(e) => e.preventDefault()}>
+          {rule.lock !== 'none' && button('lock', locked ? ICON.lock : ICON.unlock,
+            locked ? 'Unlock' : rule.lock === 'timed' ? 'Lock (5 minutes at most)' : 'Lock (it stays until you unlock it)',
+            () => api.toggleLock(item.id), locked)}
+          {!isFull && !folds && button('min', ICON.min, waits(item) ? 'Later (it waits below)' : 'Minimise', () => api.say('minimise', item.id))}
+          {!narrow && !isFull && big && button('max', isMax ? ICON.unmax : ICON.max, isMax ? 'Restore size' : 'Maximise', () => api.toggleMax(item.id))}
+          {big && button('full', isFull ? ICON.unfull : ICON.full, isFull ? 'Leave full screen (Esc)' : 'Full screen (Esc leaves)', () => api.toggleFull(item.id))}
+          {!waits(item) && button('close', ICON.close, 'Close', () => api.say('close', item.id))}
         </div>
       </header>
       <div className="win__body">
-        {measuring ? <div className="win__fit" ref={fitRef}>{content}</div> : content}
+        <FitContext.Provider value={fit}>{isOneText(item) ? <Fit>{content}</Fit> : content}</FitContext.Provider>
       </div>
       {!narrow && !isMax && !isFull && (
         <div className="win__grip" title="Drag to resize (Shift: free shape)" aria-hidden="true"

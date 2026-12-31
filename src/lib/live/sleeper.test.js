@@ -205,6 +205,19 @@ test('a_card_wakes_it_without_a_chime_and_it_goes_back_without_a_word', () => ru
   assert.equal(last(r.wakes('sleep')).reason, 'card')
 }))
 
+test('by_itself_after_quiet_minutes_it_goes_without_a_goodbye_or_a_chime', () => runTest(async (s) => {   // spec L-029
+  const r = await asleepRig(s, { outcomeS: 0 })
+  await r.s.wake(r.s.wakeNow())
+  await s.advanceUntilIdle()
+  const played = r.voice.played.length
+  await r.s.sleep('idle')
+  await s.advanceUntilIdle()
+  assert.ok(r.allAsleep())
+  assert.equal(r.voice.played.length, played)
+  assert.deepEqual(r.voice.said, [])
+  assert.equal(last(r.wakes('sleep')).reason, 'idle')
+}))
+
 test('a_wake_used_for_nandi_is_not_suspect', () => runTest(async (s) => {
   const r = await asleepRig(s, { verdicts: verdictMap([['what time is it', v('nandi', 'question', 0.95, 'Sir, 10 baje hain.')]]), outcomeS: 0.05 })
   await r.s.wake(r.s.wakeNow())
@@ -241,6 +254,229 @@ test('close_takes_nothing_more', () => runTest(async (s) => {
   r.s.close()
   assert.equal(r.s.wakeNow(), null)
   assert.deepEqual(r.asleepEars.feed(fr(1)), [false, null])
+}))
+
+// ── a call on this device (spec L-034) ──────────────────────────────────
+/** Awake by a tap, with its chime played. */
+async function awakeRig(s, opts) {
+  const r = await asleepRig(s, opts)
+  await r.s.wake(r.s.wakeNow('tap'))
+  await s.advanceUntilIdle()
+  r.voice.played.length = 0
+  return r
+}
+
+/** What a finished task was, for the reporter: an answer he asked for, or a command that simply worked. */
+function result(r, answer, kind = 'question', status = 'done') {
+  const t = r.c.tasks.add(answer, answer, 'en', { kind })
+  t.status = status
+  t.answer = answer
+  r.rep.add(t)
+  return t
+}
+
+const ANSWER = 'Your flight to Delhi leaves at six in the evening.'
+
+test('a call: she sleeps without a word, and is back when he hangs up (spec L-034)', () => runTest(async (s) => {
+  const r = await awakeRig(s, { outcomeS: 0 })
+  const work = r.c.tasks.add('find the flight', 'find the flight', 'en')
+  assert.equal(await r.s.call('on'), true)
+  await s.advanceUntilIdle()
+  assert.ok(r.allAsleep())
+  assert.deepEqual([r.voice.played, r.voice.said, r.voice.clips], [[], [], []], 'no goodbye, no chime')
+  assert.equal(last(r.wakes('sleep')).reason, 'call')
+  assert.equal(work.finished, false, 'the work goes on')
+  assert.equal(await r.s.call('on'), false, 'told twice: nothing new')
+
+  assert.equal(await r.s.call(''), true)
+  await s.advanceUntilIdle()
+  assert.ok(r.allAwake())
+  assert.deepEqual(r.voice.played, ['chime'])
+  assert.equal(last(r.wakes('wake')).reason, 'call')
+  assert.equal(r.wakes('wake_outcome').length, 1, 'only the tap counts as a wake that may have been a false one')
+}))
+
+test('cut off by a call in the middle of an answer: not taken as told; "go to sleep" is', () => runTest(async (s) => {
+  for (const [end, told] of [[r => r.s.call('on'), false], [r => r.s.sleep('rule'), true]]) {
+    const r = await awakeRig(s)
+    r.rep.hushed = false
+    r.voice.speaking = true
+    r.voice.stop = () => { r.voice.stopped++ }                    // the speaker needs a moment to be quiet
+    await end(r)
+    assert.equal(r.rep.hushed, told)
+    r.voice.speaking = false
+    await s.advanceUntilIdle()
+  }
+}))
+
+test('asleep before the call: asleep after it, and silent in between', () => runTest(async (s) => {
+  const r = await asleepRig(s)
+  await r.s.call('ringing')
+  await r.s.call('on')
+  result(r, ANSWER)
+  r.clock.advance(60)
+  r.c.tick()
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.voice.said, [])
+  await r.s.call('')
+  await s.advanceUntilIdle()
+  assert.ok(r.allAsleep())
+  assert.deepEqual(r.voice.played, [])
+  r.c.tick()
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.voice.said, [ANSWER], 'the answer comes after the call, as always while she sleeps')
+}))
+
+test('ringing: quiet but awake; not picked up, she goes on', () => runTest(async (s) => {
+  const r = await awakeRig(s)
+  r.voice.speaking = true
+  await r.s.call('ringing')
+  assert.equal(r.voice.speaking, false, 'he hears who it is')
+  assert.ok(r.allAwake())
+  result(r, ANSWER)
+  r.clock.advance(30)
+  r.c.tick()
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.voice.said, [])
+  await r.s.call('')
+  r.c.tick()
+  await s.advanceUntilIdle()
+  assert.deepEqual([r.voice.said, r.voice.played], [[ANSWER], []], 'no chime: she never slept')
+}))
+
+test('ringing, then picked up, then a second call waits: one sleep, one wake', () => runTest(async (s) => {
+  const r = await awakeRig(s)
+  for (const state of ['ringing', 'on', 'ringing', 'on', '']) await r.s.call(state)
+  await s.advanceUntilIdle()
+  assert.ok(r.allAwake())
+  assert.deepEqual([r.wakes('sleep').map(w => w.reason), r.wakes('wake').map(w => w.reason)], [['start', 'call'], ['tap', 'call']])
+}))
+
+test('a call that is over before she fell asleep for it does not leave her asleep', () => runTest(async (s) => {
+  const r = await awakeRig(s)
+  const both = [r.s.call('on'), r.s.call('')]
+  await Promise.all(both)
+  await s.advanceUntilIdle()
+  assert.ok(r.allAwake())
+}))
+
+test('on a call a card does not wake her; a device that was cut off gets her back after it', () => runTest(async (s) => {
+  const r = await asleepRig(s)
+  await r.s.call('on')
+  assert.equal(r.s.wakeNow('card'), null)
+  assert.equal(r.s.wakeNow('auto'), null)
+  assert.ok(r.allAsleep())
+  await r.s.call('')
+  await s.advanceUntilIdle()
+  assert.ok(r.allAwake(), 'she was awake there before the connection dropped')
+}))
+
+test('awake only to ask about a card, or about to sleep anyway: not awake after the call', () => runTest(async (s) => {
+  const r = await asleepRig(s)
+  await r.s.wake(r.s.wakeNow('card'))
+  await r.s.call('on')
+  await r.s.call('')
+  await s.advanceUntilIdle()
+  assert.ok(r.allAsleep())
+
+  const q = await awakeRig(s)
+  q.c.sleepAfter([q.c.tasks.add('lights off', 'lights off and then sleep', 'en')], {})
+  await q.s.call('on')
+  await q.s.call('')
+  await s.advanceUntilIdle()
+  assert.ok(q.allAsleep())
+}))
+
+test('"hey Nandi" on a call does not wake her (spec L-036); a tap does, and the word works again after the call', () => runTest(async (s) => {
+  const r = await asleepRig(s)
+  const hey = async () => {
+    r.asleepEars.word = new Word([3])
+    let w = null
+    for (let k = 0; k < 5; k++) w = r.asleepEars.feed(fr(k, 300))[1] ?? w
+    const woke = await r.s.wake(w)
+    await s.advanceUntilIdle()
+    return woke
+  }
+  await r.s.call('ringing')
+  assert.ok(await hey(), 'it only rings: he may still say something')
+  await r.s.call('on')
+  await s.advanceUntilIdle()
+  assert.ok(r.allAsleep())
+  const heard = r.heard.length
+  const told = r.c.bus.history.length
+  for (let i = 0; i < 2; i++) assert.equal(await hey(), false)
+  assert.ok(r.allAsleep())
+  assert.equal(r.ears.started, 1)
+  assert.equal(r.heard.length, heard, 'nothing of it reaches Live')
+  assert.deepEqual(r.c.bus.history.slice(told).map(e => [e.kind, e.asleep, e.reason]),
+    [['sleep', true, 'call'], ['sleep', true, 'call']], 'a device that streams after its wake word is told to stop')
+  assert.ok(await r.s.wake(r.s.wakeNow('tap')))
+  await r.s.sleep('rule')
+  await r.s.call('')
+  await s.advanceUntilIdle()
+  assert.ok(r.allAsleep())
+  assert.ok(await hey(), 'after the call')
+}))
+
+test('a tap in the middle of a call: she answers that, older results wait, and she sleeps again after half a minute', () => runTest(async (s) => {
+  const r = await awakeRig(s)
+  await r.s.call('on')
+  result(r, ANSWER)
+  assert.ok(await r.s.wake(r.s.wakeNow('tap')))
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.voice.played, ['chime'])
+  r.clock.advance(5)
+  r.c.tick()
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.voice.said, [], 'nothing old is read into his call')
+  result(r, 'It is ten past four.')
+  r.clock.advance(5)
+  r.c.tick()
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.voice.said, ['It is ten past four.'], 'what he asked now')
+  assert.equal(r.c.offer({ offer_id: 'd1', text: 'A letter came. Shall I read it?', headlines: [] }), false, 'no Dak in a call')
+
+  r.clock.advance(25)
+  r.c.tick()
+  await s.advanceUntilIdle()
+  assert.ok(r.allAwake())
+  r.clock.advance(6)
+  r.c.tick()
+  await s.advanceUntilIdle()
+  assert.ok(r.allAsleep())
+  assert.equal(last(r.wakes('sleep')).reason, 'call')
+  await r.s.call('')
+  await s.advanceUntilIdle()
+  assert.ok(r.allAwake(), 'and back after the call')
+  r.clock.advance(5)
+  r.c.tick()
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.voice.said.slice(1), [ANSWER])
+}))
+
+test('"go to sleep" said in the middle of a call: no goodbye, and asleep after it too', () => runTest(async (s) => {
+  const r = await awakeRig(s)
+  await r.s.call('on')
+  await r.s.wake(r.s.wakeNow('tap'))
+  await s.advanceUntilIdle()
+  r.voice.played.length = 0
+  await r.s.sleep('rule')
+  await r.s.call('')
+  await s.advanceUntilIdle()
+  assert.ok(r.allAsleep())
+  assert.deepEqual([r.voice.played, r.voice.said], [[], []])
+}))
+
+test('after a call: answers and failures are told, a light that went off is not', () => runTest(async (s) => {
+  const r = await awakeRig(s)
+  await r.s.call('on')
+  const light = result(r, 'Lights are off.', 'quick_command')
+  await r.s.call('')
+  r.clock.advance(5)
+  r.c.tick()
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.voice.said, [])
+  assert.equal(light.told, true, 'the screen shows it')
 }))
 
 // ── the store, the ears, the chimes ─────────────────────────────────────

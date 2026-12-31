@@ -445,7 +445,9 @@ test('what the panel shows: heard lines, tasks newest first, the brain link', ()
   assert.equal(s.pcMode, false)
   s = liveReduce(s, { kind: 'pc_mode', on: true, why: 'asked' })
   assert.equal(s.pcMode, true)
-  assert.equal(liveReduce(s, { kind: 'pc_mode', on: false, why: 'idle' }).pcMode, false)
+  s = liveReduce(s, { kind: 'pc_line', id: 't1', state: 'doing', line: 'Open YouTube in Brave' })          // spec L-027
+  assert.deepEqual(s.pcLine, { id: 't1', state: 'doing', line: 'Open YouTube in Brave' })
+  assert.deepEqual([liveReduce(s, { kind: 'pc_mode', on: false, why: 'idle' })].map(x => [x.pcMode, x.pcLine]), [[false, null]])
   assert.equal(liveReduce(s, { kind: 'listening', on: false }).pcMode, false, 'Live off: no badge')
   assert.equal(liveReduce(initialLive(), { type: 'hello_ok', listening: true, pc_mode: true }).pcMode, true, 'a screen that opens later')
 })
@@ -487,6 +489,39 @@ test('the talk key from Off: a wake asked for as Live first listens is kept unti
   assert.deepEqual([s.asleep, s.lastWake], [false, 'shortcut'])
   p.client.stop()
   await settle()
+})
+
+test('a call on this device (spec L-034): Live sleeps through it; one that starts in the middle of a call is told too', async () => {
+  const p = page({ sleeps: true })
+  p.client.callState('on')                                       // Live is off: kept for when it starts
+  p.client.start()
+  await settle()
+  const s = () => p.client.getState()
+  assert.deepEqual([s().call, s().asleep], ['on', true])
+  p.client.callState('')
+  await settle()
+  assert.deepEqual([s().call, s().asleep], ['', true], 'it was asleep before it')
+  p.client.wake('tap')
+  await settle()
+  const told = []
+  const callState = p.rig().engine.callState.bind(p.rig().engine)
+  p.rig().engine.callState = (c) => { told.push(c); return callState(c) }
+  p.client.callState('ringing')
+  p.client.callState('ringing')
+  p.client.callState('on')
+  await settle()
+  assert.deepEqual([told, s().call, s().asleep], [['ringing', 'on'], 'on', true])
+  p.client.callState('over')
+  await settle()
+  assert.deepEqual([told.at(-1), s().call, s().asleep, s().lastWake], ['', '', false, 'call'])
+
+  p.client.callState('on')
+  p.client.stop()
+  p.client.callState('')                                         // hung up while Live was off
+  p.client.start()
+  await settle()
+  assert.deepEqual([s().call, s().asleep], ['', true], 'an ordinary start')
+  p.client.stop()
 })
 
 test('a Dak offer (spec L-016): Live says it at a quiet moment, "haan" → the page hears shown', async () => {
@@ -532,4 +567,56 @@ test('cardOf keeps the task a card waits on (spec L-021) and still drops what Li
   assert.equal(cardOf({ id: 'p1', requestId: 'r'.repeat(100) }).requestId.length, 80)
   assert.deepEqual(cardOf({ id: 'p1', requestId: 'live-1-1', say: 'Shall I?', lang: 'en', listen_s: 20, outcome: 'accept' }),
     { id: 'p1', requestId: 'live-1-1', say: 'Shall I?', lang: 'en', listen_s: 20, outcome: 'accept' })
+})
+
+/** A page whose engine is only a notebook: the test speaks for it. */
+function bare(r, { allowed = true, chan = () => null } = {}) {
+  const b = { starts: [], calls: [] }
+  b.client = createLiveClient({
+    audioAllowed: async () => allowed, channel: chan,
+    createEngine: ({ onMessage }) => {
+      b.say = onMessage
+      return { start: async (o) => { b.starts.push(o); return r }, stop() {}, dispose() {}, snapshot: () => [],
+        callState: async (c) => { b.calls.push(c) }, wake: async () => true }
+    },
+  })
+  return b
+}
+const HELLO = { type: 'hello_ok', control: true, listening: true, asleep: true, tasks: [] }
+
+test('the voice server goes away and comes back: Live stays on, shown as connecting meanwhile', async () => {
+  const b = bare({ ok: true })
+  b.client.start()
+  await settle()
+  b.say(HELLO)
+  b.say({ kind: 'sleep', asleep: false, reason: 'word' })
+  b.say({ kind: 'partial', text: 'turn on' })
+  b.say({ kind: 'again', why: 'the connection dropped' })
+  let s = b.client.getState()
+  assert.deepEqual([s.on, s.conn, s.listening, s.partial, s.error], [true, 'connecting', false, '', ''])
+  b.say(HELLO)
+  s = b.client.getState()
+  assert.deepEqual([s.on, s.conn, s.listening, s.asleep], [true, 'open', true, true])
+})
+
+test('after a reload Live waits for a voice server that is not there yet; a press does not', async () => {
+  const b = bare({ ok: true, waiting: true })
+  await b.client.resume()
+  await settle()
+  assert.deepEqual(b.starts, [{ keep: true }])
+  assert.deepEqual([b.client.getState().on, b.client.getState().conn], [true, 'connecting'])
+  b.say(HELLO)
+  assert.equal(b.client.getState().conn, 'open')
+  const p = bare({ ok: true })
+  p.client.start()
+  await settle()
+  assert.deepEqual(p.starts, [{ keep: false }])
+})
+
+test('a page that follows shows the same: connecting, then open again', () => {
+  const on = { ...initialLive(), on: true, conn: 'open', listening: true, speaking: true, call: 'on' }
+  const away = liveReduce(on, { kind: 'again', why: '' })
+  assert.deepEqual([away.on, away.conn, away.listening, away.speaking, away.call], [true, 'connecting', false, false, ''])
+  assert.equal(liveReduce(away, { ...HELLO, control: false }).conn, 'open')
+  assert.equal(liveReduce(initialLive(), HELLO).conn, 'off', 'a page with Live off does not come on by a message')
 })

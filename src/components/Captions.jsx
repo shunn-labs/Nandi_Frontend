@@ -1,6 +1,7 @@
 import React, { memo, useEffect, useState } from 'react'
 import Markdown from './Markdown.jsx'
-import { LIVE_WORDS_MAX, NOT_SENT, liveWordsMemory, liveWordsStep } from '../lib/liveWords.js'
+import { roman } from '../lib/roman.js'
+import { LIVE_WORDS_MAX, LONG_NOTE, LONG_WORDS_MAX, NOT_SENT, liveWordsMemory, liveWordsStep } from '../lib/liveWords.js'
 
 const FADE_AFTER_MS = 8000
 // Live's lines go sooner: a conversation, not a reply to read. The whole of it is in the
@@ -18,7 +19,9 @@ export const LIVE_FADE_MS = 4000
  * core, as the latest command → response pair: one line for what you said,
  * at most two for the reply, and they stay until the next exchange.
  *
- * caption  { key, echo, text, isError, short } or null
+ * What was said (his line, her spoken line) shows in English letters (lib/roman.js).
+ *
+ * caption  { key, echo, text, isError, short } or null; short: `text` is a spoken line
  * fadeMs   how long they stay after the last change (in the middle)
  */
 function Captions({ caption, hold, docked, fadeMs = FADE_AFTER_MS }) {
@@ -35,10 +38,10 @@ function Captions({ caption, hold, docked, fadeMs = FADE_AFTER_MS }) {
   if (!caption) return null
   return (
     <div className={`captions${shown || docked ? ' captions--on' : ''}${docked ? ' captions--docked' : ''}`} aria-live="polite">
-      {caption.echo && <div className="captions__echo" title={caption.echo}>{caption.echo}</div>}
+      {caption.echo && <div className="captions__echo" title={roman(caption.echo)}>{roman(caption.echo)}</div>}
       {caption.text && (
         <div className={`captions__text${caption.isError ? ' captions__text--error' : ''}`}>
-          {caption.short ? caption.text : <Markdown>{caption.text}</Markdown>}
+          {caption.short ? roman(caption.text) : <Markdown>{caption.text}</Markdown>}
         </div>
       )}
     </div>
@@ -52,6 +55,7 @@ export default memo(Captions)
  * place the owner chose; ChatView puts it in the chat bar). They stay while he speaks. When Live
  * sends the line to Nandi they clear at once: the Nandi box at the top right shows it from then
  * on. A line Live did not send (room talk, skipped) stays LIVE_FADE_MS, marked, then goes.
+ * While he tells something long (spec L-038) all of it stays, its newest end in view.
  *
  * client  the Live client (lib/live.js)
  */
@@ -76,13 +80,18 @@ export const LiveWords = memo(function LiveWords({ client }) {
     return () => clearTimeout(t)
   }, [words])
   if (!words) return null
-  const text = words.text.length > LIVE_WORDS_MAX ? `…${words.text.slice(-LIVE_WORDS_MAX)}` : words.text
+  const all = roman(words.text)
+  const max = words.long ? LONG_WORDS_MAX : LIVE_WORDS_MAX
+  const text = all.length > max ? `…${all.slice(-max)}` : all
   return (
-    <div className={`live-words${words.final ? ' live-words--final' : ''}`} aria-live="polite">
+    <div className={`live-words${words.final ? ' live-words--final' : ''}${words.long ? ' live-words--long' : ''}`} aria-live="polite">
       <span className="live-words__text">
-        {text}
-        {!words.final && <i className="live-words__caret" aria-hidden="true" />}
+        <span>
+          {text}
+          {!words.final && <i className="live-words__caret" aria-hidden="true" />}
+        </span>
       </span>
+      {words.long && <span className="live-words__note">{LONG_NOTE}</span>}
       {words.final && <span className="live-words__note">{NOT_SENT[words.to] || 'not sent'}</span>}
     </div>
   )

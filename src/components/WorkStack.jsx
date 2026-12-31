@@ -120,6 +120,7 @@ export const WorkCard = memo(function WorkCard({ card, now = Date.now(), onStop,
           </button>
         )}
       </header>
+      {card.words && !hold && <p className="wcard__words" title="What you said">“{card.words}”</p>}
 
       {card.steps.length > 0 && (
         <ol className="wcard__steps">

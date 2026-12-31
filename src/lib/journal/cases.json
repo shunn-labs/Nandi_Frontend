@@ -1,0 +1,61 @@
+{
+  "about": "The Logs page's grouping: frames in the order they come, then what the page lists. Web (journal.test.js) and phone (JournalTest.kt) pass the same cases.",
+  "frames": [
+    { "id": "c1", "request": "", "part": "chetana", "state": "ok", "title": "Task for Nandi: Turn on the light", "at": 1000, "ms": 600, "detail": [{ "label": "She heard", "text": "light jala do" }] },
+    { "id": "r1", "request": "r1", "part": "command", "state": "running", "title": "Turn on the light", "at": 1700 },
+    { "id": "c1", "request": "r1", "part": "chetana", "state": "ok", "title": "Task for Nandi: Turn on the light", "at": 1000, "ms": 600, "detail": [{ "label": "She heard", "text": "light jala do" }] },
+    { "id": "t2", "request": "r1", "part": "tool", "state": "failed", "title": "Setting the light", "at": 3000, "ms": 300, "detail": [{ "label": "Came back", "text": "The lamp is away" }] },
+    { "id": "t1", "request": "r1", "part": "tool", "state": "ok", "title": "Looking for the light", "at": 2500, "ms": 80 },
+    { "id": "d1", "request": "", "part": "background", "state": "ok", "title": "Devices came and went", "note": "Phone connected", "at": 2600 },
+    { "id": "d1", "request": "", "part": "background", "state": "ok", "title": "Devices came and went", "note": "Phone left", "count": 2, "at": 2600 },
+    { "id": "a1", "request": "r1", "part": "answer", "state": "ok", "title": "The lamp does not answer.", "at": 4000 },
+    { "id": "r1", "request": "r1", "part": "command", "state": "partial", "title": "Turn on the light", "at": 1700, "ms": 2400, "note": "with problems" },
+    { "id": "m1", "request": "r1", "part": "memory", "state": "ok", "title": "New fact: the lamp is new", "at": 9000 },
+    { "id": "k1", "request": "r2", "part": "context", "state": "ok", "title": "What Nandi looked up first", "at": 9700 },
+    { "id": "r2", "request": "r2", "part": "command", "state": "running", "title": "What time is it", "at": 9500 },
+    { "id": "x1", "request": "gone", "part": "munshi", "state": "waiting", "title": "Card: Call Ravi?", "at": 9600 },
+    { "id": "s1", "request": "s1", "part": "background", "state": "ok", "title": "Scheduled: Weather", "at": 9650, "ms": 1200 },
+    { "id": "s2", "request": "s1", "part": "answer", "state": "ok", "title": "It is dry.", "at": 9660 },
+    { "title": "no id" }
+  ],
+  "lists": [
+    { "filter": "command", "rows": [
+      { "id": "r2", "entries": ["k1"], "under": "Context: What Nandi looked up first", "facts": "" },
+      { "id": "r1", "entries": ["c1", "t1", "t2", "a1", "m1"], "under": "The lamp does not answer.", "facts": "with problems · 2 calls · 1 failed · 2.4 s" } ] },
+    { "filter": "tool", "rows": [
+      { "id": "t2", "entries": [], "under": "Turn on the light", "facts": "300 ms" },
+      { "id": "t1", "entries": [], "under": "Turn on the light", "facts": "80 ms" } ] },
+    { "filter": "munshi", "rows": [ { "id": "x1", "entries": [], "under": "", "facts": "" } ] },
+    { "filter": "problem", "rows": [ { "id": "t2", "entries": [], "under": "Turn on the light", "facts": "300 ms" } ] },
+    { "filter": "tool", "words": "looking", "rows": [ { "id": "t1", "entries": [], "under": "Turn on the light", "facts": "80 ms" } ] },
+    { "filter": "background", "rows": [
+      { "id": "s1", "entries": ["s2"], "under": "It is dry.", "facts": "1.2 s" },
+      { "id": "d1", "entries": [], "under": "", "facts": "×2 · Phone left" } ] }
+  ],
+  "stream": {
+    "about": "Everything on its own, in the order it happened, newest first. A row that counts stands where it last happened.",
+    "frames": [
+      { "id": "l1", "part": "line", "state": "info", "title": "[WS] Query r1 from owner via PC: Turn on the light", "at": 1000 },
+      { "id": "r1", "request": "r1", "part": "command", "state": "running", "title": "Turn on the light", "at": 1010, "detail": [{ "label": "You said", "text": "light  jala do" }] },
+      { "id": "d1", "part": "background", "state": "ok", "title": "Devices came and went", "note": "Phone connected", "at": 1020, "last_at": 1020, "detail": [{ "label": "21:04", "text": "Phone connected" }] },
+      { "id": "t1", "request": "r1", "part": "tool", "state": "running", "title": "Setting the light", "note": "home.set", "at": 1100 },
+      { "id": "l2", "part": "line", "state": "failed", "title": "a line without a label\nand a second row", "at": 1200.2 },
+      { "id": "l3", "part": "line", "state": "info", "title": "[Brain] later in the same millisecond", "at": 1200.7 },
+      { "id": "t1", "request": "r1", "part": "tool", "state": "ok", "title": "Setting the light", "note": "home.set", "ms": 300, "at": 1100,
+        "detail": [{ "label": "Sent", "text": "device: lamp\nvalue: on" }, { "label": "Came back", "text": "Done" }] },
+      { "id": "d1", "part": "background", "state": "ok", "title": "Devices came and went", "note": "Phone left", "count": 2, "at": 1020, "last_at": 1500,
+        "detail": [{ "label": "21:04", "text": "Phone connected" }, { "label": "21:05", "text": "Phone left" }] },
+      { "id": "r1", "request": "r1", "part": "command", "state": "ok", "title": "Turn on the light", "at": 1010, "last_at": 1900, "ms": 890, "detail": [{ "label": "You said", "text": "light  jala do" }] }
+    ],
+    "rows": [
+      { "id": "d1", "at": 1500, "state": "ok", "tag": "Background", "text": "Devices came and went", "peek": "Phone left" },
+      { "id": "l3", "at": 1200.7, "state": "info", "tag": "Brain", "text": "later in the same millisecond", "peek": "" },
+      { "id": "l2", "at": 1200.2, "state": "failed", "tag": "", "text": "a line without a label\nand a second row", "peek": "" },
+      { "id": "t1", "at": 1100, "state": "ok", "tag": "Tool", "text": "Setting the light", "peek": "device: lamp value: on → Done" },
+      { "id": "r1", "at": 1010, "state": "ok", "tag": "Command", "text": "Turn on the light", "peek": "light jala do" },
+      { "id": "l1", "at": 1000, "state": "info", "tag": "WS", "text": "Query r1 from owner via PC: Turn on the light", "peek": "" }
+    ],
+    "words": [["JALA", ["r1"]], ["light", ["t1", "r1", "l1"]], ["nowhere", []]]
+  },
+  "took": [[0, ""], [80, "80 ms"], [999, "999 ms"], [1000, "1.0 s"], [2449, "2.4 s"], [59949, "59.9 s"], [60000, "1 min 0 s"], [135400, "2 min 15 s"]]
+}

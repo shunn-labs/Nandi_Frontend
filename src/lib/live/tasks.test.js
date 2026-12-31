@@ -135,17 +135,21 @@ test('a PC agent sentence (spec L-024): on the screen only once the brain said i
     'mummy is coming': new BrainAnswer('ok', '', '', [], 'ignored'),
     'send it to Rahul': new BrainAnswer('ok', 'Sent to Rahul.', 'Sent to Rahul.', [], 'nandi'),
     'open the page': new BrainAnswer('error', '', '', ['it broke'], 'nandi'),
+    'fan on': new BrainAnswer('ok', 'Done.', 'Done.', []),
   }
   brain.run = async (task, onProgress) => {
     brain.queries.push([task.query(), task.pc])
+    onProgress('', 'doing', `Line: ${task.words}`)
     if (task.words === 'send it to Rahul') onProgress('', 'nandi')
+    onProgress('', task.words === 'send it to Rahul' ? 'doing' : '', 'too late')          // handed over: no line any more
     return answers[task.words]
   }
   const r = rig(s)
   const seen = []
   const cards = []
   r.bus.subscribe((e) => { if (e.kind === 'answer') cards.push(e.text) })
-  r.tl.onPc = (t, outcome) => { seen.push([t.words, outcome, t.status]) }
+  const doing = []
+  r.tl.onPc = (t, outcome, line) => { if (outcome === 'doing') doing.push(line); else seen.push([t.words, outcome, t.status]) }
   r.tl.setLink(brain)
   r.start()
   const hear = async (text) => { r.tl.add(text, text, 'en', { holdS: 0, pc: true }); await s.advanceUntilIdle() }
@@ -162,12 +166,50 @@ test('a PC agent sentence (spec L-024): on the screen only once the brain said i
     ['mummy is coming', 'ignored', 'cancelled'], ['send it to Rahul', 'handed', 'running'], ['send it to Rahul', 'nandi', 'done'],
     ['open the page', 'nandi', 'error'],
   ])
-  assert.deepEqual(r.finished.map(t => t.words), ['send it to Rahul', 'open the page'], 'only what Nandi did herself is reported')
+  assert.deepEqual(doing, ['next tab', 'next tab', 'delete it', 'what is open', 'mummy is coming', 'send it to Rahul', 'open the page'].map(w => `Line: ${w}`),
+    'what the brain understood, before it acts (spec L-027)')
+  await (async () => { r.tl.add('fan on', 'fan on', 'en', { holdS: 0 }); await s.advanceUntilIdle() })()
+  assert.equal(doing.length, 7, 'never for an ordinary task')
+  assert.deepEqual(r.finished.slice(0, 2).map(t => t.words), ['send it to Rahul', 'open the page'], 'only what Nandi did herself is reported')
   assert.ok(r.tl.tasks.every(t => t.words !== 'mummy is coming'))
   const shown = r.bus.history.filter(e => e.kind === 'task')
   assert.ok(shown.every(e => e.words !== 'mummy is coming'))
   assert.deepEqual(shown.filter(e => e.words === 'delete it').map(e => e.status), ['done'], 'not while the brain still decides')
   assert.deepEqual(cards, ['- Brave\n- Files'], 'a list for the screen; none for a plain "done"')
+  r.stop()
+}))
+
+test('a command the brain found to be about the cards (spec L-025): done on the screen, never reported, no answer card', () => runTest(async (s) => {
+  const brain = new FakeBrain()
+  const answers = {
+    'make the sheet bigger': new BrainAnswer('ok', '', 'Done.', [], '', 'ok'),
+    'close card 9': new BrainAnswer('ok', 'There is no card 9.', 'There is no card 9.', [], '', 'no'),
+    'close the second card': new BrainAnswer('ok', '', 'Done.', [], '', 'ok'),
+    'close card 8': new BrainAnswer('ok', 'There is no card 8.', 'There is no card 8.', [], '', 'no'),
+  }
+  brain.run = async task => answers[task.words]
+  const r = rig(s)
+  const done = []
+  const pc = []
+  const cards = []
+  r.bus.subscribe((e) => { if (e.kind === 'answer') cards.push(e.text) })
+  r.tl.onScreen = (t) => { done.push([t.words, t.answer, t.screen]) }
+  r.tl.onPc = (t, outcome) => { pc.push([t.words, outcome]) }
+  r.tl.setLink(brain)
+  r.start()
+  const hear = async (text, more = {}) => { r.tl.add(text, text, 'en', { holdS: 0, ...more }); await s.advanceUntilIdle() }
+  await hear('make the sheet bigger')
+  await hear('close card 9')
+  assert.deepEqual(done, [['make the sheet bigger', '', 'ok'], ['close card 9', 'There is no card 9.', 'no']])
+  assert.deepEqual(r.finished, [], 'no report')
+  assert.deepEqual(cards, [], 'and no answer card with "Done."')
+  assert.ok(r.tl.tasks.every(t => t.told && t.status === 'done' && t.shown === ''))
+  assert.equal(r.bus.history.filter(e => e.kind === 'task').at(-1).screen, 'no', 'the page hears it: its box stays shut')
+  // in the PC agent mode the mode's own way of answering
+  await hear('close the second card', { pc: true })
+  await hear('close card 8', { pc: true })
+  assert.deepEqual(pc, [['close the second card', 'done'], ['close card 8', 'answer']])
+  assert.equal(done.length, 2)
   r.stop()
 }))
 
@@ -686,6 +728,66 @@ test('a_task_carries_the_judges_effort_to_the_link', () => runTest(async (s) => 
   await s.advanceUntilIdle()
   assert.deepEqual(seen, [[a.id, 'quick'], [b.id, 'deep'], [c.id, '']], 'the link gets the task with its level (brainLink.js puts it in the query frame)')
   assert.ok(!('effort' in a.public()), 'the screen does not need it')
+  r.stop()
+}))
+
+// ── spec L-029: several commands in one line ────────────────────────────
+test('one_part_of_a_longer_line_goes_to_the_brain_as_itself_with_the_whole_line_beside_it', () => runTest(async (s) => {
+  const r = rig(s)
+  const line = 'turn on the fan and tell me the weather'
+  const part = r.tl.add('Turn on the fan', line, 'en', { partOf: line })
+  assert.equal(part.query(), 'Turn on the fan', 'his exact words would ask the brain for the weather too')
+  assert.equal(part.partOf, line)
+  assert.equal(part.words, line, 'the records keep what he said')
+  const alone = r.tl.add('Turn on the light', 'light on karo', 'hi')
+  assert.equal(alone.query(), 'Turn on the light\n\n(His exact words: "light on karo")')
+  assert.equal(alone.partOf, '')
+}))
+
+test('a_task_waits_for_the_one_before_it_and_the_others_do_not', () => runTest(async (s) => {
+  const r = parallelRig(s, 0)
+  const first = r.tl.add('Open the garage camera', 'words', 'en', { holdS: 0 })
+  const beside = r.tl.add('Turn on the fan', 'words', 'en', { holdS: 0 })
+  const then = r.tl.add('Tell Papa the gate is open', 'words', 'en', { holdS: 0, after: first })
+  await s.runCurrent()
+  assert.deepEqual([first.status, beside.status, then.status], ['running', 'running', 'waiting'])
+  r.brain.release(beside.id)
+  await s.runCurrent()
+  assert.deepEqual([beside.status, then.status], ['done', 'waiting'], 'only its own one counts')
+  r.brain.release(first.id)
+  await s.runCurrent()
+  assert.equal(then.status, 'running')
+  r.brain.release(then.id)
+  await s.advanceUntilIdle()
+  assert.deepEqual([first.status, beside.status, then.status], ['done', 'done', 'done'])
+  r.stop()
+}))
+
+test('when_the_one_before_fails_the_next_is_not_done_and_he_is_told', () => runTest(async (s) => {
+  const r = parallelRig(s, 0)
+  const a = r.tl.add('Turn on the camera of my tab', 'words', 'en', { holdS: 0 })
+  const b = r.tl.add('Send me a photo', 'words', 'en', { holdS: 0, after: a })
+  const c = r.tl.add('Close the camera', 'words', 'en', { holdS: 0, after: b })
+  await s.runCurrent()
+  r.brain.release(a.id, 'error')
+  await s.advanceUntilIdle()
+  assert.deepEqual([a.status, b.status, c.status], ['error', 'cancelled', 'cancelled'], 'the whole chain stops')
+  assert.equal(b.error, 'not started: "Turn on the camera of my tab" before it did not work')
+  assert.deepEqual(r.finished.map(t => t.id).sort(), [a.id, b.id, c.id].sort(), 'none of them is dropped in silence')
+  assert.deepEqual(r.brain.queries.map(q => q[0]), [a.id], 'nothing of the rest reached the brain')
+  r.stop()
+}))
+
+test('ruko_drops_what_still_waits_for_the_one_before_it', () => runTest(async (s) => {
+  const r = parallelRig(s, 0)
+  const a = r.tl.add('Turn on the fan', 'words', 'en', { holdS: 0 })
+  const b = r.tl.add('Message Rahul that I left', 'words', 'en', { holdS: 0, after: a })
+  await s.runCurrent()
+  assert.equal(r.tl.cancelHeld(), 1)
+  assert.deepEqual([a.status, b.status], ['running', 'cancelled'])
+  r.brain.release(a.id)
+  await s.advanceUntilIdle()
+  assert.deepEqual(r.finished.map(t => t.id), [a.id], 'he stopped it himself: it is not reported')
   r.stop()
 }))
 

@@ -57,7 +57,7 @@ class Judge {
   }
 
   async judge() { return null }
-  async tidy() { return null }
+  async long() { return null }
 
   async report(facts) {
     this.facts.push(facts)
@@ -99,6 +99,44 @@ function r(s, line = 'Sir, two things are done.') {
   }
   return R
 }
+
+test('on a call nothing is due, and what waited is told after it, except what simply worked (spec L-034)', () => runTest(async (s) => {
+  const R = r(s)
+  const fan = R.task({ answer: 'The fan is on.' })
+  const flight = R.task({ answer: 'It leaves at six in the evening.', kind: 'question' })
+  const failed = R.task({ status: 'failed', answer: 'The door did not answer.' })
+  for (const t of [fan, flight, failed]) R.rep.add(t)
+  R.rep.needsYou('Send to Rahul', 'en')
+  R.voice.still = true
+  R.clock.advance(60)
+  assert.equal(R.due(), false)
+  R.rep.setAside()                                               // he woke her in the call
+  R.voice.still = false
+  R.clock.advance(5)
+  assert.equal(R.due(), false, 'nothing old')
+  R.rep.afterCall()
+  assert.deepEqual([fan.told, flight.told, failed.told], [true, false, false])
+  R.clock.advance(5)
+  await R.tick()
+  assert.deepEqual([R.judge.facts.length, R.judge.facts[0].finished.length], [1, 2], 'one report about both')
+  assert.deepEqual([flight.told, failed.told], [true, true])
+
+  const late = R.task({ answer: 'It is ten past four now, sir.', kind: 'question' })
+  R.rep.add(late)
+  R.rep.setAside()
+  R.rep.clear()                                                  // Live off in the call
+  R.rep.afterCall()
+  assert.deepEqual([late.told, R.rep.box.length], [true, 0])
+}))
+
+test('"status?" while his phone rings: not told now, and not lost', () => runTest(async (s) => {
+  const R = r(s)
+  const t = R.task()
+  R.rep.add(t)
+  R.voice.say = async () => null                                  // LiveVoice in a call
+  await R.rep.statusNow('en', s.signal)
+  assert.deepEqual([t.told, R.rep.box.length], [false, 1])
+}))
 
 test('one_result_is_told_in_the_brains_own_words_at_your_pause', () => runTest(async (s) => {
   const R = r(s)

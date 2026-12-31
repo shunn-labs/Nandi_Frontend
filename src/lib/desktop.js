@@ -6,6 +6,15 @@
 //  the app runs in "desktop mode". The shell's contract number says what it
 //  can do:
 //
+//    contract 5 (desktop app 0.7): contract 4, plus the caption: a second
+//      window on top, at the bottom right, that this page draws Nandi's small
+//      globe and one line of text into while the PC agent mode is on
+//      (components/desktop/PcCaption.jsx); clicks go through it.
+//      desktopCaption() shows and hides it.
+//    contract 4 (desktop app 0.4): contract 3, plus copySecret(text): the app
+//      itself copies a key, also while another window is in front, and wipes
+//      the clipboard five minutes later if the key is still in it
+//      (lib/clipboard.js; the key card).
 //    contract 3 (desktop app 0.3): contract 2, plus the talk key and Live's
 //      pop-up card. Ctrl+Alt+N (the tray's Talk to Nandi, `nandi --wake`)
 //      sends { command: 'wake' }, and this page answers it itself (it says so
@@ -26,6 +35,9 @@
 //  embedded browsers): the browser opens /?desktop_login=<port>&state=<nonce>,
 //  signs in there and hands the token to the app on 127.0.0.1:<port>.
 //
+//  Since app 0.5 the bridge also names the PC the app is installed on (`pc`:
+//  'pc' the main one, 'pc2' the second; desktopPc below).
+//
 //  In a normal browser `window.nandiDesktop` doesn't exist and nothing here
 //  does anything.
 // ═══════════════════════════════════════════════════════════
@@ -43,11 +55,26 @@ export function contractOf(b) {
 }
 export const desktopContract = contractOf(bridge)
 
+/**
+ * Which of the owner's PCs this is, as the brain calls it: 'pc' (main) | 'pc2' (second); '' in a
+ * browser and in an app before 0.5 (the brain then places the app by itself, as before).
+ */
+export function pcOf(b) {
+  const id = typeof b?.pc === 'string' ? b.pc : ''
+  return /^pc\d*$/.test(id) ? id : ''
+}
+export const desktopPc = pcOf(bridge)
+
 /** Does this shell have its own Settings window (contract 2)? */
 export function hasSettingsWindow(b) {
   return contractOf(b) >= 2 && typeof b.openSettings === 'function'
 }
 export const canOpenDesktopSettings = hasSettingsWindow(bridge)
+
+/** Can this shell copy a key by itself, and wipe it later (contract 4)? */
+export function canCopySecret(b) {
+  return contractOf(b) >= 4 && typeof b.copySecret === 'function'
+}
 
 /**
  * Opens the desktop app's own Settings window at a section ('general' | 'backend', the PC tools
@@ -172,6 +199,27 @@ export function desktopPopup(b = bridge) {
       try { return (p && typeof p.onState === 'function' && p.onState(fn)) || (() => {}) } catch { return () => {} }
     },
   }
+}
+
+// ── the caption (contract 5) ────────────────────────────────
+
+/** Does this shell keep a window for the small globe with its line (contract 5)? */
+export function hasCaption(b) {
+  return contractOf(b) >= 5 && !!b.caption && typeof b.caption.show === 'function' && typeof b.caption.hide === 'function'
+}
+export const canCaption = hasCaption(bridge)
+
+/**
+ * The caption's window, safe on any shell: below contract 5 both calls do nothing.
+ *   show()   at the bottom right of the screen the mouse is on, above every app; again = move it there now
+ *   hide()   off the screen (the window stays for the next time)
+ */
+export function desktopCaption(b = bridge) {
+  const call = (name) => {
+    if (!hasCaption(b)) return
+    try { b.caption[name]() } catch { /* the app is going away */ }
+  }
+  return { show: () => call('show'), hide: () => call('hide') }
 }
 
 // ── sign-in handoff (in the system browser) ─────────────────

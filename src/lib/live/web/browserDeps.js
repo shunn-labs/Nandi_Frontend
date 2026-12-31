@@ -80,6 +80,17 @@ function wakeThreshold() {
 }
 
 /** The engine's `deps` in a browser. */
+/** fn() when the network is back or a sound device came or went (Live tries again at once). → stop listening */
+function onBack(fn) {
+  const md = globalThis.navigator && navigator.mediaDevices
+  globalThis.addEventListener('online', fn)
+  if (md && md.addEventListener) md.addEventListener('devicechange', fn)
+  return () => {
+    globalThis.removeEventListener('online', fn)
+    if (md && md.removeEventListener) md.removeEventListener('devicechange', fn)
+  }
+}
+
 export function browserDeps() {
   return {
     locks: (globalThis.navigator && navigator.locks) || null,
@@ -99,5 +110,6 @@ export function browserDeps() {
     setRepeat: (fn, ms) => setInterval(fn, ms),
     clearRepeat: (t) => clearInterval(t),
     online: () => !(globalThis.navigator && navigator.onLine === false),
+    onBack,
   }
 }

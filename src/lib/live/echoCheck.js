@@ -178,7 +178,8 @@ export class LiveEchoCheck {
     if (muted) return 'Live is muted'
     if (conductor.speaking) return 'Nandi is speaking; try again in a moment'
     if (conductor.commandActive) return 'a command is running; cancel it first'
-    if (conductor.mode === 'dictation' || conductor.mode === 'busy') return `${conductor.mode} mode is on; end it first`
+    if (conductor.mode === 'dictation') return 'long listening is on; end it first'
+    if (conductor.mode === 'busy') return 'busy mode is on; end it first'
     return ''
   }
 }

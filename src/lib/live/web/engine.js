@@ -41,6 +41,9 @@
 //    fetches the brain's list of one-step commands it runs by rule (at each
 //    Live start, every 5 min, and at a new sign-in) and hands it to the judge;
 //    a low-risk command the judge matched to one carries the pick to the brain.
+//  - His word list (spec L-031), fetched the same way: the names and hard words
+//    he uses go to the transcriber; the judge reads a line with those words put
+//    right that are known to be mishearings.
 //
 //  Everything browser-specific comes in through `deps` (browserDeps.js in a
 //  page, fakes in engine.test.js). What the panel reads goes to onMessage:
@@ -57,8 +60,11 @@ import { Conductor } from '../conductor.js'
 import { IllegalStateError, LiveEchoCheck } from '../echoCheck.js'
 import { LiveEars } from '../ears.js'
 import { LiveGate } from '../gate.js'
+import { LiveLevel } from '../level.js'
 import { LiveMeter } from '../meter.js'
 import { QuickActionsFeed } from '../quickActions.js'
+import { WordsFeed } from '../words.js'
+import { Learned } from '../learned.js'
 import { Reporter } from '../reporter.js'
 import { CancelledError, cancelReason, childController, createScheduler, errMessage, isCancel, launch, monotonicNow } from '../scheduler.js'
 import { Sleeper } from '../sleeper.js'
@@ -123,11 +129,17 @@ export class LiveEngine {
    *             voiceGate: { check(line, signal) → { verdict, score } } checks each line's voice (spec L-011;
    *             only where a voiceprint exists: Live on the voice server)
    *             warmTts: true = open the voice's connection ahead of speech (spec L-015; the voice server)
+   *             spec L-028: level: false = no automatic volume; keepClip(id, line) keeps the recording of a line that is
+   *             surely his voice (line.raw, 16 kHz as the mic gave it); load() → how busy the machine is, for slow lines
+   *             spec L-029: idleSleepMin: the quiet minutes after which Nandi sleeps by herself, instead of the pack's; 0 = never
+   *             spec L-037: skipped: false = of the lines she left out only the last one counts, for a minute
+   *             spec L-031: words: false = without his word list (the pack's own key words, nothing put right)
    * storage     localStorage (keys, meter, day logs, task records), or a fake
    * brain       { getToken, url, httpUrl?, clientId, deviceName, recentChat? } – commands go to Nandi's brain; null =
    *             the test build's pretend commands (the lab). recentChat(n) → [{ who: owner|nandi, text }]:
    *             the chat's last lines, read at each wake for the judge. httpUrl: the brain's http(s) base for
-   *             GET /api/live/quick-actions (spec L-020); without it the judge knows no quick actions
+   *             GET /api/live/quick-actions (spec L-020) and /api/live/words (L-031); without it the judge knows no quick
+   *             actions, and the transcriber only the pack's key words
    *             (deps.random: the quick lines' chooser, Math.random by default)
    * voice       false = Live never speaks (the lab's pipeline mode: no voice credits)
    * sleeps      true (default) = Live starts asleep and wakes on "hey Nandi" (deps.loadWake) or wake();
@@ -150,6 +162,8 @@ export class LiveEngine {
     this.bus = new LiveBus({ wallMs, onError })
     this.meter = new LiveMeter({ storage, prices: pack.prices, micRate: pack.micRate, frameMs: pack.frameMs })
     this.store = new LiveStore({ storage })
+    /** What he corrected (spec L-035). The voice server gives one storage for all devices of an owner. */
+    this.learned = new Learned({ storage: deps.learned ?? storage, wallMs, onError })
     this.sched = createScheduler({ now: clock, onError })
     this.root = new AbortController()
     this.clipStore = deps.clips || new MemoryClipStore()
@@ -167,6 +181,7 @@ export class LiveEngine {
         else {
           this.link.warm()
           this.loadEarlier()                                      // the chat just before this conversation (L-005)
+          this.warmJudge()
         }
       }
       this.send(ev)
@@ -177,7 +192,8 @@ export class LiveEngine {
       bus: this.bus, store: this.store, timing: pack.brain.timing, defaultHoldS: pack.timing.holdS,
       onFinished: t => this.reporter.add(t), onNotice: t => this.notice(t), clock, scheduler: this.sched, wallMs,
       onEnded: t => this.timed(t), onError,
-      onPc: (t, outcome) => { if (this.session && this.session.conductor) this.session.conductor.pcOutcome(t, outcome) },
+      onPc: (t, outcome, line) => { if (this.session && this.session.conductor) this.session.conductor.pcOutcome(t, outcome, line) },
+      onScreen: (t) => { if (this.session && this.session.conductor) this.session.conductor.screenDone(t.answer, t.screen) },
     })
     this.reporter = new Reporter({
       voice: () => (this.session ? this.session.voice : null), judge: () => (this.session ? this.session.judge : null),
@@ -198,11 +214,13 @@ export class LiveEngine {
       })
       launch(sig => this.taskList.run(sig), { signal: this.root.signal, onError })   // the worker: up to max_running tasks at once
     }
+    const feed = brain && brain.httpUrl ? { fetch: deps.fetch, httpUrl: brain.httpUrl, getToken: brain.getToken,
+      setRepeat: deps.setRepeat, clearRepeat: deps.clearRepeat, onError } : null
     /** The brain's quick actions for the judge (spec L-020); null without brain.httpUrl. */
-    this.quickFeed = brain && brain.httpUrl
-      ? new QuickActionsFeed({ fetch: deps.fetch, httpUrl: brain.httpUrl, getToken: brain.getToken, setRepeat: deps.setRepeat,
-        clearRepeat: deps.clearRepeat, onError })
-      : null
+    this.quickFeed = feed && new QuickActionsFeed(feed)
+    /** His word list for the transcriber and the judge (spec L-031); null without brain.httpUrl, or switched off. */
+    this.wordsFeed = feed && deps.words !== false ? new WordsFeed(feed) : null
+    this.feeds = [this.quickFeed, this.wordsFeed].filter(Boolean)
   }
 
   get on() {
@@ -286,6 +304,8 @@ export class LiveEngine {
     const { pack, clock, sched, deps } = this
     const sig = s.ctl.signal
     s.facade = syncVad(s.vad)
+    /** The automatic volume (spec L-028): every awake frame goes through it before the speech detector. */
+    s.level = pack.level && deps.level !== false ? new LiveLevel({ rate: pack.micRate, ...pack.level }) : null
     s.gate = new LiveGate({ vad: s.facade, prerollMs: pack.timing.prerollMs, hangMs: pack.timing.hangMs,
       echoTailS: pack.timing.echoTailS, clock, frameMs: pack.frameMs })
     s.tts = this.speaks
@@ -302,11 +322,13 @@ export class LiveEngine {
       { scheduler: sched })
     s.conductor = new Conductor({ voice: s.voice, judge: s.judge, executor: s.executor, store: this.store, bus: this.bus,
       meter: this.meter, pack, scheduler: sched, setHang: ms => s.gate.setHang(ms), clock, signal: sig, onError: this.onError,
-      wallMs: this.wallMs, quickActions: () => (this.quickFeed ? this.quickFeed.text : '') })
+      wallMs: this.wallMs, quickActions: () => (this.quickFeed ? this.quickFeed.text : ''),
+      correct: t => (this.wordsFeed ? this.wordsFeed.correct(t) : t), learned: this.learned })
     s.ears = new LiveEars({ meter: this.meter, timing: pack.timing, scheduler: sched, clock, signal: sig, onError: this.onError,
       keepAudio: deps.voiceGate != null, micRate: pack.micRate,                     // voice ID keeps each line's audio (L-011)
-      sessionFactory: scribeFactory({ pack, tokens: s.tokens, WebSocket: deps.WebSocket, setTimer: deps.setTimer,
-        clearTimer: deps.clearTimer, now: clock }),
+      keepRaw: deps.keepClip != null,                                              // … and a recording as the mic gave it (L-028)
+      sessionFactory: scribeFactory({ pack, tokens: s.tokens, words: this.wordsFeed, WebSocket: deps.WebSocket,
+        setTimer: deps.setTimer, clearTimer: deps.clearTimer, now: clock }),
       onPartial: t => s.conductor.onPartial(t), onLine: l => s.conductor.onLine(l), onNotice: t => this.notice(t) })
     s.echo = new LiveEchoCheck({ voice: s.voice, room: () => s.gate.noiseDb, meter: this.meter, lines: n => s.clips.longest(n),
       storage: this.storage, sleep: (sec, g) => sched.sleep(sec, g), wallMs: this.wallMs })
@@ -318,6 +340,11 @@ export class LiveEngine {
     s.voice.onSaid = (text, how) => s.conductor.onSaid(text, how)
     s.conductor.ownerName = () => this.keys.value.name           // what Nandi calls the owner (Live settings)
     s.conductor.voiceGate = deps.voiceGate || null               // voice ID (spec L-011): the voice server's Live only
+    s.conductor.keepClip = deps.keepClip || null                 // spec L-028: likewise
+    s.conductor.load = deps.load || null
+    if (deps.idleSleepMin != null) s.conductor.idleSleepS = 60 * deps.idleSleepMin   // spec L-029: instead of the pack's
+    if (deps.skipped === false) s.conductor.findsSkipped = false  // spec L-037
+    if (deps.longListening === false) s.conductor.canLong = false // spec L-038
     if (this.link) {
       // small talk Haiku answered itself goes into Nandi's conversation too (spec L-008), in the background
       s.conductor.onExchange = (heard, said, lang) => {
@@ -337,7 +364,11 @@ export class LiveEngine {
       /** Asleep: the mic goes here (the wake word), not to the gate. */
       s.asleepEars = new AsleepEars({ word: s.wake, prerollMs: pack.timing.wakePrerollMs, ownVoiceTailS: pack.timing.ownVoiceTailS,
         clock, wall: () => this.wallMs() / 1000, frameMs: pack.frameMs })
-      s.sleeper = new Sleeper({ conductor: s.conductor, gate: s.gate, ears: s.ears, asleepEars: s.asleepEars,
+      // with the automatic volume the room level measured asleep (as the mic gives it) means nothing to the gate: it
+      // finds the room again in the kept 2 s; and "hey Nandi" in them sets the volume before the first sentence (L-028)
+      const gate = s.level ? { reset: () => s.gate.reset() } : s.gate
+      s.sleeper = new Sleeper({ conductor: s.conductor, gate, ears: s.ears, asleepEars: s.asleepEars,
+        onReplay: s.level ? frames => s.level.prime(frames) : null,
         voice: this.sleeperVoice(s), clips: key => s.clips.pick(key), store: this.store, meter: this.meter, bus: this.bus,
         feedAwake: f => this.feedAwake(s, f), reporter: this.reporter, scheduler: sched, signal: sig, onError: this.onError,
         chime: kind => s.chimes[kind], onFirstWake: g => this.firstWake(s, g), wakeOutcomeS: pack.timing.wakeOutcomeS, clock })
@@ -351,6 +382,7 @@ export class LiveEngine {
    */
   sleeperVoice(s) {
     return {
+      setStill: on => s.voice.setStill(on),
       playPcm: (text, pcm, signal) => s.voice.playPcm(text, pcm, signal),
       say: (text, signal) => s.voice.say(text, signal),
       sound: async (pcm, signal) => {
@@ -400,7 +432,7 @@ export class LiveEngine {
     this.bus.emit('listening', { on: true })
     if (this.link) {
       this.reporter.enabled = true
-      if (this.quickFeed) this.quickFeed.start()     // the brain's quick actions for the judge: now, then every 5 min (L-020)
+      for (const f of this.feeds) f.start()          // the brain's quick actions and his word list: now, then every 5 min
       this.refreshLink()
       if (!s.sleeper) {                              // always awake (the lab): kept from now on
         this.link.warm()
@@ -424,6 +456,16 @@ export class LiveEngine {
   /** The brain answers the sign-in check, or Live says why commands will wait. */
   async checkLink() {
     if (!(await this.taskList.checkLink())) this.notice(this.linkProblem())
+  }
+
+  /**
+   * Spec L-031: the judge's long instructions are loaded again at a wake, so that his first command after a quiet
+   * while does not wait for them (ClaudeJudge.warm says when it is worth a call).
+   */
+  warmJudge() {
+    const s = this.session
+    if (!s) return
+    launch(g => s.judge.warm(s.conductor.judgeContext('', false, this.clock()), g), { signal: s.ctl.signal, onError: this.onError })
   }
 
   /** Kotlin firstWake(): the first wake of a session makes the quick lines and checks the brain (nothing goes out before). */
@@ -450,6 +492,20 @@ export class LiveEngine {
     return true
   }
 
+  /**
+   * A phone or app call on this device (spec L-034): 'ringing' | 'on' | '' (over). Live sleeps through it (sleeper.js
+   * call()). → true when that is new to a Live that is on; one started in the middle of a call is told then.
+   */
+  async callState(state) {
+    const s = this.session
+    return s && s.sleeper ? s.sleeper.call(state === 'ringing' || state === 'on' ? state : '') : false
+  }
+
+  get inCall() {
+    const s = this.session
+    return s && s.sleeper ? s.sleeper.inCall : ''
+  }
+
   get asleep() {
     const s = this.session
     return !!(s && s.sleeper && s.sleeper.asleep)
@@ -474,7 +530,7 @@ export class LiveEngine {
     this.reporter.enabled = false
     this.reporter.clear()                            // nothing from before is told after Live is on again
     if (this.link) this.link.keep(false)             // let go once the running task (if any) is done
-    if (this.quickFeed) this.quickFeed.stop()        // no judge while off: the list is fetched again at the next start
+    for (const f of this.feeds) f.stop()             // not needed while off: fetched again at the next start
     if (dropped) this.notice(`Dropped ${dropped} command${dropped > 1 ? 's' : ''} not sent yet`)
     this.teardown(s)
     this.send({ type: 'control', control: false, listening: false })
@@ -519,7 +575,7 @@ export class LiveEngine {
     if (pending) pending.ctl.controller.abort(new CancelledError('disposed'))
     this.root.abort(new CancelledError('disposed'))
     this.stopIdlePump()
-    if (this.quickFeed) this.quickFeed.stop()
+    for (const f of this.feeds) f.stop()
     this.offBus()
   }
 
@@ -582,9 +638,10 @@ export class LiveEngine {
           this.replayStep(s)
           continue
         }
+        const x = s.level ? s.level.apply(f) : f
         let probs
         try {
-          probs = await s.vad.process(f)
+          probs = await s.vad.process(x)
         } catch (e) {
           probs = []
           if (!s.vadFailed) {
@@ -594,9 +651,13 @@ export class LiveEngine {
         }
         if (this.session !== s) break
         if (!(s.sleeper && s.sleeper.asleep)) {    // put to sleep meanwhile: the frame is never gated or sent
+          if (s.level) {
+            s.level.learn(probs, s.gate.guarding())  // never from Nandi's own voice
+            s.gate.gainDb = s.level.gainDb
+          }
           s.facade.set(probs)
           try {
-            this.awakeFrame(s, f)
+            this.awakeFrame(s, x)
           } catch (e) {
             this.onError(e)
           }
@@ -664,7 +725,7 @@ export class LiveEngine {
     if (this.lastToken !== undefined) this.link.reset()   // a new sign-in: the kept connection used the old one
     this.lastToken = token
     this.taskList.setLink(token ? this.link : null)
-    if (this.quickFeed) this.quickFeed.refresh()          // a new sign-in gets the quick actions at once; signed out empties them (L-020)
+    for (const f of this.feeds) f.refresh()               // a new sign-in gets the lists at once; signed out empties them
   }
 
   /**
@@ -824,7 +885,7 @@ export class LiveEngine {
 
   /** The panel's opening message (control = this page drives Live). */
   hello(control) {
-    return { type: 'hello_ok', control, listening: this.session != null, asleep: this.asleep,
+    return { type: 'hello_ok', control, listening: this.session != null, asleep: this.asleep, call: this.inCall,
       link: this.link ? this.taskList.linkState : 'none', door: this.doorOn(), pc_mode: this.pcMode(), tasks: this.tasks() }
   }
 

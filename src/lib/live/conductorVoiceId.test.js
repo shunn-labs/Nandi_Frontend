@@ -2,8 +2,10 @@
 // only the owner's voice acts. Someone else who says the name hears one short line (at most once a
 // minute); other talk is ignored silently; a short line counts as his when his voice was confirmed in
 // the last 20 s; without a voiceprint (unknown) or when the check fails, Live behaves as before.
+// (What a voice that is not surely his may do: conductorHearing.test.js, spec L-028.)
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { LiveMode } from './conductor.js'
 import { LiveEars } from './ears.js'
 import { LiveGateOut } from './gate.js'
 import { LiveMeter } from './meter.js'
@@ -112,11 +114,18 @@ test('a_short_line_counts_as_his_within_20_s_of_his_voice', () => runTest(async 
   m.clock.advance(25)                                             // 35 s after his voice was last confirmed
   await m.c.handle(said(SHORT, 1035))
   await s.advanceUntilIdle()
+  assert.equal(last(lines(m.c)).what, 'not sure enough to act: asked to say it again', 'spec L-028: no longer dropped in silence')
+  assert.equal(m.judge.calls.length, 3)
+  assert.deepEqual(m.ex.ran, ['turn off the lights', 'turn off the lights'], 'only the two of his voice ran')
+  assert.deepEqual(m.voice.clips.filter(k => k === 'not_owner'), [], 'never refused aloud: too short to tell')
+  m.c.mode = LiveMode.IDLE                                         // nobody talks with Nandi, and no name: as before
+  m.clock.advance(60)
+  await m.c.handle(said(SHORT, 1095))
+  await s.advanceUntilIdle()
   assert.equal(last(lines(m.c)).to, 'skip')
   assert.equal(last(lines(m.c)).what, 'too short to know the voice')
-  assert.equal(m.judge.calls.length, 3, 'spec L-015: the early call for it…')
-  assert.ok(m.judge.signals[2].aborted, '…is cancelled: no verdict for a line nobody can vouch for')
-  assert.deepEqual(m.voice.clips.filter(k => k === 'not_owner'), [], 'never refused aloud: too short to tell')
+  assert.equal(m.judge.calls.length, 4, 'spec L-015: the early call for it…')
+  assert.ok(m.judge.signals[3].aborted, '…is cancelled: no verdict for a line nobody can vouch for')
 }))
 
 test('without_a_voiceprint_or_when_the_check_fails_live_acts_as_before', () => runTest(async (s) => {
@@ -199,4 +208,66 @@ for (const keepAudio of [true, false]) {
 test('pack_v8_is_what_the_conductor_uses', () => runTest(async (s) => {
   const m = make(s, {})
   assert.deepEqual(m.c.vid, pack.voiceId)
+}))
+
+// ── the score of a line with too little speech (spec L-030, pack v25) ───
+const { shortHis, shortNot } = pack.voiceId
+const NEARLY = 'Nandi, are you there?'
+
+test('a_short_line_that_sounds_like_him_is_his_but_the_brain_still_hears_short', () => runTest(async (s) => {
+  assert.deepEqual([shortHis, shortNot], [0.5, 0.12])
+  const m = make(s, { [SHORT]: { verdict: 'short', score: 0.58 }, [NEARLY]: { verdict: 'short', score: 0.5 } })
+  await m.c.handle(said(NEARLY))
+  await s.advanceUntilIdle()
+  assert.deepEqual([last(lines(m.c)).what, m.voice.clips], ['presence', ['presence']])
+  m.clock.advance(60)                                            // no conversation is open, and he was not confirmed lately
+  m.c.tick()
+  const idle = v('nandi', 'quick_command', 0.95, 'Okay.', 'turn off the lights')
+  m.judge.verdicts = () => idle
+  await m.c.handle(said(SHORT, m.clock.t))
+  await s.advanceUntilIdle()
+  assert.deepEqual([last(lines(m.c)).to, last(lines(m.c)).voice], ['nandi', 'short 0.58'])
+  assert.deepEqual(m.c.heardVoice, { verdict: 'short', score: 0.58, via: 'voice' }, 'a card is not allowed by such a line')
+  assert.equal(m.c.ownerHeardAt, -1e9, 'and the lines after it inherit nothing from it')
+}))
+
+test('a_short_line_nothing_like_him_is_somebody_elses_also_just_after_he_spoke', () => runTest(async (s) => {
+  const m = make(s, { [SHORT]: { verdict: 'short', score: 0.1 }, 'Nandi, lights': { verdict: 'short', score: 0.05 } })
+  await m.c.handle(said(LIGHTS))                                  // he is confirmed …
+  await s.advanceUntilIdle()
+  await m.c.handle(said(SHORT, 1003))                             // … and a TV says something short
+  await s.advanceUntilIdle()
+  assert.deepEqual([last(lines(m.c)).to, last(lines(m.c)).what], ['skip', "not the owner's voice"])
+  await m.c.handle(said('Nandi, lights', 1006))
+  await s.advanceUntilIdle()
+  assert.equal(m.voice.clips.includes('not_owner'), false, 'a few words are too little to refuse somebody aloud')
+}))
+
+test('between_the_two_it_is_as_before', () => runTest(async (s) => {
+  const m = make(s, { [SHORT]: { verdict: 'short', score: 0.3 } })
+  await m.c.handle(said(SHORT))
+  await s.advanceUntilIdle()
+  assert.equal(last(lines(m.c)).what, 'too short to know the voice')
+  await m.c.handle(said(LIGHTS, 1010))
+  await m.c.handle(said(SHORT, 1013))
+  await s.advanceUntilIdle()
+  assert.equal(last(lines(m.c)).to, 'nandi', 'just after he was confirmed it counts as his')
+}))
+
+test('other_people_talk_haiku_waits_until_the_voice_is_known', () => runTest(async (s) => {
+  const tv = ['and now the weather for tomorrow', 'it will be sunny in the morning', 'with some rain in the evening', 'back to the studio now']
+  const m = make(s, Object.fromEntries(tv.map(x => [x, { verdict: 'other', score: 0.05 }])))
+  for (const [i, x] of tv.entries()) {
+    await m.c.handle(said(x, 1000 + 10 * i))
+    await s.advanceUntilIdle()
+  }
+  assert.equal(m.judge.calls.length, 2, 'the first two were begun in case it was him, the others not')
+  await m.c.handle(said('and one more thing', 1050))              // his voice again (not his turn to Nandi): judged after the check …
+  await s.advanceUntilIdle()
+  assert.equal(m.judge.calls.length, 3)
+  m.gate.calls.length = 0
+  await m.c.handle(said('so what else', 1060))                    // … and from then on as early as always
+  await s.advanceUntilIdle()
+  assert.equal(m.c.others, 0)
+  assert.equal(m.judge.calls.length, 4)
 }))

@@ -12,6 +12,7 @@
 //                          timers on a Clock and its replies in the test scope
 //    brainMode, FakeLink   the conductor in brain mode: a task list and a reporter
 //    doorMode, DoorLink    … with the brain's voice door: every frame is kept, the test answers it
+//    onScreen              the door's answer to a line about the cards (link.canScreen = true: the brain can do them)
 //    fr, num, Word         asleep: numbered 10 ms frames and a wake word that fires on cue
 //    pack, cases           the conversation pack and rule-cases.json
 // ═══════════════════════════════════════════════════════════
@@ -28,7 +29,7 @@ import { Reporter } from '../reporter.js'
 import { createScheduler, deferred, launch, throwIfCancelled } from '../scheduler.js'
 import { LiveStore } from '../store.js'
 import { TaskList } from '../tasks.js'
-import { HeardLine, Tidy, Verdict } from '../types.js'
+import { HeardLine, Verdict } from '../types.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 
@@ -166,6 +167,8 @@ export class FakeVoice {
     this.overlap = false
     /** The sleeper's audio (Kotlin SleeperTest.SleepVoice): a goodnight text, or "chime". */
     this.played = []
+    /** He is on a call (spec L-034): nothing is said and no sound is made. */
+    this.still = false
   }
 
   overlaps() { return this.overlap }
@@ -173,20 +176,24 @@ export class FakeVoice {
   lastText() { return this.said.length ? this.said[this.said.length - 1] : '' }
   recentTexts(n) { return this.said.slice(-n) }
   stop() { this.stopped++; this.speaking = false }
+  setStill(on) {
+    if (on && !this.still) this.stop()
+    this.still = on
+  }
   /** opts as LiveVoice.say (spec L-023): hold() true = null, nothing said. */
   async say(text, signal, { hold, onStart } = {}) {
-    if (hold && hold()) return null
+    if (this.still || (hold && hold())) return null
     this.said.push(text)
     if (onStart) onStart()
     return true
   }
   async clip(key, signal, { hold } = {}) {
-    if (hold && hold()) return null
+    if (this.still || (hold && hold())) return null
     this.clips.push(key)
     return true
   }
-  async playPcm(text) { this.played.push(text); return true }
-  async sound() { this.played.push('chime'); return true }        // (which one: the conductor's own `sound`, see pcMode())
+  async playPcm(text) { if (this.still) return null; this.played.push(text); return true }
+  async sound() { if (this.still) return false; this.played.push('chime'); return true }   // (which one: the conductor's own `sound`, see pcMode())
 }
 
 export class FakeJudge {
@@ -195,7 +202,11 @@ export class FakeJudge {
     this.calls = []
     /** The signal of each judge call (spec L-015: an early call nobody used is cancelled). */
     this.signals = []
-    this.tidyCalls = []
+    /** spec L-038: the pieces of something long that got a look, and what the small AI made of each (null: nothing). */
+    this.longs = []
+    this.read = () => null
+    this.finds = []
+    this.found = () => []
     /** Brain mode: the facts each report call got, and the line it answers with. */
     this.reports = []
     this.reportLine = 'Sir, the lights are off.'
@@ -210,9 +221,15 @@ export class FakeJudge {
     return this.verdicts(ctx.line) ?? new Verdict('unclear', 'none', 0.2, '', '', 'en')
   }
 
-  async tidy(lines) {
-    this.tidyCalls.push([...lines])
-    return new Tidy('Tomorrow', lines.slice(1), `Sir, ${lines.length - 1} points. Save कर दूँ?`)
+  /** spec L-037: which left-out lines he means: `finds(lines, words)` → their places, [] or null (it fails); none by default. */
+  async find(lines, words) {
+    this.finds.push({ lines, words })
+    return this.found(lines, words)
+  }
+
+  async long(ask) {
+    this.longs.push(ask)
+    return this.read(ask)
   }
 
   async report(facts) {
@@ -269,6 +286,7 @@ export function makeConductor(s, clock = new Clock(), verdicts = () => null) {
 export class FakeLink {
   constructor() {
     this.cancelled = []
+    this.canUnsure = true                                        // spec L-028: a brain that knows an unsure voice
   }
 
   async run() { throw new Error('not used') }
@@ -316,6 +334,9 @@ export class DoorLink extends FakeLink {
   }
 }
 
+/** The door's answer to a line about the cards on his screen (spec L-025). */
+export const onScreen = (sound = 'ok', say = '') => ({ status: 'screen', sound, say })
+
 /** Brain mode with the door; `answers` as in DoorLink. */
 export function doorMode(s, m, clock, answers) {
   const b = brainMode(s, m, clock)
@@ -339,7 +360,7 @@ export function pcMode(s, m, clock, { canPc = true, answers } = {}) {
   b.link.prepared = []
   b.link.prepare = async (words) => { b.link.prepared.push(words); return true }
   b.tl.setLink(b.link)
-  b.tl.onPc = (t, outcome) => m.c.pcOutcome(t, outcome)
+  b.tl.onPc = (t, outcome, line) => m.c.pcOutcome(t, outcome, line)
   b.sounds = []
   m.c.sound = async (kind) => { b.sounds.push(kind) }
   b.modes = () => m.c.bus.history.filter(e => e.kind === 'pc_mode').map(e => [e.on, e.why])
@@ -404,6 +425,9 @@ export function verdictMap(pairs) {
 export function heard(text, at = 1000) {
   return new HeardLine(text, 'en', at - 1, at, 200)
 }
+
+/** She is listening to something long (spec L-038). */
+export const listening = (m, first = '', at = 1000) => m.c.handle(heard(`Nandi, activate long listening mode. ${first}`.trim(), at))
 
 export function lines(c) {
   return c.bus.history.filter(e => e.kind === 'line')

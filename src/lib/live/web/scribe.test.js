@@ -194,7 +194,32 @@ test('the factory builds the core URL (multilingual or not) and the pack mic rat
   const b = make(false, () => {})
   await a.open()
   await b.open()
-  assert.equal(net.sockets[0].url, `${BASE}&token=t1`)
+  const langs = { languages: pack.models.sttLanguages, times: true }                   // spec L-028
+  assert.equal(net.sockets[0].url, `${ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, true, pack.micRate, langs)}&token=t1`)
   assert.equal(net.sockets[1].url, `${ScribeProtocol.buildUrl(pack.models.stt, pack.models.sttKeyterms, false, pack.micRate)}&token=t2`)
-  assert.ok(!net.sockets[1].url.includes('multilang_mode'))
+  assert.ok(!/multilang_mode|language_code|include_timestamps/.test(net.sockets[1].url), 'refused before: none of it')
+})
+
+test('his word list: its key words in the URL, its sentence with the first sound only; without it, or refused before, neither (spec L-031)', async () => {
+  const net = new FakeNet()
+  let n = 0
+  const tokens = new TokenPool({ mint: async () => `t${++n}`, now: () => 0, keepSpare: false })
+  const words = { focus: ['Nandi', 'PC agent'], context: 'Nandi, मेरा Dak खोलो।', terms(own) { return this.focus.length ? this.focus : own } }
+  const make = scribeFactory({ pack, tokens, words, WebSocket: net.WebSocket, setTimer: () => 0, clearTimer: () => {}, now: () => 0 })
+  const open = async (...a) => {
+    const s = make(true, () => {}, ...a)
+    await s.open()
+    await s.send(new Uint8Array(2))
+    await s.send(new Uint8Array(2))
+    await s.commit()
+    const ws = net.sockets.at(-1)
+    return [new URL(ws.url).searchParams.getAll('keyterms'), ws.sent.map(m => m.previous_text)]
+  }
+  assert.deepEqual(await open(), [['Nandi', 'PC agent'], ['Nandi, मेरा Dak खोलो।', undefined, undefined]])
+  assert.deepEqual(await open(false), [pack.models.sttKeyterms, [undefined, undefined, undefined]], 'refused before')
+  words.focus = ['Bhringi']                                         // a newer list: the next connection has it
+  words.context = ''
+  assert.deepEqual(await open(), [['Bhringi'], [undefined, undefined, undefined]])
+  words.focus = []
+  assert.deepEqual(await open(), [pack.models.sttKeyterms, [undefined, undefined, undefined]], 'an empty list')
 })

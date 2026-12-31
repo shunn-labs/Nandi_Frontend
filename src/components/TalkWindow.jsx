@@ -4,6 +4,7 @@ import Markdown from './Markdown.jsx'
 import { WorkCard } from './WorkStack.jsx'
 import { progressLine, waitingPrompt } from '../lib/work.js'
 import { cardLabel, firstSentence } from '../lib/messages.js'
+import { roman } from '../lib/roman.js'
 import './TalkWindow.css'
 
 // While the box is up it redraws this often (the cards' clocks).
@@ -66,8 +67,10 @@ function TalkWindow({ store, leaving = false }) {
         </button>
       </header>
       <div className="talk__col" ref={colRef} onScroll={onScroll}>
-        {d.turns.map((t, i) => <TalkTurn key={t.id} t={t} d={d} now={now} newest={i === 0} />)}
-        {!d.turns.length && <p className="talk__empty">{label}</p>}
+        <div className="talk__list">
+          {d.turns.map((t, i) => <TalkTurn key={t.id} t={t} d={d} now={now} newest={i === 0} />)}
+          {!d.turns.length && <p className="talk__empty">{label}</p>}
+        </div>
       </div>
     </div>
   )
@@ -86,13 +89,13 @@ function TalkTurn({ t, d, now, newest }) {
     return (
       <div className={`talk__turn talk__turn--single${newest ? ' talk__turn--newest' : ''}`}>
         {l.who === 'nandi'
-          ? <p className="talk__nandi talk__nandi--short">{l.text}</p>
-          : <p className="talk__you talk__you--aside">{l.text}</p>}
+          ? <p className="talk__nandi talk__nandi--short">{roman(l.text)}</p>
+          : <p className="talk__you talk__you--aside">{roman(l.text)}</p>}
       </div>
     )
   }
   const nandi = t.nandi
-  const long = !!(nandi && nandi.panel && !nandi.live)
+  const long = !!(nandi && (nandi.panel || nandi.elsewhere) && !nandi.live)
   const command = t.command || (t.you && t.you.text) || ''
   const heard = t.command && t.you ? t.you.text : ''
   const lines = (t.lines || []).filter(l => l.text && !(nandi && nandi.text && nandi.text.includes(l.text)))
@@ -101,8 +104,8 @@ function TalkTurn({ t, d, now, newest }) {
       {command && (
         <div className="talk__ask">
           <span className="talk__tag talk__tag--cmd" title="What Nandi sent to the brain">Command</span>
-          <p className="talk__cmd">{command}</p>
-          {heard && <p className="talk__heard" title="What you said">“{heard}”</p>}
+          <p className="talk__cmd">{roman(command)}</p>
+          {heard && <p className="talk__heard" title="What you said">“{roman(heard)}”</p>}
         </div>
       )}
       {t.card && (
@@ -118,12 +121,12 @@ function TalkTurn({ t, d, now, newest }) {
       {(nandi || lines.length > 0) && (
         <div className="talk__reply">
           <span className="talk__tag talk__tag--nandi">Nandi</span>
-          {lines.map((l, i) => <p key={i} className="talk__aside">{l.text}</p>)}
+          {lines.map((l, i) => <p key={i} className="talk__aside">{roman(l.text)}</p>)}
           {nandi && (
             <div className={`talk__nandi${nandi.isError ? ' talk__nandi--error' : ''}`}>
               {nandi.thinking ? <i className="msg__thinking">{nandi.progress || 'Thinking…'}</i>
-                : long ? <>{nandi.spoken || firstSentence(plain(nandi.text), 200)} <span className="talk__note">the whole answer is in its window</span></>
-                : nandi.live ? nandi.text
+                : long ? <>{roman(nandi.spoken) || firstSentence(plain(nandi.text), 200)} <span className="talk__note">{nandi.elsewhere ? 'the rest is on the card it opened' : 'the whole answer is on its card'}</span></>
+                : nandi.live ? roman(nandi.text)
                 : <Markdown>{nandi.text}</Markdown>}
             </div>
           )}

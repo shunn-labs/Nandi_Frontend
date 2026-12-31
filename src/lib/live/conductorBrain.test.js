@@ -3,8 +3,8 @@
 // the reporter, and the stop words follow the brain-mode rules.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { LiveMode, PendingSave, dictationHandoff } from './conductor.js'
-import { JudgeContext, Tidy, Verdict } from './types.js'
+import { LiveMode } from './conductor.js'
+import { JudgeContext, Verdict } from './types.js'
 import { Clock, brainMode, heard, lines, makeConductor, pack, runTest, v, verdictMap } from './test/testRig.js'
 
 const hold = pack.timing.holdS
@@ -166,43 +166,7 @@ test('cancel_by_voice_or_from_the_screen', () => runTest(async (s) => {
   assert.deepEqual(b.link.cancelled, [t.id])
 }))
 
-test('a_saved_plan_also_goes_to_nandis_notes', () => runTest(async (s) => {
-  const clock = new Clock()
-  const m = make(s, clock)
-  const b = brainMode(s, m, clock)
-  m.c.pendingSave = new PendingSave(new Tidy('Tomorrow', ['Gym at 6', 'Project review at 10'], 'Save कर दूँ?'),
-    ['subah chhe baje gym', 'das baje project review'], clock.t + pack.timing.saveConfirmS)
-  await m.c.handle(heard('haan'))
-  await s.advanceUntilIdle()
-  assert.equal(b.tl.tasks.length, 1)
-  const t = b.tl.tasks[0]
-  assert.equal(t.text, 'I dictated this to you, starting with: "subah chhe baje gym". Do what I asked in it; '
-    + 'if I only asked you to note it, save it in my notes. Title: Tomorrow. Points: Gym at 6; Project review at 10')
-  assert.equal(t.readyAt, clock.t)                                // no hold: you just said yes
-  assert.equal(m.store.notes().filter(n => n.name.endsWith('.md')).length, 1)   // and the local note, as before
-}))
-
-test('a_dictated_command_reaches_the_brain_with_his_opening_words', () => runTest(async (s) => {
-  // 14 Dec: "add RTK, GNSS … to my pending task sheet" was taken as dictation and handed over as
-  // "Save this plan in my notes": the brain made a note. His first line now goes with it (spec L-010).
-  const clock = new Clock()
-  const m = make(s, clock)
-  const b = brainMode(s, m, clock)
-  m.c.pendingSave = new PendingSave(new Tidy('RTK and GNSS study', ['RTK, GNSS', 'Orthomosaic'], 'Save कर दूँ?'),
-    ['Nandi meri pending task sheet mein ek row add karo', 'RTK GNSS seekhna hai', 'orthomosaic bhi'],
-    clock.t + pack.timing.saveConfirmS)
-  await m.c.handle(heard('haan'))
-  await s.advanceUntilIdle()
-  const t = b.tl.tasks[0]
-  assert.ok(t.text.startsWith('I dictated this to you, starting with: "Nandi meri pending task sheet mein ek row add karo".'))
-  assert.ok(t.text.includes('Do what I asked in it'))
-  assert.ok(!t.text.startsWith('Save this plan'))
-  assert.equal(dictationHandoff([' ', 'note: milk'], '', ['milk']),
-    'I dictated this to you, starting with: "note: milk". Do what I asked in it; if I only asked you to note it, save it in my notes. Points: milk')
-  assert.ok(dictationHandoff(['x'.repeat(500)], 'T', ['p']).includes('"' + 'x'.repeat(300) + '"'))   // the opening line is capped
-}))
-
-test('no_report_starts_while_a_line_is_judged_or_in_dictation', () => runTest(async (s) => {
+test('no_report_starts_while_a_line_is_judged_or_in_long_listening', () => runTest(async (s) => {
   const clock = new Clock()
   const m = make(s, clock)
   const b = brainMode(s, m, clock)
@@ -213,9 +177,8 @@ test('no_report_starts_while_a_line_is_judged_or_in_dictation', () => runTest(as
   clock.advance(5.0)
   m.c.thinking = 1
   m.c.tick()
-  m.c.mode = LiveMode.DICTATION
+  m.c.mode = LiveMode.LONG
   m.c.thinking = 0
-  m.c.finishing = true                                            // (no dictation timers in this test)
   m.c.tick()
   await s.advanceUntilIdle()
   assert.equal(m.voice.said.length, 0)
@@ -538,6 +501,25 @@ test('the_judge_sees_the_brains_quick_actions_in_its_context', () => runTest(asy
   await m.c.handle(heard('Nandi fan chalao'))
   assert.ok(!m.judge.calls[2].render().includes('quick_actions'), 'a failing getter never loses the line')
   assert.equal(m.judge.calls.length, 3)
+}))
+
+test('the_judge_reads_the_right_words_and_the_brain_gets_his_as_heard', () => runTest(async (s) => {        // spec L-031
+  const clock = new Clock()
+  const m = make(s, clock, () => vr('', 'Open Bhringi', 'low'))
+  const b = brainMode(s, m, clock)
+  m.c.correct = text => text.replace('Brinki', 'Bhringi')
+  await m.c.handle(heard('Nandi open Brinki'))
+  clock.advance(5)
+  await m.c.handle(heard('Nandi show me the fan'))
+  m.c.correct = () => { throw new Error('no list') }
+  clock.advance(5)
+  await m.c.handle(heard('Nandi open Brinki again'))
+  assert.deepEqual(m.judge.calls.map(c => /NEW LINE: "(.*)"$/.exec(c.render())[1]),
+    ['Nandi open Bhringi', 'Nandi show me the fan', 'Nandi open Brinki again'], 'a failing list never loses the line')
+  assert.deepEqual(m.judge.calls.map(c => c.line), ['Nandi open Brinki', 'Nandi show me the fan', 'Nandi open Brinki again'])
+  assert.deepEqual(lines(m.c).map(r => [r.text, r.read]),
+    [['Nandi open Brinki', 'Nandi open Bhringi'], ['Nandi show me the fan', undefined], ['Nandi open Brinki again', undefined]], 'the record has both')
+  assert.equal(b.tl.tasks[0].words, 'Nandi open Brinki')
 }))
 
 // ── spec L-021: the judge's effort level, several tasks at once ─────────
