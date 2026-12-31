@@ -480,6 +480,97 @@ test('after a call: answers and failures are told, a light that went off is not'
 }))
 
 // ── the store, the ears, the chimes ─────────────────────────────────────
+// ── one device answers (spec L-040) ─────────────────────────────────────
+/** Asleep, with "hey Nandi" weighed against his other devices: answers = what the voice server says, in turn (a promise may be one). */
+async function weighed(s, answers, opts = {}) {
+  const r = await asleepRig(s, { word: [240, 500, 900], ...opts })
+  r.asked = []
+  r.said = []
+  r.s.mayWake = (w) => { r.asked.push(w.reason); return answers.shift() }
+  r.c.bus.subscribe((ev) => { if (ev.kind === 'sleep') r.said.push([ev.asleep, ev.reason]) })
+  /** Frames from..to; the wake it brings, if any. */
+  r.hear = (from, to) => {
+    let w = null
+    for (let i = from; i <= to; i++) w = r.asleepEars.feed(fr(i))[1] ?? w
+    return w
+  }
+  return r
+}
+
+test('another device of his answers: she stays asleep without a sound, and the word works again', () => runTest(async (s) => {
+  const r = await weighed(s, [false, true])
+  assert.equal(await r.s.wake(r.hear(0, 240)), false)
+  assert.ok(r.allAsleep())
+  assert.deepEqual(r.said, [[true, 'start']], 'a device that streams after its wake word is told to stop')
+  assert.deepEqual([r.voice.played.length, r.ears.started, r.heard.length, r.s.woken], [0, 0, 0, 0])
+  assert.equal(r.wakes('wake').length, 0, 'no wake in the records')
+  assert.equal(r.asleepEars.ring.length, 0, 'what was kept for her is dropped')
+  assert.equal(await r.s.wake(r.hear(241, 500)), true, 'the next time it is this one')
+  await s.advanceUntilIdle()
+  assert.ok(r.allAwake())
+  assert.deepEqual(r.asked, ['word', 'word'])
+  assert.deepEqual(r.said.at(-1), [false, 'word'])
+}))
+
+test('what he says while it is weighed is not lost', () => runTest(async (s) => {
+  let yes
+  const r = await weighed(s, [new Promise((ok) => { yes = ok })])
+  const waking = r.s.wake(r.hear(0, 240))
+  await s.runCurrent()
+  assert.ok(r.s.asleep && r.s.deciding != null)
+  assert.equal(r.hear(241, 300), null, 'one question is enough')
+  yes(true)
+  assert.equal(await waking, true)
+  assert.deepEqual([r.heard[0], r.heard.at(-1), r.heard.length], [41, 300, 260], 'from 2 s before the word to the last frame')
+  assert.equal(r.s.deciding, null)
+}))
+
+test('a question that fails wakes her: two answers are better than none', () => runTest(async (s) => {
+  const r = await weighed(s, [Promise.reject(new Error('no answer'))])
+  const errors = []
+  r.s.onError = e => errors.push(e.message)
+  assert.equal(await r.s.wake(r.hear(0, 240)), true)
+  assert.deepEqual(errors, ['no answer'])
+}))
+
+test('switched off while it is weighed: nothing starts', () => runTest(async (s) => {
+  for (const may of [true, false]) {
+    let answer
+    const r = await weighed(s, [new Promise((ok) => { answer = ok })])
+    const waking = r.s.wake(r.hear(0, 240))
+    await s.runCurrent()
+    r.s.close()
+    answer(may)
+    assert.equal(await waking, false)
+    assert.deepEqual([r.ears.started, r.said, r.asleepEars.asleep], [0, [], false])
+  }
+}))
+
+test('a call that is picked up while it is weighed: she stays asleep', () => runTest(async (s) => {
+  let yes
+  const r = await weighed(s, [new Promise((ok) => { yes = ok })])
+  const waking = r.s.wake(r.hear(0, 240))
+  await r.s.call('on')
+  yes(true)
+  assert.equal(await waking, false)
+  assert.ok(r.allAsleep())
+}))
+
+test('he called her at another device: asleep without a word, and what she was saying is still to be told', () => runTest(async (s) => {
+  const r = await awakeRig(s, { outcomeS: 0 })
+  const flight = result(r, ANSWER)
+  r.rep.box.length = 0                                            // being told just now
+  r.voice.speaking = true
+  await r.s.sleep('moved')
+  await s.advanceUntilIdle()
+  assert.ok(r.allAsleep())
+  assert.equal(r.voice.speaking, false)
+  assert.equal(r.voice.played.length, 0, 'no goodbye, no chime')
+  assert.equal(r.rep.hushed, false, 'cut off by the move, not by "ruko"')
+  assert.equal(flight.told, false)
+  assert.equal(r.s.lastSleep, 'moved')
+}))
+
 test('old_wake_logs_are_cleaned_up', () => {
   const storage = new MemoryStorage()
   storage.setItem('nandi.live.index', JSON.stringify({ wakes: ['2020-01-01'] }))

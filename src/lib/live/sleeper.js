@@ -23,6 +23,10 @@
 //           3. a short goodbye (a saved version, or said live if not saved yet) and the sleep chime;
 //              by herself (reason "idle") she goes without a sound
 //
+//  Several devices of his hear "hey Nandi" (spec L-040): where the voice server runs them all, each asks mayWake()
+//  before it wakes, and one answers. The others stay asleep; the one she was awake at falls asleep without a word
+//  (reason "moved"): the talk goes on at the new one, and so does what is still to be told.
+//
 //  A card the brain asks about on this device (spec L-017) wakes Live too: reason "card", without a chime,
 //  and it goes back to sleep without a word (the conductor decides when). It is no false wake.
 //
@@ -47,11 +51,13 @@ import { launch } from './scheduler.js'
 import { liveData } from './types.js'
 
 export const WATCHED = ['stt_sent_s', 'stt_sessions', 'llm_calls', 'tts_chars']
+/** Asleep for these reasons without a goodbye and a chime: he did not send her to sleep here. */
+const SILENT = new Set(['card', 'idle', 'moved'])
 
 export class Sleeper {
   constructor({
     conductor, gate, ears, asleepEars, voice, clips, store, meter, bus, feedAwake, reporter = null,
-    onReplay = null, scheduler, signal, onError = (e) => console.error('[live] sleeper job failed:', e),
+    onReplay = null, mayWake = null, scheduler, signal, onError = (e) => console.error('[live] sleeper job failed:', e),
     chime = kind => makeChime(kind), onFirstWake = null, wakeOutcomeS = 30.0,
     clock = () => Date.now() / 1000,
   }) {
@@ -68,6 +74,10 @@ export class Sleeper {
     this.reporter = reporter
     /** The kept audio of a wake, all of it, just before it goes to Live frame by frame (spec L-028: the volume is set from it). */
     this.onReplay = onReplay
+    /** (wake) → may she wake here, or does another device of his answer (spec L-040)? null: this is his only one. */
+    this.mayWake = mayWake
+    /** While that is asked: a promise, for a tap or a card's question that comes just then. */
+    this.deciding = null
     this.scheduler = scheduler
     this.signal = signal
     this.onError = onError
@@ -105,13 +115,17 @@ export class Sleeper {
   }
 
   // ── wake ────────────────────────────────────────────────────────────
-  /** Hands the mic to Live. False if Live is awake already or the wake came too late. */
+  /** Hands the mic to Live. False if Live is awake already, the wake came too late, or it is not for this device. */
   async wake(w) {
     if (!this.asleep) return false
-    if (w.reason === 'word' && this.inCall === 'on') {           // spec L-036: said in a call, by him or the other side
-      this.asleepEars.sleep()                                    // the kept audio is dropped, and
-      this.bus.emit('sleep', { asleep: true, reason: this.lastSleep })   // a device that streams after its wake word stops
-      return false
+    const inCall = () => w.reason === 'word' && this.inCall === 'on'                 // spec L-036: said in a call, by him or the other side
+    if (inCall()) return this.stayAsleep()
+    if (this.mayWake != null) {                                  // spec L-040; what he says meanwhile is kept
+      this.deciding = Promise.resolve(this.mayWake(w)).catch((e) => { this.onError(e); return true })
+      const may = await this.deciding
+      this.deciding = null
+      if (this.asleepEars.pending !== w) return false            // Live was switched off meanwhile
+      if (!may || inCall()) return this.stayAsleep()
     }
     this.gate.reset(this.asleepEars.floorHint())
     this.ears.start()
@@ -152,6 +166,13 @@ export class Sleeper {
     }
     this.woken++
     return true
+  }
+
+  /** The word was heard here, but she does not wake: the kept audio is dropped, and a device that streams after its word stops. */
+  stayAsleep() {
+    this.asleepEars.sleep()
+    this.bus.emit('sleep', { asleep: true, reason: this.lastSleep })
+    return false
   }
 
   /**
@@ -217,8 +238,8 @@ export class Sleeper {
   // ── sleep ───────────────────────────────────────────────────────────
   /**
    * The owner said so (the conductor calls this: "rule", "asked" or "then"), or a button: with a goodbye. By herself,
-   * after quiet minutes ("idle"), when a "card" is over, or on a call ("call", or any other in the middle of one):
-   * without a sound.
+   * after quiet minutes ("idle"), when a "card" is over, when he called her at another device ("moved", spec L-040), or
+   * on a call ("call", or any other in the middle of one): without a sound.
    */
   async sleep(reason) {
     if (this.asleep) return
@@ -227,7 +248,7 @@ export class Sleeper {
       this.voice.setStill(true)
       if (reason !== 'call') this.back = false                   // he sent her to sleep: she stays asleep after the call
     }
-    await this.toSleep(reason, !inCall && reason !== 'card' && reason !== 'idle')
+    await this.toSleep(reason, !inCall && !SILENT.has(reason))
   }
 
   async toSleep(reason, speak) {
@@ -235,8 +256,8 @@ export class Sleeper {
     const awakeS = this.clock() - this.since
     this.since = this.clock()
     this.lastSleep = reason
-    // "lights off and sleep": let it answer; cut off by a call, it is told after it
-    await this.conductor.fallAsleep({ stopVoice: reason !== 'then', told: reason !== 'call', forCall: reason === 'call' })
+    // "lights off and sleep": let it answer; cut off by a call, it is told after it; by a move, at the other device
+    await this.conductor.fallAsleep({ stopVoice: reason !== 'then', told: reason !== 'call' && reason !== 'moved', forCall: reason === 'call' })
     this.asleepEars.sleep()
     await this.ears.stop()
     this.gate.reset()

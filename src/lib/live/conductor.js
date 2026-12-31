@@ -971,7 +971,7 @@ export class Conductor {
 
     // brain mode: a bare "cancel"/"ruko" while tasks are open is not skipped; the judge decides
     // (it sees the task list) whether it was meant for Nandi or for someone in the room
-    const stopForTasks = stop && this.tasks != null && this.tasks.hasOpen()
+    const stopForTasks = stop && this.tasks != null && this.tasks.everywhere().some(t => !t.finished)
     if (!named && !forced) {
       if (this.rules.isFiller(text) || (this.mode === LiveMode.IDLE && this.rules.wordCount(text) < 2 && !stopForTasks)) {
         this.meter.add('skipped_free')

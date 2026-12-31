@@ -679,6 +679,26 @@ test('summary_names_every_running_task_for_the_judge', () => runTest(async (s) =
   r.stop()
 }))
 
+test('the work he gave at another device: the judge sees it here, and "ruko" stops it (spec L-040)', () => runTest(async (s) => {
+  const pc = parallelRig(s, 2, { texts: ['turn off the lights', 'make a report on solar panels'] })
+  const phone = parallelRig(s, 0)
+  phone.tl.others = () => [pc.tl]
+  await s.runCurrent()
+  assert.equal(phone.tl.summary(), 'running: "turn off the lights"; running: "make a report on solar panels"')
+  assert.equal(pc.tl.summary(), 'running: "turn off the lights"; running: "make a report on solar panels"', 'and no other way round')
+  assert.equal(phone.tl.hasOpen(), false, 'its own list is still its own')
+  pc.brain.release(pc.given[0].id)
+  await s.runCurrent()
+  assert.equal(phone.tl.summary(), 'running: "make a report on solar panels"', 'what is finished there is told, not listed')
+  assert.equal(await phone.tl.cancelAll(t => t.text.includes('kettle')), 0)
+  assert.equal(await phone.tl.cancelAll(), 1)
+  await s.advanceUntilIdle()
+  assert.deepEqual(pc.brain.cancels, [pc.given[1].id], 'stopped over the link it was given on')
+  assert.deepEqual([pc.given[1].status, pc.given[1].error], ['cancelled', 'stopped by you'])
+  pc.stop()
+  phone.stop()
+}))
+
 test('a_card_marks_the_task_it_names_else_the_newest_running_one', () => runTest(async (s) => {
   const r = parallelRig(s, 2, { texts: ['open YouTube on the PC', 'send Rahul the bill'] })
   const [a, b] = r.given

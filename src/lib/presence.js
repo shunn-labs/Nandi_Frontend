@@ -15,8 +15,9 @@
 //    * at once, from the event handler, when the page hides or may no longer
 //      speak — a phone browser stops a page's timers the moment it hides;
 //    * 2 s after any other change (focus, the voice state…), so a burst is one frame;
-//    * at once on the first real input after a minute or more without any.
-//  `last_input_s` never sends a frame by itself; it rides along with the others.
+//    * on a real input, at most every 5 s while he uses the page: "hey Nandi" is answered by the device
+//      he touched in the last 10 s (Brain: manager/wake.py, spec L-040).
+//  In all other frames `last_input_s` only rides along.
 //
 //  The only sign that the owner is here is real input: a key, the pointer, a
 //  touch, the wheel. The idle clock ChatView keeps for ambient mode is not
@@ -64,10 +65,10 @@ const SPEAK_FIRST = false
 // 'cards': it keeps the rule book, does the brain's card_do, and reports what is open (lib/stage/)
 // 'call': it wants to know when he is on a call on this PC
 const FEATURES = ['presence', 'speak_flag', 'talk', 'wake_claim', 'dak', 'munshi', 'cards', 'call']
-// A change in one of these sends a frame. Never last_input_s on its own.
+// A change in one of these sends a frame.
 const TRIGGERS = ['visible', 'focused', 'app_front', 'voice', 'can_speak', 'can_listen', 'asks', 'speak_on', 'listen_on', 'dnd', 'mic', 'in_call']
 const DEBOUNCE_MS = 2000
-const IDLE_MS = 60000
+const TOUCH_MS = 5000
 // Input events arrive in bursts (a scroll, a sentence typed): look again at
 // what changed at most this often.
 const RECHECK_MS = 1000
@@ -152,6 +153,7 @@ let sender = null                                   // frame → true when it we
 const app = { voice: 'off', can_listen: false, hold: false, listen_on: false, dnd: false, asks: false, live_asks: false, in_call: false }
 let talkOn = false                                  // the brain switched talk mode on for this socket
 let lastInputAt = 0                                 // the last real input, ms; 0 = none since the page loaded
+let toldInputAt = 0                                 // when an input last sent a frame, ms
 let lastCheckAt = 0
 let blocked = false                                 // the browser refused to play Nandi's voice (until the next tap)
 let failedUntil = 0                                 // Nandi's voice failed here: no speaking first before this time, ms
@@ -381,14 +383,16 @@ function onInput(e) {
   guard(() => {
     if (e?.isTrusted === false) return           // a scripted event is not the owner
     const now = Date.now()
-    const idle = now - lastInputAt
     lastInputAt = now
     // A tap or a key press is what unlocks sound in a browser.
     const unlocked = blocked && (e.type === 'pointerdown' || e.type === 'keydown')
     if (unlocked) blocked = false
-    const back = idle >= IDLE_MS                 // back after a minute or more: said at once
-    if (back) sendNow()
-    if (back || unlocked || now - lastCheckAt >= RECHECK_MS) check()
+    const tell = now - toldInputAt >= TOUCH_MS
+    if (tell) {
+      toldInputAt = now
+      sendNow()
+    }
+    if (tell || unlocked || now - lastCheckAt >= RECHECK_MS) check()
   })
 }
 
