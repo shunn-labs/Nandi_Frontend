@@ -123,6 +123,11 @@ export class LiveRules {
 
   /** v4: the command sends, calls, deletes, pays or shuts something down (pack words.risky): it is held. */
   isRisky(command) { return this.hasPhrase(command, this.w.risky ?? []) }
+  /** Spec L-042: a command that begins with what it waits for, or with a time ("When the copy is finished, …", "At eleven, …"). */
+  waits(command) {
+    const n = `${LiveRules.norm(command)} `
+    return (this.w.waits ?? []).some(w => n.startsWith(`${LiveRules.norm(w)} `))
+  }
   isBusyOn(text) { return this.hasName(text) && this.hasPhrase(text, this.w.busyOn) }
   isBusyOff(text) { return this.hasName(text) && this.hasPhrase(text, this.w.busyOff) }
 

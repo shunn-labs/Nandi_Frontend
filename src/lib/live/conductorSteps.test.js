@@ -7,6 +7,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { LiveRules } from './rules.js'
 import { HeardLine, MORE_MAX, Verdict } from './types.js'
 import { Clock, doorMode, gate, lines, makeConductor, onScreen, pack, pcMode, runTest, running, said, verdictMap } from './test/testRig.js'
 
@@ -274,4 +275,71 @@ test('a sentence of the PC agent mode may end it, or put Nandi to sleep', () => 
   await s.advanceUntilIdle()
   assert.deepEqual([m.slept, m.sounds], [['then'], []])
   assert.ok(m.c.asleep && !m.c.pcOn)
+}))
+
+// ── spec L-042 (pack v31): a sentence that waits is one command ──────────────
+test('what follows a waiting command is joined to it: nothing of it is done at once', () => runTest(async (s) => {
+  const line = 'Nandi, after the render is through, mute the PC and then lock it'
+  const MUTE = act('ubuntu_control.set_volume', 'pc', { mute: 'true' })
+  const m = make(s, [[line, answer('quick_command', 'After the render is through, mute the PC.', { action: MUTE, more: [part('Lock the PC', { after: true })] })]])
+  const l = await m.hear(line)
+  assert.deepEqual(m.texts(), ['After the render is through, mute the PC, then lock the PC'], 'one task')
+  const [t] = m.tl.tasks
+  assert.deepEqual([t.quick, t.partOf, t.after], [null, '', null], 'never by the quick road, and no part of something')
+  assert.equal(t.query(), `After the render is through, mute the PC, then lock the PC\n\n(His exact words: "${line}")`, 'the brain reads his own words beside it')
+  assert.deepEqual([l.command, l.more], ['After the render is through, mute the PC, then lock the PC', undefined])
+}))
+
+test('a waiting command alone in its line never goes the quick road either', () => runTest(async (s) => {
+  const line = 'Nandi, in ten minutes turn off the fan'
+  const m = make(s, [[line, answer('quick_command', 'In ten minutes, turn off the fan', { action: FAN })]])
+  await m.hear(line)
+  assert.deepEqual(m.tl.tasks.map(t => [t.text, t.quick]), [['In ten minutes, turn off the fan', null]], 'that road acts at once')
+}))
+
+test('what stands before the waiting stays a task of its own; a stop with a waiting behind it too', () => runTest(async (s) => {
+  const line = 'Nandi, turn off the fan, and when Manish comes, tell me and turn on the bedroom light'
+  const stop = 'Nandi leave that, and once the copy is done, shut down the PC and then switch off the fan'
+  const m = make(s, [[line, answer('quick_command', 'Turn off the fan', { action: FAN,
+    more: [part('When Manish comes, tell me', { harmless: false }), part('Turn on the bedroom light', { action: LIGHT })] })],
+  [stop, answer('cancel', '', { more: [part('Once the copy is done, shut down the PC', { risk: 'high', harmless: false }), part('Switch off the fan', { after: true, action: FAN })] })]])
+  await m.hear(line)
+  assert.deepEqual(m.texts(), ['Turn off the fan', 'When Manish comes, tell me, and turn on the bedroom light'])
+  assert.deepEqual(m.tl.tasks.map(t => [t.quick?.tool ?? null, t.partOf]), [['home.intent__HassTurnOff', line], [null, line]])
+  await m.hear(stop)
+  assert.equal(last(m.texts()), 'Once the copy is done, shut down the PC, then switch off the fan')
+}))
+
+test('a waiting line with something risky behind it is held; an older pack and ordinary lines are as before', () => {
+  const v = (command, more, risk = 'low') => answer('quick_command', command, { risk, more })
+  const join = (x, rules = m0) => { x.joinWaiting(c => rules.waits(c)); return [x.command, x.risk, x.commands.map(p => p.command)] }
+  const m0 = new LiveRules(pack.words, pack.thresholds)
+  assert.deepEqual(join(v('When the copy is finished, tell me', [part('Message Rahul: it is done', { risk: 'high' })])),
+    ['When the copy is finished, tell me, and message Rahul: it is done', 'high', []])
+  assert.deepEqual(join(v('In ten minutes, mute the PC', [part('Lock the PC', { after: true }), part('Tell me', { after: true })])),
+    ['In ten minutes, mute the PC, then lock the PC, then tell me', 'low', []])
+  assert.deepEqual(join(v('Turn off the fan', [part('Turn on the bedroom light', { after: true })])), ['Turn off the fan', 'low', ['Turn on the bedroom light']])
+  assert.deepEqual(join(v('Turn off the fan', [part('When the copy is finished, tell me')])), ['Turn off the fan', 'low', ['When the copy is finished, tell me']],
+    'the waiting is the last: nothing follows it')
+  assert.deepEqual(join(v('When the copy is finished, mute the PC', [part('Lock the PC')]), new LiveRules({ ...pack.words, waits: [] }, pack.thresholds)),
+    ['When the copy is finished, mute the PC', 'low', ['Lock the PC']], 'an older pack has no such words')
+  const states = answer('quick_command', 'Once the copy is done, tell me', { more: [part('Lock the PC')], then: ['sleep'] }).joinWaiting(c => m0.waits(c))
+  assert.deepEqual([states.command, states.more], ['Once the copy is done, tell me, and lock the PC', [{ do: 'sleep' }]], 'what the line asks of Nandi herself stays')
+})
+
+test('a "cancel" that finds nothing open and names something goes to the brain; a bare one is an "okay"', () => runTest(async (s) => {
+  const named = 'Nandi, please cancel that job which waits for Manish'
+  const bare = 'Nandi, please just cancel that now, all of it'
+  const both = 'Nandi leave that job, and tell me when my next meeting is'
+  const m = make(s, [[named, answer('cancel', '')], [bare, answer('cancel', '')],
+    [both, answer('cancel', '', { more: [part('When is my next meeting?', { ask: true, harmless: false })] })]])
+  const l = await m.hear(named)
+  assert.deepEqual(m.texts(), [named], 'the brain keeps the jobs that wait: "okay" alone would be no answer')
+  assert.deepEqual([m.tl.tasks[0].quick, l.command, l.risk], [null, named, 'low'])
+  assert.ok(!m.voice.clips.includes('cancelled'))
+  await m.tl.cancelAll()
+  await m.hear(bare)
+  assert.deepEqual(m.texts().length, 1, 'nothing named, nothing open: nothing to do')
+  await m.hear(both)
+  assert.deepEqual(m.texts().slice(1), ['When is my next meeting?'], 'what else the line asks for is done as before')
 }))

@@ -59,6 +59,9 @@
 //  agent". Haiku lists them (Verdict.more): each command is its own task, with its own road, risk and hold, side by
 //  side, or one after the other when he said so ("after that"); one "okay" for all. Then the PC agent mode starts or
 //  ends, then she sleeps. The brain gets each command alone, with his whole line beside it (`part_of`).
+//    A sentence that waits (spec L-042, pack v31) is one command: "when the copy is finished, mute the PC and then lock
+//    it". Whatever Haiku still puts behind such a command is joined to it again (Verdict.joinWaiting): by itself it would
+//    be done at once.
 //
 //  Quicker turns (spec L-015, pack v12, brain mode):
 //    the judge starts on a line while its voice is still being checked (a line that is not his voice is
@@ -1096,7 +1099,8 @@ export class Conductor {
     try {
       const early = this.takeEarly(text, named)
       if (early == null) this.warmVoice()
-      return await guard(early ?? this.judge.judge(this.judgeContext(text, named, now), signal), signal)
+      const v = await guard(early ?? this.judge.judge(this.judgeContext(text, named, now), signal), signal)
+      return v == null ? v : v.joinWaiting(c => this.rules.waits(c))   // spec L-042: nothing behind a waiting is done at once
     } finally {
       this.thinking--
       this.dropEarly()
@@ -1551,7 +1555,14 @@ export class Conductor {
         const r = await this.askDoor(text, v.lang, this.heardVoice, this.signal, line)
         if (r != null && r.status !== 'none') return void this.applyDoor(r, rec)
       }
-      this.clip(await tl.cancelAll() > 0 ? 'cancelled' : 'ok')
+      const n = await tl.cancelAll()
+      // spec L-042: nothing of his was open, and he says what to give up ("cancel the job that waits for Manish"): the brain
+      // keeps such jobs, so it gets the line. An "okay" here would say something that is not so.
+      if (n === 0 && !v.more.length && this.rules.stopTarget(text, this.door?.noTargetWords).length) {
+        this.addTask(new Verdict('nandi', 'quick_command', v.confidence, '', v.command || text, v.lang, v.ms, v.tokens, false, 'low'), text, rec, line)
+        return
+      }
+      this.clip(n > 0 ? 'cancelled' : 'ok')
     } else if (v.say && !STATE_KINDS.has(v.kind)) {
       this.say(v.say)
       if (v.kind === 'chat' || v.kind === 'question') {
