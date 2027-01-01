@@ -1,6 +1,7 @@
 // Tests for dak.js: the owner's Dak on this screen (the bell's count, the box's items). Run with `npm test`.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import {
   bellTitle, boxSource, dakChime, dakDoneHere, dakFromList, dakFromState, dakGroups, dakInitial, dakItem, dakLink, dakSeenHere, dakWanted,
   fileVerb, sizeText, sourceLabel, whenLabel,
@@ -165,6 +166,15 @@ test('the link in a WhatsApp message opens his Dak at that question, or at that 
   assert.deepEqual([open({ question: 14 }).item, open({ question: 14 }).want], ['c', null])
   assert.equal(open({ ids: ['b'] }).item, 'b')
   assert.deepEqual([open({ question: 9 }).item, open({ question: 9 }).page], ['', 1], 'answered already: the whole board')
+})
+
+test('/open, the address of that link: the phone app may open it itself, every other device goes on to the page', () => {
+  const file = name => readFileSync(new URL(`../../public/${name}`, import.meta.url), 'utf8')
+  assert.match(file('open/index.html'), /location\.replace\('\/' \+ location\.search\)/)
+  const [{ relation, target }] = JSON.parse(file('.well-known/assetlinks.json'))
+  assert.deepEqual([relation, target.namespace, target.package_name],
+    [['delegate_permission/common.handle_all_urls'], 'android_app', 'com.shunnlabs.nandi'])
+  assert.ok(target.sha256_cert_fingerprints.length && target.sha256_cert_fingerprints.every(k => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(k)))
 })
 
 test('locked things stay through clear all; the screen tells the brain its board', () => {

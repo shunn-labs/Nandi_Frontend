@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.shunnlabs.nandi",
+      "sha256_cert_fingerprints": [
+        "A3:4D:E3:99:F3:6C:C2:EE:04:3E:A9:1B:48:C9:82:21:3A:FA:B8:2B:6E:24:8C:FF:88:99:B6:B4:13:23:F9:49"
+      ]
+    }
+  }
+]

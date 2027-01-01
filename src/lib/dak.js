@@ -206,7 +206,8 @@ function picked(s, a) {
 }
 
 /**
- * What a link of the brain's asks for (it stands in the WhatsApp message): ?q=14, question 14; ?dak=<id>, that thing.
+ * What a link of the brain's asks for (it stands in the WhatsApp message): /open?q=14, question 14; /open?dak=<id>, that
+ * thing. public/open goes on to this page with the same words; on the phone the Nandi app opens the link itself.
  * → { question } | { ids } | null
  */
 export function dakLink(search) {

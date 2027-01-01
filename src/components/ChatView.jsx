@@ -1228,7 +1228,7 @@ export default function ChatView({ onLogout }) {
     return loadDak(true)
   }, [loadDak, showCard])
   openDakRef.current = openDak
-  // Opened with the link of a WhatsApp message (?q=14, ?dak=<id>): his Dak, at that question or thing. Once: the address is clean again.
+  // Opened with the link of a WhatsApp message (/open?q=14, /open?dak=<id>; public/open): his Dak, at that question or thing. Once: the address is clean again.
   useEffect(() => {
     const want = dakLink(window.location.search)
     if (!want) return
