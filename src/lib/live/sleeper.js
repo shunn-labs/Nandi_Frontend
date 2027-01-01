@@ -30,6 +30,9 @@
 //  A card the brain asks about on this device (spec L-017) wakes Live too: reason "card", without a chime,
 //  and it goes back to sleep without a word (the conductor decides when). It is no false wake.
 //
+//  So does a message she says first (spec L-044): reason "card" for an ordinary one. An urgent one is a wake of its own,
+//  reason "urgent": with the chime, and his other devices fall asleep, so that his answer is heard at one place.
+//
 //  A call on this device (spec L-034, call()): while it rings she says nothing and stays awake. Picked up: she sleeps
 //  without a word (reason "call"), the work goes on, and nothing is told, asked or offered. Hung up: awake again if
 //  the call had put her to sleep, and what waited is told. In the middle of a call only a touch or his key wakes her,
@@ -53,6 +56,8 @@ import { liveData } from './types.js'
 export const WATCHED = ['stt_sent_s', 'stt_sessions', 'llm_calls', 'tts_chars']
 /** Asleep for these reasons without a goodbye and a chime: he did not send her to sleep here. */
 const SILENT = new Set(['card', 'idle', 'moved'])
+/** Woken by herself: it says nothing about the wake word, whether he talks to her then or not. */
+const BY_HERSELF = new Set(['card', 'call', 'urgent'])
 
 export class Sleeper {
   constructor({
@@ -154,7 +159,7 @@ export class Sleeper {
     this.wakes[w.reason] = (this.wakes[w.reason] ?? 0) + 1
     this.lastWake = w
     this.bus.emit('sleep', { asleep: false, reason: w.reason, score: w.score, wakes: { ...this.wakes } })
-    if (w.reason !== 'card' && w.reason !== 'call') {
+    if (!BY_HERSELF.has(w.reason)) {
       const before = { ...this.conductor.counts }
       const j = this.launch(sig => this.outcome(w, before, sig))
       this.outcomes.add(j)
@@ -176,11 +181,12 @@ export class Sleeper {
   }
 
   /**
-   * A wake from a button or a command; pass it to wake(). On a call (spec L-034) only he wakes her: a card's question
-   * does not, and a device that was connected again meanwhile ("auto": she was awake there) gets her back after it.
+   * A wake from a button or a command; pass it to wake(). On a call (spec L-034) only he wakes her: a card's question or
+   * an urgent message does not, and a device that was connected again meanwhile ("auto": she was awake there) gets her
+   * back after it.
    */
   wakeNow(reason = 'manual') {
-    if (this.inCall !== '' && (reason === 'card' || reason === 'auto')) {
+    if (this.inCall !== '' && (reason === 'card' || reason === 'auto' || reason === 'urgent')) {
       if (reason === 'auto') this.back = true
       return null
     }

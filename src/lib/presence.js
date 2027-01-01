@@ -64,7 +64,8 @@ const SPEAK_FIRST = false
 // 'munshi': it asks about a card aloud when the brain tells it to (prompt_ask), and never by itself
 // 'cards': it keeps the rule book, does the brain's card_do, and reports what is open (lib/stage/)
 // 'call': it wants to know when he is on a call on this PC
-const FEATURES = ['presence', 'speak_flag', 'talk', 'wake_claim', 'dak', 'munshi', 'cards', 'call']
+// 'dak_wake': Live here wakes for a message the brain wants said (spec L-044), for an urgent one even when it is off
+const FEATURES = ['presence', 'speak_flag', 'talk', 'wake_claim', 'dak', 'munshi', 'cards', 'call', 'dak_wake']
 // A change in one of these sends a frame.
 const TRIGGERS = ['visible', 'focused', 'app_front', 'voice', 'can_speak', 'can_listen', 'asks', 'speak_on', 'listen_on', 'dnd', 'mic', 'in_call']
 const DEBOUNCE_MS = 2000

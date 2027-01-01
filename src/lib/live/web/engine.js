@@ -829,11 +829,14 @@ export class LiveEngine {
   /**
    * The brain's Dak offer (spec L-016, a dak_offer frame) → true when Live takes it (on, awake, a pack with Dak):
    * it is said at his next quiet moment and its outcome comes back as a `dak` event. False: the page answers
-   * "no_answer" at once.
+   * "no_answer" at once. With `wake` (spec L-044: 'middle' | 'urgent') a sleeping Live wakes for it.
    */
   async offer(o) {
     const s = this.session
-    return !!(s && s.ready && s.conductor && s.conductor.offer(o))
+    if (!(s && s.ready && s.conductor)) return false
+    const wake = o != null && typeof o === 'object' ? o.wake : ''
+    if (this.asleep && s.conductor.dakPack != null && (wake === 'middle' || wake === 'urgent')) await this.wake(wake === 'urgent' ? 'urgent' : 'card')
+    return s.conductor.offer(o)
   }
 
   /**

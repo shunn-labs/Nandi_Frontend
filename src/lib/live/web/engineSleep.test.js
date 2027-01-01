@@ -135,6 +135,51 @@ test('a card that closes while Live is waking for it is not asked about', async 
   assert.deepEqual(r.of('said'), [])
 })
 
+const NEWS = 'Your meeting with Rahul is in ten minutes.'
+const message = (extra = {}) => ({ offer_id: 'm1', text: NEWS, lang: 'en', headlines: [{ id: 'a', text: NEWS, then: null }], more: 0, wait_s: 60,
+  wake: 'middle', listen_s: 20, plain: true, ...extra })
+
+test('asleep, and the brain has something to say (spec L-044): it wakes without a chime, says it, and sleeps again after the silence', async () => {
+  const r = await asleep()
+  assert.equal(await r.engine.offer({ ...message(), wake: undefined }), false, 'an ordinary offer does not wake it')
+  assert.equal(r.state.asleep, true)
+  assert.equal(await r.engine.offer(message()), true)
+  assert.deepEqual([r.state.asleep, r.of('sleep').at(-1).reason], [false, 'card'])
+  await r.feed(3)
+  assert.deepEqual(r.of('said').map(m => m.text), [NEWS])
+  assert.deepEqual(r.speakers[0].played, [VOICE], 'no chime')
+  await r.feed(22)
+  assert.deepEqual(r.of('dak').map(m => m.outcome), ['silent'])
+  await r.feed(9)
+  assert.deepEqual([r.state.asleep, r.of('sleep').at(-1).reason], [true, 'card'])
+  assert.deepEqual(r.speakers[0].played, [VOICE], 'and no goodnight')
+
+  assert.equal(await r.engine.offer(message({ offer_id: 'm2' })), true)
+  await r.feed(2)
+  await r.say('Okay.')
+  await r.feed(60)
+  assert.deepEqual(r.of('dak').map(m => m.outcome), ['silent', 'heard'])
+  assert.equal(r.state.asleep, false, 'he answered: she is there for his next command')
+  assert.deepEqual(r.errors, [])
+})
+
+test('asleep, and something urgent comes (spec L-044): the chime, the message, and she stays awake once he answered; on a call nothing', async () => {
+  const r = await asleep()
+  const urgent = message({ wake: 'urgent', listen_s: 30, stay: true, wait_s: 15 })
+  await r.engine.callState('on')
+  assert.equal(await r.engine.offer(urgent), false)
+  assert.equal(r.state.asleep, true)
+  await r.engine.callState('')
+  assert.equal(await r.engine.offer(urgent), true)
+  await r.feed(3)
+  assert.deepEqual(r.speakers[0].played, [CHIME, VOICE])
+  assert.deepEqual([r.of('said').map(m => m.text), r.state.lastWake], [[NEWS], 'urgent'])
+  await r.say('Okay.')
+  await r.feed(400)
+  assert.deepEqual([r.of('dak').map(m => m.outcome), r.state.asleep], [['heard'], false])
+  assert.deepEqual(r.errors, [])
+})
+
 test('"Nandi, so jao": asleep at once with the saved goodnight and the sleep chime; then nothing is sent', async () => {
   const r = await awake()
   await r.say('Nandi, so jao.')

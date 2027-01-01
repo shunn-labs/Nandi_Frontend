@@ -185,6 +185,8 @@ const LISTEN_S = 20
 const LISTEN_MAX_S = 120
 /** A sentence he is still saying when that time is over may end (a TV that never stops does not hold it longer). */
 const TALK_ON_S = 10
+/** spec L-044: an urgent message waits this long for a pause of his; then it is said all the same. */
+const URGENT_PAUSE_S = 4
 /** The brain keeps a question's turn this much longer than the time to answer: not said by then, it is dropped. */
 const ASK_SPARE_S = 8
 /** Words of his that came in this lately: he is still talking, or his line is on its way (spec L-023). */
@@ -336,6 +338,8 @@ export class Conductor {
     /** When Nandi was last of use to him; after idleSleepS of nothing she sleeps by herself (0 = never). */
     this.usedAt = clock()
     this.idleSleepS = this.t.idleSleepS ?? 0
+    /** He has answered an urgent message: awake until he says sleep (spec L-044). */
+    this.stay = false
     /** A first line of only "hey Nandi" this soon after a word wake is the wake word itself. */
     this.wakeSkipUntil = 0
     /** Lines decided, by who they were for (the wake log asks "was anything for Nandi?"). */
@@ -419,8 +423,10 @@ export class Conductor {
     /** spec L-023: the shortest pause a result may start in. */
     this.reportGapS = pack.brain.timing.reportShortGapS
     /**
-     * The brain's offer: { id, text, headlines: [{ id, text, then }], more, until, phase, at, action, direct, closer } (null = none).
-     * phase: waiting (for a quiet moment) | asked (his yes / no) | action (shown; an item's question asked).
+     * The brain's offer: { id, text, headlines: [{ id, text, then }], more, until, phase, at, action, direct, closer,
+     * plain, rush, stay, listenS } (null = none).
+     * phase: waiting (for a quiet moment) | asked (his yes / no) | action (shown; an item's question asked) |
+     * told (spec L-044: the message itself was said; it asks nothing).
      */
     this.dak = null
   }
@@ -545,6 +551,7 @@ export class Conductor {
     this.cardAsk = null                                          // spec L-017: the cards stay on the screen
     this.cardAsked = null
     this.cardWake = null
+    this.stay = false
     this.asleep = true
     this.sleepSoon = null
     this.wakeSkipUntil = 0
@@ -1597,6 +1604,7 @@ export class Conductor {
    */
   sleepTick(now) {
     const s = this.sleepSoon
+    if (this.dak != null && this.dak.listenS > 0 && this.dak.phase !== 'waiting') return      // spec L-044: his answer first
     if (this.asking) s.until = Math.max(s.until, now + this.t.sleepWaitS)
     const untold = this.reporter != null && this.reporter.settle(s.tasks)
     if ((untold || s.tasks.some(t => !t.finished)) && now < s.until) return
@@ -1611,7 +1619,7 @@ export class Conductor {
     const idleS = this.inCall ? CALL_IDLE_S : this.idleSleepS
     if (!(idleS > 0)) return
     const rep = this.reporter
-    if (this.voice.speaking || this.workOpen || this.parked != null || this.asking || this.dak != null ||
+    if (this.stay || this.voice.speaking || this.workOpen || this.parked != null || this.asking || this.dak != null ||
       this.sleepSoon != null || this.pcOn || (rep != null && (rep.busy || rep.box.length > 0)) ||
       !(this.mode === LiveMode.IDLE || this.mode === LiveMode.TALKING)) {
       this.usedAt = now
@@ -1863,10 +1871,10 @@ export class Conductor {
     return this.cardAsked == null || LiveRules.norm(heard[heard.length - 1]) !== this.cardAsked.words
   }
 
-  /** Awake only for a card: that is over and he said nothing more to Nandi, so back to sleep, without a word. */
+  /** Awake only for a card, or a message of hers (spec L-044): that is over and he said nothing more to Nandi, so back to sleep, without a word. */
   cardRest(now) {
     if (this.asleep || this.sleeper == null) return
-    if (this.voice.speaking || this.asking || this.commandActive) {
+    if (this.voice.speaking || this.asking || this.commandActive || this.dak != null) {
       this.cardWake.at = now
       return
     }
@@ -1996,9 +2004,15 @@ export class Conductor {
    * o = { offer_id, text, lang, headlines: [{ id, text, then }], more, wait_s }. → false when this Live cannot take
    * it (an older pack, asleep, awake only for a card, on a call, nothing to say): the page answers "no_answer" at once, and
    * the brain offers it at the next wake. A newer offer replaces one still open.
+   *
+   * spec L-044, she speaks first: wake 'middle' | 'urgent' (the engine woke her for it; awake only for a card will do, too),
+   * plain (the line is the message itself and asks nothing), listen_s (how long his answer is waited for; then the
+   * outcome is "silent"), stay (once he has answered she stays awake until he says sleep).
    */
   offer(o) {
-    if (this.dakPack == null || this.asleep || this.inCall || this.cardWake != null || o == null || typeof o !== 'object') return false
+    if (this.dakPack == null || this.asleep || this.inCall || o == null || typeof o !== 'object') return false
+    const urgent = o.wake === 'urgent'
+    if (this.cardWake != null && !urgent && o.wake !== 'middle') return false
     const id = String(o.offer_id ?? '').trim().slice(0, 80)
     const text = String(o.text ?? '').trim().slice(0, 300)
     if (!id || !text) return false
@@ -2012,21 +2026,30 @@ export class Conductor {
     const wait = asked > 0 ? Math.min(asked, this.dakPack.waitS) : this.dakPack.waitS
     // spec L-041: the line is an item's own question, and there is nothing else to show: it is asked at once
     const direct = headlines.length === 1 && more === 0 && headlines[0].then !== '' && headlines[0].text === text
-    this.dak = { id, text, lang: String(o.lang ?? ''), headlines, more, until: this.clock() + wait, phase: 'waiting', at: 0, action: null, direct, closer: 0 }
+    const listen = Number(o.listen_s)
+    this.dak = { id, text, lang: String(o.lang ?? ''), headlines, more, until: this.clock() + wait, phase: 'waiting', at: 0, action: null, direct, closer: 0,
+      plain: !direct && !!o.plain, rush: urgent ? this.clock() + URGENT_PAUSE_S : Infinity, stay: !!o.stay,
+      listenS: listen > 0 ? Math.min(listen, LISTEN_MAX_S) : 0 }
+    if (urgent) this.cardWake = null                             // she is there for him now, not only for the card
     return true
   }
 
   /** The offer ends without his answer (Live sleeps or goes off, a newer one came): told back unless he already heard it. */
   closeOffer() {
     const d = this.dak
-    if (d != null) this.endOffer(d.phase === 'waiting' ? 'no_answer' : 'later')
+    if (d != null) this.endOffer(d.phase === 'waiting' ? 'no_answer' : d.listenS > 0 ? 'silent' : 'later')
   }
 
   endOffer(outcome) {
     const d = this.dak
     this.dak = null
     if (d == null || (d.phase === 'action' && !d.direct)) return // answered already ('shown'): its question just closes
-    this.bus.emit('dak', { offer_id: d.id, outcome })
+    this.tellOffer(d, outcome)
+  }
+
+  tellOffer(d, outcome, itemId = null) {
+    if (d.stay && outcome !== 'no_answer' && outcome !== 'silent') this.stay = true            // spec L-044
+    this.bus.emit('dak', { offer_id: d.id, outcome, ...(itemId != null ? { item_id: itemId } : {}) })
   }
 
   /** Nobody is talking or thinking, no result is waiting to be told: the same pause a report waits for. */
@@ -2040,12 +2063,19 @@ export class Conductor {
     return now - this.lastUserEnd >= this.dakQuietS
   }
 
+  /** spec L-044: urgent, and he had his time to finish. Only a question that is open, or something long he tells, still comes first. */
+  dakRush(now) {
+    return now >= this.dak.rush && !this.asleep && !this.voice.still && this.mode !== LiveMode.LONG && !this.asking && now >= this.doorAskUntil
+  }
+
   dakTick(now) {
     const d = this.dak
     if (d.phase === 'waiting') {
       if (now > d.until) return this.endOffer('no_answer')
-      if (!this.dakQuiet(now)) return undefined
-      d.phase = d.direct ? 'action' : 'asked'
+      const rush = this.dakRush(now)
+      if (!rush && !this.dakQuiet(now)) return undefined
+      if (rush && this.voice.speaking) this.hush()
+      d.phase = d.direct ? 'action' : d.plain ? 'told' : 'asked'
       d.action = d.direct ? d.headlines[0] : null
       d.at = now
       this.say(d.text)
@@ -2053,12 +2083,14 @@ export class Conductor {
       return undefined
     }
     // his answer is waited for from the end of Nandi's line (and while he is still saying it)
-    if (this.voice.speaking || this.userTalking || this.handling > 0 || this.thinking > 0) {
+    const busy = this.userTalking || this.handling > 0 || this.thinking > 0
+    if (this.voice.speaking || (busy && d.listenS === 0)) {
       d.at = now
       return undefined
     }
-    if (now - d.at < this.dakPack.answerS) return undefined
-    return this.endOffer('later')                                // no answer: it stays in his Dak (offered again, or a tap answers it)
+    // spec L-044: the brain reaches him another way then, so a TV or a talk in the room holds it open for 10 s, no longer
+    if (now - d.at < (d.listenS || this.dakPack.answerS) + (busy ? TALK_ON_S : 0)) return undefined
+    return this.endOffer(d.listenS > 0 ? 'silent' : 'later')     // no answer: it stays in his Dak (offered again, or a tap answers it)
   }
 
   /**
@@ -2093,7 +2125,7 @@ export class Conductor {
    */
   dakNear(text, rec, line, unsure) {
     const d = this.dak
-    if (d.phase === 'asked') return this.dakAnswer(text, rec, false)
+    if (d.phase === 'asked' || d.phase === 'told') return this.dakAnswer(text, rec, false)
     const yn = this.rules.wordCount(text) > this.dakPack.answerMaxWords ? null : this.dakYesNo(text)
     if (yn === false) return this.dakAnswer(text, rec)
     if (yn == null || !unsure) return false
@@ -2111,13 +2143,15 @@ export class Conductor {
   /**
    * His line while an offer's question is open. → true when it answered it. A line that is not a short yes
    * or no is his own: the offer waits in his Dak ('later') and the line goes on as usual. `owner` false: not surely his
-   * voice (dakNear); a line that is no answer then changes nothing.
+   * voice (dakNear); a line that is no answer then changes nothing. With listen_s (spec L-044) the offer stays open until
+   * that line turns out to be for Nandi (dakPassed): he may be talking to someone beside him.
    */
   dakAnswer(text, rec, owner = true) {
     const d = this.dak
+    if (d.phase === 'told') return this.dakTold(text, rec)
     const yn = this.dakYesNo(text)
     if (yn == null || this.rules.wordCount(text) > this.dakPack.answerMaxWords) {
-      if (owner && !(yn == null && this.rules.isFiller(text))) this.endOffer('later')   // ("hmm" while he thinks: still open)
+      if (owner && d.listenS === 0 && !(yn == null && this.rules.isFiller(text))) this.endOffer('later')   // ("hmm" while he thinks: still open)
       return false
     }
     if (this.voice.speaking) this.voice.stop()
@@ -2135,14 +2169,14 @@ export class Conductor {
       const no = d.direct && !this.dakPutsOff(text)              // spec L-041: this one hears his no
       if (no) {
         this.dak = null
-        this.bus.emit('dak', { offer_id: d.id, outcome: 'action_no', item_id: a.id })
+        this.tellOffer(d, 'action_no', a.id)
       } else this.endOffer('later')
       this.clip(no ? 'dak_no' : 'dak_later')
       this.done(rec, 'nandi', 'dak', `rule (dak action: ${no ? 'no' : 'later'})`)
       return true
     }
     this.dak = null
-    this.bus.emit('dak', { offer_id: d.id, outcome: 'action_yes', item_id: a.id })
+    this.tellOffer(d, 'action_yes', a.id)
     if (this.tasks != null) {
       this.clip('ok')
       this.addTask({ command: a.then, say: '', lang: rec.lang || 'mixed' }, a.then, rec, null, false)   // no risk said: held
@@ -2153,10 +2187,34 @@ export class Conductor {
     return true
   }
 
+  /**
+   * spec L-044: his line after a message that asked nothing. "Okay", a yes or a no: he heard it. "Show me": his Dak opens.
+   * "Not now", "later": it comes again. → false: a line of his own, and when it was for Nandi he has heard her, too (dakPassed).
+   */
+  dakTold(text, rec) {
+    const yn = this.rules.wordCount(text) > this.dakPack.answerMaxWords ? null : this.dakYesNo(text)
+    if (yn == null && !this.rules.isFiller(text)) return false
+    const outcome = yn === true && this.rules.hasPhrase(text, this.dakPack.show) ? 'shown' : yn === false && this.dakPutsOff(text) ? 'later' : 'heard'
+    if (this.voice.speaking) this.voice.stop()
+    this.endOffer(outcome)
+    if (outcome === 'later') this.clip('dak_later')
+    this.openTalk()
+    this.done(rec, 'nandi', 'dak', `rule (dak message: ${outcome})`)
+    return true
+  }
+
+  /** spec L-044: he went on to something else with Nandi: what she said was heard; a question of hers is put off, as by every line of his own. */
+  dakPassed(what) {
+    const d = this.dak
+    if (d == null || d.phase === 'waiting') return
+    if (d.phase === 'told') this.endOffer('heard')
+    else if (d.listenS > 0 && what !== 'presence') this.endOffer('later')
+  }
+
   /** His yes: the page opens his Dak; Nandi says the headlines, an item's question last. */
   showOffer(rec) {
     const d = this.dak
-    this.bus.emit('dak', { offer_id: d.id, outcome: 'shown' })
+    this.tellOffer(d, 'shown')
     const action = d.headlines.find(h => h.then) ?? null
     const left = d.more + d.headlines.filter(h => h.then && h !== action).length
     const parts = d.headlines.filter(h => !h.then).map(h => sentence(h.text))
@@ -2711,6 +2769,7 @@ export class Conductor {
     // spec L-017: woken for a card, he has gone on talking to Nandi: awake for him now
     if (to === 'nandi' && source !== 'door' && what !== 'cancel') this.cardWake = null
     if (to === 'nandi') this.usedAt = this.clock()               // spec L-029: the quiet minutes begin again
+    if (to === 'nandi' && what !== 'dak' && source !== 'voice id') this.dakPassed(what)
     // … and "then you can sleep" is off once he goes on talking to Nandi (an answer to a card is not that; one more
     // command is done first: actRest)
     if (to === 'nandi' && source !== 'door' && this.sleepSoon != null && rec !== this.sleepSoon.rec && !rec.command) this.sleepSoon = null
