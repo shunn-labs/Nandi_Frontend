@@ -212,6 +212,8 @@ export class FakeJudge {
     this.reportLine = 'Sir, the lights are off.'
     this.lastError = ''
     this.fail = false
+    /** spec L-043: the failed call got no answer at all. */
+    this.down = false
   }
 
   async judge(ctx, signal = null) {

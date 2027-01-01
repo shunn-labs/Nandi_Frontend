@@ -259,6 +259,54 @@ test('judge_failure_with_name_says_sorry', () => runTest(async (s) => {
   assert.equal(last(lines(m.c)).to, 'error')
 }))
 
+// ── spec L-043 (pack v32): nobody there to think ──
+/** A conductor whose judge gets no answer; `down` false: it got one that made no sense. */
+const noJudge = (s, down = true) => {
+  const m = make(s)
+  Object.assign(m.judge, { fail: true, down, lastError: 'BrainJudgeError: 502 nobody answered' })
+  return m
+}
+
+test('no_ai_answers_she_says_so_and_not_that_she_did_not_hear', () => runTest(async (s) => {
+  const m = noJudge(s)
+  for (const t of ['Nandi, weather kaisa hai', 'Nandi, lights off kar do']) {
+    await m.c.handle(l(t))
+    await s.advanceUntilIdle()
+  }
+  assert.deepEqual(m.voice.clips, ['no_brain', 'no_brain'])        // each time he says the name
+  assert.equal(last(lines(m.c)).to, 'error')
+  assert.equal(m.ex.ran.length, 0)
+  m.judge.fail = false
+  m.judge.verdicts = () => v('nandi', 'quick_command', 0.9, 'Okay sir.', 'lights off')
+  await m.c.handle(l('Nandi, lights off kar do'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.ex.ran, ['lights off'])                       // an AI is back: as ever
+}))
+
+test('no_ai_answers_without_the_name_only_in_an_open_talk_and_once_a_minute', () => runTest(async (s) => {
+  const m = noJudge(s)
+  await m.c.handle(l('the train leaves at seven'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.voice.clips, [])                              // no talk open: others in the room
+  m.c.openTalk()
+  await m.c.handle(l('turn off the lights please'))
+  await m.c.handle(l('and close the window'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.voice.clips, ['no_brain'])
+}))
+
+test('an_answer_that_made_no_sense_is_still_a_sorry_and_so_is_an_older_pack', () => runTest(async (s) => {
+  const m = noJudge(s, false)
+  await m.c.handle(l('Nandi, weather kaisa hai'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(m.voice.clips, ['sorry'])
+  const old = noJudge(s)
+  old.c.saysNoBrain = false
+  await old.c.handle(l('Nandi, weather kaisa hai'))
+  await s.advanceUntilIdle()
+  assert.deepEqual(old.voice.clips, ['sorry'])
+}))
+
 // ── beyond the Python tests ─────────────────────────────────────────────
 test('pretend_command_can_be_cancelled', () => runTest(async (s) => {
   const events = []

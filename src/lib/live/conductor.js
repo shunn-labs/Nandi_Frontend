@@ -63,6 +63,9 @@
 //    it". Whatever Haiku still puts behind such a command is joined to it again (Verdict.joinWaiting): by itself it would
 //    be done at once.
 //
+//  Nobody there to think (spec L-043, pack v32): when the judge's call got no answer at all, she says so (clip no_brain).
+//    "Sorry, didn't catch that" is for an answer that made no sense.
+//
 //  Quicker turns (spec L-015, pack v12, brain mode):
 //    the judge starts on a line while its voice is still being checked (a line that is not his voice is
 //      still dropped before anything acts; the early call is then cancelled);
@@ -139,7 +142,7 @@
 //    people talk (a TV), Haiku starts on a line only once the voice is known to be his: their talk costs no call.
 //
 //  Injected (README.md): voice { speaking, overlaps, textsBetween, lastText,
-//  stop, say(text, signal), clip(key, signal) }, judge { lastError,
+//  stop, say(text, signal), clip(key, signal) }, judge { lastError, down,
 //  judge(ctx, signal), report(facts, signal), find(lines, words, signal), long(piece, signal) }, executor
 //  { run(command, signal), cancel() }. Replies run as launched jobs (Kotlin's
 //  scope.launch) under `signal`; not re-entrant: one caller at a time.
@@ -211,6 +214,8 @@ const FIND_MANY = 3
 /** A line for Nandi that the judge had no work and no answer for goes to the brain from this many words, when it was this sure. */
 const PASS_WORDS = 3
 const PASS_CONF = 0.7
+/** spec L-043: in an open talk, a line without the name hears at most this often that her thinking is not working. */
+const NO_BRAIN_EVERY_S = 60
 /** spec L-038: so long may the small AI take to read a piece of something long; else it is a part of what he tells. */
 const LONG_READ_S = 2
 /** What the judge may take "I will tell you a long command, listen" for, besides long_plan. */
@@ -259,6 +264,7 @@ export class Conductor {
     this.fillers = pack.words.fillers
     this.t = pack.timing
     this.th = pack.thresholds
+    this.saysNoBrain = (pack.clips.no_brain || []).length > 0    // spec L-043 (pack v32)
 
     this.mode = LiveMode.IDLE
     this.history = []
@@ -386,6 +392,8 @@ export class Conductor {
     // quicker turns (spec L-015)
     /** A command waiting for his next line: { v, text, rec, line, named, at } (null = none). */
     this.parked = null
+    /** spec L-043: when she last said that her thinking is not working. */
+    this.noBrainAt = -1e9
     /**
      * The judge call started before the line was final: { text, named, mode, promise, ctl, used, at, fromPartial }
      * (while its voice was checked, or, spec L-019, on a partial transcript that stayed unchanged: fromPartial).
@@ -1031,7 +1039,7 @@ export class Conductor {
       v = new Verdict('nandi', 'quick_command', 1, '', judgedText, line.lang === 'en' ? 'en' : 'hi', v?.ms ?? 0, v?.tokens ?? {})
     }
     if (v == null) {
-      if (named) this.clip('sorry')
+      this.noVerdict(named, namedJ || forced, now)
       return this.done(rec, 'error', cpTake(this.judge.lastError, 80), 'judge')
     }
     const read = this.corrected(judgedText)
@@ -2637,6 +2645,22 @@ export class Conductor {
     if (!n || typeof this.voice.recentTexts !== 'function') return false
     const k = LiveRules.norm(text)
     return k !== '' && this.voice.recentTexts(n).some(x => LiveRules.norm(x) === k)
+  }
+
+  /**
+   * The judge gave no verdict. An answer that made no sense: "sorry, again?", when he said the name. No answer at all
+   * (spec L-043: every AI is down, or the brain is): she heard him, so she says that her thinking is not working. To a
+   * line with the name always, to one in an open talk once in NO_BRAIN_EVERY_S (others in the room speak, too).
+   */
+  noVerdict(named, his, now) {
+    if (this.judge.down !== true || !this.saysNoBrain) {
+      if (named) this.clip('sorry')
+      return
+    }
+    const talk = this.mode === LiveMode.TALKING && now - this.noBrainAt >= NO_BRAIN_EVERY_S
+    if (!his && !talk) return
+    this.noBrainAt = now
+    this.clip('no_brain')
   }
 
   clip(key) {

@@ -86,6 +86,8 @@ export class ClaudeJudge {
     this.loadSdk = loadSdk
     this.now = now
     this.lastError = ''
+    /** The last judge call got no answer at all (spec L-043): he was heard, but no AI is there to think about it. */
+    this.down = false
     /** When a line was judged last, or warm() called: the instructions are still loaded for a while. */
     this.lastJudged = -1e9
   }
@@ -142,8 +144,10 @@ export class ClaudeJudge {
     } catch (e) {
       if (isCancel(e)) throw e
       this.lastError = errorText(e)
+      this.down = true
       return null
     }
+    this.down = false
     const ms = (this.now() - t0) * 1000
     const u = usageOf(m)
     this.meter.llm(u, ms)
