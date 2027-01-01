@@ -544,3 +544,13 @@ test('pack_v31_a_sentence_that_waits_is_one_command', () => {         // spec L-
   delete old.words.waits
   assert.deepEqual(parsePack(old).words.waits, [], 'an older pack: no line is joined')
 })
+
+test('pack_v32_she_says_when_no_ai_answers', () => {                   // spec L-043
+  assert.ok(pack.version >= 32)
+  const lines = pack.clips.no_brain
+  assert.ok(lines.length >= 6 && lines.some(t => /[\u0900-\u097F]/.test(t)) && lines.some(t => /^[\x20-\x7e]+$/.test(t)))
+  for (const t of lines) {
+    assert.ok(t.includes('AI'), `${t}: what is down`)
+    assert.ok(!/नंदी|nandi|again|फिर/i.test(t), `${t}: no name (her own voice would call her), no "say it again"`)
+  }
+})

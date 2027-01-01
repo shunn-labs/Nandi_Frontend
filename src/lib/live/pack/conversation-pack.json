@@ -1,6 +1,6 @@
 {
- "hash": "d2d9d61084d0",
- "pack_version": 31,
+ "hash": "99ba3b697bbd",
+ "pack_version": 32,
  "models": {
   "stt": "scribe_v3_live",
   "stt_keyterms": [
@@ -2752,6 +2752,14 @@
    "फिर से बोलना?",
    "Come again?",
    "एक बार और बोलो?"
+  ],
+  "no_brain": [
+   "I heard you, but my AI isn't answering right now.",
+   "सुन लिया, पर मेरा AI अभी जवाब नहीं दे रहा।",
+   "I can hear you, but I can't think right now. My AI is down.",
+   "आवाज़ आ रही है, पर मेरा AI अभी बंद है।",
+   "Heard you. My AI is down at the moment, so I can't do it.",
+   "सुना मैंने, पर अभी सोच नहीं पा रहा, AI जवाब नहीं दे रहा।"
   ],
   "closer": [
    "Say that once more, a bit closer?",

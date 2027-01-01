@@ -175,10 +175,12 @@ test('a refusal, bad JSON and an API error are null with the reason in lastError
   const refusal = new ClaudeJudge({ apiKey: 'x', pack, meter: meter(), client: new FakeClaude(() => message('', { stop: 'refusal' })) })
   assert.equal(await refusal.judge(ctx), null)
   assert.equal(refusal.lastError, 'refusal')
+  assert.equal(refusal.down, false)
 
   const bad = new ClaudeJudge({ apiKey: 'x', pack, meter: meter(), client: new FakeClaude(() => message('not json')) })
   assert.equal(await bad.judge(ctx), null)
   assert.equal(bad.lastError, 'bad JSON from the judge')
+  assert.equal(bad.down, false)
 
   class AuthenticationError extends Error {
     constructor(msg) { super(msg); this.name = 'AuthenticationError' }
@@ -187,6 +189,7 @@ test('a refusal, bad JSON and an API error are null with the reason in lastError
   const failing = new ClaudeJudge({ apiKey: 'x', pack, meter: m, client: new FakeClaude(() => { throw new AuthenticationError('401 invalid x-api-key') }) })
   assert.equal(await failing.judge(ctx), null)
   assert.equal(failing.lastError, 'AuthenticationError: 401 invalid x-api-key')
+  assert.equal(failing.down, true)                                // spec L-043: no answer at all
   assert.equal(await failing.long({ now: 'telling', piece: 'a' }), null)
   assert.equal(await failing.report({}), null)
   assert.equal(m.calls.length, 0, 'nothing metered for a failed call')
