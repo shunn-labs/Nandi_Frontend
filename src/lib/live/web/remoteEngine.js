@@ -446,13 +446,13 @@ export class RemoteEngine {
   }
 
   /** Is the server still there? Asked now and then, and at every wake (`woken`); any message from it is the answer. */
-  beat(s, woken = false) {
+  beat(s, woken = false, his = woken) {
     if (s.closed || !s.ready || (s.beat != null && !woken)) return
     this.beatHeard(s)
     s.beat = this.deps.setTimer(() => {
       s.beat = null
       if (!s.ready) return
-      if (woken) s.owed = true                                     // he called her: awake as soon as she is back
+      if (his) s.owed = true                                       // he called her: awake as soon as she is back
       this.again(s, 'the voice server went silent')
     }, (woken ? WAKE_BEAT_S : BEAT_S) * 1000)
     if (!woken) this.call('snapshot').catch(() => {})
@@ -719,10 +719,12 @@ export class RemoteEngine {
 
   /**
    * The brain's Dak offer (spec L-016), to Live on the voice server → true when it takes it. A voice server
-   * without offers refuses the call: false, and the page answers "no_answer".
+   * without offers refuses the call: false, and the page answers "no_answer". One with `wake` wakes her there (spec L-044):
+   * a dead connection, which a sleeping page does not notice, must show now.
    */
   async offer(o) {
     if (!this.on) return false
+    if (o != null && o.wake && this.asleep) this.beat(this.s, true, false)
     try {
       return !!(await this.call('offer', [o]))
     } catch {

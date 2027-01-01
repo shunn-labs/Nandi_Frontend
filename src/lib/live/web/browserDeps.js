@@ -20,6 +20,7 @@ import { WebSpeaker } from './speaker.js'
 import { loadSileroVad } from './vad.js'
 import { loadLiveWakeWord } from './wake.js'
 import { WAKE_MODEL_DIR, loadWakeModelMeta } from '../../wakeword/model.js'
+import { isDesktop } from '../../desktop.js'
 import { getWakeThreshold } from '../../voicePrefs.js'
 
 /** Silero VAD v6.2 (public/live/SOURCE.md). */
@@ -67,6 +68,19 @@ export async function audioAllowed() {
       const p = ctx && ctx.close()
       if (p && typeof p.catch === 'function') p.catch(() => {})
     } catch { /* already closed */ }
+  }
+}
+
+/**
+ * May this page open the microphone without asking him? Only a clear yes counts (the desktop app always may): a question
+ * of the browser's that nobody answers would hold an urgent message back (spec L-044).
+ */
+export async function micAllowed() {
+  if (isDesktop) return true
+  try {
+    return (await navigator.permissions.query({ name: 'microphone' })).state === 'granted'
+  } catch {
+    return false                                                 // this browser cannot say
   }
 }
 

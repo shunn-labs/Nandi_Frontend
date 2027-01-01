@@ -514,6 +514,18 @@ test('he calls her and no answer comes: connected again after 4 s, and awake the
   }
 })
 
+test('a message that should wake her (spec L-044) on a dead connection: no_answer after 4 s, and she is not woken for it later', async () => {
+  const r = rig()
+  await r.start()
+  const took = r.engine.offer({ offer_id: 'm1', text: 'Your meeting is in ten minutes.', wake: 'middle' })
+  await settle()
+  assert.deepEqual([...r.timers.pending.values()].map(t => t.ms ?? t[1]), [4000])
+  r.timers.fire()
+  assert.equal(await took, false)
+  await tryAgain(r, BACK)
+  assert.deepEqual(calls(r), [], 'asleep, as she was')
+})
+
 test('Live that was on before (a reload, the app started again) waits for a voice server that is not there yet', async () => {
   const r = rig()
   const p = r.engine.start({ keep: true })

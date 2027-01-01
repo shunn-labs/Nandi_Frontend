@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  bellTitle, boxSource, dakChime, dakDoneHere, dakFromList, dakFromState, dakGroups, dakInitial, dakItem, dakSeenHere,
+  bellTitle, boxSource, dakChime, dakDoneHere, dakFromList, dakFromState, dakGroups, dakInitial, dakItem, dakLink, dakSeenHere, dakWanted,
   fileVerb, sizeText, sourceLabel, whenLabel,
 } from './dak.js'
 
@@ -154,6 +154,17 @@ test('Dak shut: it opens first, and the thing he named opens when the list is th
   assert.deepEqual([r.opens, r.s.board.item], [true, ''])
   r = dakActs(shut, [{ do: 'dak_next' }], false)
   assert.deepEqual([r.opens, r.left[0].why], [false, 'none'], 'next, and no board: nothing')
+})
+
+test('the link in a WhatsApp message opens his Dak at that question, or at that thing', () => {
+  assert.deepEqual([dakLink('?q=14'), dakLink('?dak=b'), dakLink('?q=14&x=1')], [{ question: 14 }, { ids: ['b'] }, { question: 14 }])
+  for (const other of ['', '?q=', '?q=abc', '?q=-2', '?q=1.5', '?dak=', '?desktop=1', null]) assert.equal(dakLink(other), null, String(other))
+  const list = listed(['a', 'b', 'c'])
+  list.items[2].source_ref = { question: 14 }
+  const open = want => dakFromList(dakWanted(dakInitial(), want), list).board
+  assert.deepEqual([open({ question: 14 }).item, open({ question: 14 }).want], ['c', null])
+  assert.equal(open({ ids: ['b'] }).item, 'b')
+  assert.deepEqual([open({ question: 9 }).item, open({ question: 9 }).page], ['', 1], 'answered already: the whole board')
 })
 
 test('locked things stay through clear all; the screen tells the brain its board', () => {

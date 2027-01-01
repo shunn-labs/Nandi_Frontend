@@ -45,7 +45,7 @@ export function dakInitial() {
   return { unseen: 0, latest: null, items: [], loaded: false, error: '', back: 0, board: board() }
 }
 
-/** One item from the brain, checked: { id, kind, title, body, level, source, at, seen, files, action } | null. */
+/** One item from the brain, checked: { id, kind, title, body, level, source, at, seen, files, action, question } | null. */
 export function dakItem(raw) {
   if (!raw || typeof raw !== 'object') return null
   const id = text(raw.id, 80)
@@ -69,6 +69,7 @@ export function dakItem(raw) {
     locked: !!raw.locked,
     files,
     action,
+    question: Math.max(0, Math.trunc(Number(raw.source_ref?.question) || 0)),        // the number of the question it asks; 0: none
   }
 }
 
@@ -194,6 +195,7 @@ export function dakPer(w, h) {
 function picked(s, a) {
   const things = dakThings(s)
   const out = [], missing = []
+  if (a.question) out.push(...things.filter(x => x.question === a.question))
   for (const id of a.ids || []) { const t = things.find(x => x.id === id); if (t) out.push(t) }
   for (const n of a.numbers || []) {
     const t = n === LAST ? things.at(-1) : things.find(x => x.n === n)
@@ -201,6 +203,23 @@ function picked(s, a) {
     else missing.push(n)
   }
   return { things: out, missing }
+}
+
+/**
+ * What a link of the brain's asks for (it stands in the WhatsApp message): ?q=14, question 14; ?dak=<id>, that thing.
+ * → { question } | { ids } | null
+ */
+export function dakLink(search) {
+  const q = new URLSearchParams(search || '')
+  const n = Number(q.get('q'))
+  if (Number.isInteger(n) && n > 0) return { question: n }
+  const id = text(q.get('dak'), 80).trim()
+  return id ? { ids: [id] } : null
+}
+
+/** The board opens at this thing, as soon as the list is there. */
+export function dakWanted(s, want) {
+  return { ...s, board: { ...board(s.board?.per), want } }
 }
 
 const DAK = { id: 'dak', kind: 'dak', title: 'Dak' }

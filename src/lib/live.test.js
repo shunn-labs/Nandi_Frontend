@@ -2,7 +2,7 @@
 // shows). The engine is the real in-page one (lib/live/web/engine.js) on fakes: no browser, no network,
 // no keys. Run with `npm test`.
 
-import test from 'node:test'
+import test, { mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { cardOf, createLiveClient, initialLive, liveReduce } from './live.js'
 import { BRAIN_URL, LINE, engineRig } from './live/web/test/engineRig.js'
@@ -37,7 +37,7 @@ class FakeBus {
 }
 
 /** A page: the client with the real engine on fakes (rig() is that engine's rig once it has been made). */
-function page({ locks = new FakeLocks(), bus = new FakeBus(), allowed = true, ...rigOpts } = {}) {
+function page({ locks = new FakeLocks(), bus = new FakeBus(), allowed = true, mayStart = true, ...rigOpts } = {}) {
   let r = null
   let made = 0
   const client = createLiveClient({
@@ -48,6 +48,7 @@ function page({ locks = new FakeLocks(), bus = new FakeBus(), allowed = true, ..
       return r.engine
     },
     audioAllowed: async () => (typeof allowed === 'function' ? allowed() : allowed),
+    mayStart: async () => mayStart,
     channel: () => bus.open(),
     locks,
   })
@@ -543,6 +544,52 @@ test('a Dak offer (spec L-016): Live says it at a quiet moment, "haan" → the p
   assert.ok(r.of('said').some(m => m.text === 'Time for the gym.'), 'and its headline')
   assert.ok(!p.client.getState().lines.some(l => l.what === 'dak' && l.to !== 'nandi'))
   p.client.stop()
+})
+
+const urgent = { offer_id: 'u1', text: 'Someone is at the lab camera.', lang: 'en', headlines: [], more: 0, wait_s: 15, wake: 'urgent', listen_s: 30, stay: true, plain: true }
+
+test('Live off, and something urgent comes (spec L-044): it is switched on for that, and off again once she sleeps', async () => {
+  const p = page({ sleeps: true })
+  const daks = []
+  p.client.onDak(e => daks.push(e.outcome))
+  assert.equal(await p.client.offer({ ...urgent, wake: 'middle' }), false, 'only for something urgent')
+  assert.equal(p.made(), 0)
+  assert.equal(await p.client.offer(urgent), true)
+  const r = p.rig(), s = () => p.client.getState()
+  assert.deepEqual([s().on, s().asleep, s().lastWake], [true, false, 'urgent'])
+  await r.feed(3)
+  assert.ok(r.of('said').some(m => m.text === urgent.text))
+  await r.say('Okay.')
+  await r.feed(1)
+  assert.deepEqual(daks, ['heard'])
+  mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    p.client.sleep('rule')
+    await settle()
+    assert.deepEqual([s().on, s().asleep], [true, true], 'her goodbye first')
+    mock.timers.tick(6500)
+    assert.equal(s().on, false, 'as he had left it')
+  } finally {
+    mock.timers.reset()
+  }
+})
+
+test('spec L-044: where the browser would ask him for the microphone first, nothing starts; a refused one leaves it off', async () => {
+  const p = page({ mayStart: false })
+  assert.equal(await p.client.offer(urgent), false)
+  assert.deepEqual([p.client.getState().on, p.made()], [false, 0])
+  const q = page({ sleeps: true })
+  q.client.callState('on')
+  assert.equal(await q.client.offer(urgent), false, 'he is on a call here')
+  assert.equal(q.client.getState().on, false)
+  const own = page({ sleeps: true })
+  own.client.start()
+  await settle()
+  assert.equal(await own.client.offer(urgent), true)
+  own.client.sleep('rule')
+  await settle()
+  assert.deepEqual([own.client.getState().on, own.client.getState().asleep], [true, true], 'switched on by him: it stays on')
+  own.client.stop()
 })
 
 test('a Dak offer still open when Live goes off goes back to the brain', async () => {

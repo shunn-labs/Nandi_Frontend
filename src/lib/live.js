@@ -35,6 +35,8 @@ const KEEP_LINES = 8
 const KEEP_TASKS = 12
 /** The Web Lock and the BroadcastChannel that pages share for Live. */
 const LIVE_NAME = 'nandi-live'
+/** Live that was switched on only for an urgent message is off again this long after she falls asleep: her goodbye first. */
+const LENT_MS = 6000
 
 const asText = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 /** Why Live woke or slept, as the wake log keeps it: a short word (tap by default). */
@@ -200,6 +202,11 @@ async function browserAudioAllowed() {
   return b.audioAllowed()
 }
 
+async function browserMayStart() {
+  const b = await import('./live/web/browserDeps.js')
+  return await b.micAllowed() && await b.audioAllowed()
+}
+
 function browserChannel() {
   return typeof globalThis.BroadcastChannel === 'function' ? new globalThis.BroadcastChannel(LIVE_NAME) : null
 }
@@ -222,6 +229,7 @@ export async function testLiveKeys() {
  *                  lets the engine fetch the brain's quick actions for the judge (spec L-020)
  *   createEngine   ({ brain, onMessage }) → engine (default: the in-page engine, loaded on first use)
  *   audioAllowed   () → may the page start sound without a tap (after a reload)
+ *   mayStart       () → may it also open the microphone without asking him (spec L-044: Live off, something urgent)
  *   channel        () → a BroadcastChannel-like { postMessage, onmessage, close }, or null
  *   locks          navigator.locks (a page that follows waits on the lock to see the driver go)
  *
@@ -229,7 +237,7 @@ export async function testLiveKeys() {
  * callState, echoCheck, dispose }.
  */
 export function createLiveClient({
-  brain = null, createEngine = loadBrowserEngine, audioAllowed = browserAudioAllowed, channel = browserChannel,
+  brain = null, createEngine = loadBrowserEngine, audioAllowed = browserAudioAllowed, mayStart = browserMayStart, channel = browserChannel,
   locks = globalThis.navigator ? globalThis.navigator.locks : undefined,
 } = {}) {
   let state = initialLive()
@@ -241,6 +249,8 @@ export function createLiveClient({
   let watch = null              // a follower's wait for the lock (the driver gone)
   let starting = false
   let inCall = ''               // a call on this device (spec L-034): '' | ringing | on; kept for a Live started in the middle of it
+  let lent = false              // Live was off here and is on only for an urgent message (spec L-044)
+  let lentTimer = null
   let gen = 0                   // dispose() makes earlier starts moot
   const subs = new Set()
   const levelSubs = new Set()
@@ -384,6 +394,10 @@ export function createLiveClient({
     if (msg.type === 'hello_ok' && next.on) next = { ...next, conn: 'open' }
     set(next)
     if (role === 'driver') post({ t: 'msg', msg })
+    if (lent && msg.kind === 'sleep' && msg.asleep && msg.reason !== 'start') {
+      clearTimeout(lentTimer)
+      lentTimer = setTimeout(() => { if (lent && state.asleep) client.stop() }, LENT_MS)
+    }
     // Live stopped by itself (the mic went away): this page lets go too
     if (msg.type === 'control' && !msg.listening && !starting && state.on && role !== 'follower') {
       role = null
@@ -446,6 +460,20 @@ export function createLiveClient({
     }
   }
 
+  /**
+   * spec L-044: Live is off here and something urgent came. It is switched on for that, where this page may open its
+   * microphone and play sound without asking him; once she sleeps again it is off, as he had left it. → is it on?
+   */
+  async function lend() {
+    let ok = false
+    try { ok = !!(await mayStart()) } catch { ok = false }
+    if (!ok || state.on || starting) return false
+    await begin()
+    lent = role === 'driver'
+    return lent
+  }
+  const keepLent = () => { lent = false; clearTimeout(lentTimer) }
+
   const client = {
     getState: () => state,
     subscribe(fn) {
@@ -470,15 +498,18 @@ export function createLiveClient({
     /**
      * The brain's Dak offer (a dak_offer frame, spec L-016), to Live on this page → true when Live took it
      * (its outcome comes through onDak). False: not this page's Live (off, starting, another page drives it,
-     * asleep, an older pack or voice server): the page answers "no_answer".
+     * asleep, an older pack or voice server): the page answers "no_answer". With `wake` it is taken asleep too, and an
+     * urgent one switches Live on here (spec L-044).
      */
     async offer(o) {
+      const now = o != null && o.wake === 'urgent' && !state.on && !starting ? await lend() : false
       if (role !== 'driver' || !engine || typeof engine.offer !== 'function') return false
+      let took = false
       try {
-        return !!(await engine.offer(o))
-      } catch {
-        return false
-      }
+        took = !!(await engine.offer(o))
+      } catch { /* not taken */ }
+      if (now && !took) client.stop()
+      return took
     },
     /** The Live button, on (or the tap after a reload): the mic, the speech detector, the keys, then listening. */
     start() {
@@ -494,6 +525,7 @@ export function createLiveClient({
       }
       starting = false
       wakeOnDrive = ''
+      keepLent()
       if (engine) engine.stop()
       role = null
       closeChannel()
@@ -573,6 +605,7 @@ export function createLiveClient({
     dispose() {
       gen++
       starting = false
+      keepLent()
       if (watch) {
         try { watch.abort() } catch { /* done */ }
         watch = null

@@ -205,6 +205,15 @@ test('a_card_wakes_it_without_a_chime_and_it_goes_back_without_a_word', () => ru
   assert.equal(last(r.wakes('sleep')).reason, 'card')
 }))
 
+test('something_urgent_wakes_it_with_a_chime_and_is_no_false_wake', () => runTest(async (s) => {   // spec L-044
+  const r = await asleepRig(s, { outcomeS: 0 })
+  await r.s.wake(r.s.wakeNow('urgent'))
+  await s.advanceUntilIdle()
+  assert.ok(r.allAwake())
+  assert.equal(r.voice.played.length, 1, 'he hears that something comes')
+  assert.deepEqual([r.s.wakes, r.wakes('wake_outcome').length, r.s.suspect, r.c.cardWake], [{ urgent: 1 }, 0, 0, null])
+}))
+
 test('by_itself_after_quiet_minutes_it_goes_without_a_goodbye_or_a_chime', () => runTest(async (s) => {   // spec L-029
   const r = await asleepRig(s, { outcomeS: 0 })
   await r.s.wake(r.s.wakeNow())
@@ -364,6 +373,7 @@ test('on a call a card does not wake her; a device that was cut off gets her bac
   const r = await asleepRig(s)
   await r.s.call('on')
   assert.equal(r.s.wakeNow('card'), null)
+  assert.equal(r.s.wakeNow('urgent'), null, 'spec L-044: she waits for the end of the call, too')
   assert.equal(r.s.wakeNow('auto'), null)
   assert.ok(r.allAsleep())
   await r.s.call('')

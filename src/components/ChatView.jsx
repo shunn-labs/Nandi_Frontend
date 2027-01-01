@@ -63,7 +63,7 @@ import { hush, onlyHushed, talkActivity, talkFoldsAt, talkIsUp } from '../lib/ta
 import { dakBack, dakDone, dakLock, dakSeen, fetchDak, markNotificationsRead } from '../lib/filesApi.js'
 import { showFileHere } from '../lib/showFile.js'
 import {
-  dakActs, dakBoard, dakChime, dakClosed, dakDoneHere, dakFromList, dakFromState, dakInitial, dakLockedHere, dakReport,
+  dakActs, dakBoard, dakChime, dakClosed, dakDoneHere, dakFromList, dakFromState, dakInitial, dakLink, dakLockedHere, dakReport, dakWanted,
 } from '../lib/dak.js'
 import { scheduleText, waitingText } from '../lib/taskText.js'
 import { THEMES, SCHEMES, applyTheme, applyScheme, loadTheme, loadScheme } from '../lib/themes.js'
@@ -929,14 +929,18 @@ export default function ChatView({ onLogout }) {
       }
       case 'dak_offer': {
         // The brain offers his Dak to Live here (spec L-016). Live says it at his next pause; a Live
-        // that cannot take it (off, asleep, another page drives it) is answered for at once.
+        // that cannot take it (off, another page drives it; asleep, unless the brain says to wake for it) is
+        // answered for at once.
         const id = asText(f.offer_id)
         if (!id) break
         if (dakOfferRef.current && dakOfferRef.current !== id) {
           sendDisplay({ type: 'dak_offer_result', offer_id: dakOfferRef.current, outcome: 'no_answer' })
         }
         dakOfferRef.current = id
-        Promise.resolve(liveOnRef.current ? liveRef.current.offer(f) : false).catch(() => false).then((took) => {
+        // Something urgent switches Live on here when it is off (spec L-044: his rule, only for urgent).
+        const urgent = f.wake === 'urgent'
+        if (urgent && !liveOnRef.current) stopSpeech()
+        Promise.resolve(liveOnRef.current || urgent ? liveRef.current.offer(f) : false).catch(() => false).then((took) => {
           if (took || dakOfferRef.current !== id) return
           dakOfferRef.current = ''
           sendDisplay({ type: 'dak_offer_result', offer_id: id, outcome: 'no_answer' })
@@ -1210,8 +1214,10 @@ export default function ChatView({ onLogout }) {
       setDak(s => dakFromList(s, data))
       const fresh = (Array.isArray(data?.items) ? data.items : []).filter(i => i && !i.seen && i.id).map(i => String(i.id))
       if (markSeen && fresh.length) await dakSeen(fresh)
+      return data
     } catch (err) {
       setDak(s => ({ ...s, error: err?.message || 'not reachable' }))
+      return null
     }
   }, [])
   const dakLoadRef = useRef(null)
@@ -1219,9 +1225,21 @@ export default function ChatView({ onLogout }) {
   const openDak = useCallback(async () => {
     if (dakOpenRef.current) showCard('dak')
     else setDakOpenAt(Date.now())
-    await loadDak(true)
+    return loadDak(true)
   }, [loadDak, showCard])
   openDakRef.current = openDak
+  // Opened with the link of a WhatsApp message (?q=14, ?dak=<id>): his Dak, at that question or thing. Once: the address is clean again.
+  useEffect(() => {
+    const want = dakLink(window.location.search)
+    if (!want) return
+    window.history.replaceState(null, '', window.location.pathname)
+    setDak(s => dakWanted(s, want))
+    openDakRef.current().then((data) => {
+      if (want.question && data && !(data.items || []).some(i => i?.source_ref?.question === want.question)) {
+        toast('Dak', `Question ${want.question} is closed already.`)
+      }
+    })
+  }, [toast])
   const toggleDak = useCallback(() => {
     if (desk.has('dak')) act([{ do: 'close', what: 'dak' }])
     else openDak()

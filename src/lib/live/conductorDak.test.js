@@ -423,3 +423,219 @@ test('spec L-041: in a voice that may be his a no counts, a yes is asked for onc
   await says('nahi')
   assert.deepEqual([told(m), m.tl.openTasks()], [[], []])
 }))
+
+// ── spec L-044: she speaks first ──────────────────────────────────────────
+
+const NEWS = 'Your meeting with Rahul is in ten minutes.'
+const TV = 30                                                    // a TV that talks longer than any answer is waited for
+const message = (extra = {}) => offer({ offer_id: 'dak-m', text: NEWS, count: 1, headlines: [{ id: 'm', text: NEWS, then: null }],
+  wake: 'middle', listen_s: 20, plain: true, ...extra })
+const urgent = (extra = {}) => message({ wake: 'urgent', listen_s: 30, stay: true, wait_s: 15, ...extra })
+
+/** Woken for it ('card': an ordinary message; 'urgent'), `slept` gets the reasons she was put to sleep with; pass(s): time goes by. */
+function spokenTo(s, reason, verdicts = () => null) {
+  const clock = new Clock()
+  const m = rig(s, clock, verdicts)
+  m.slept = []
+  m.c.sleeper = async (why) => { m.slept.push(why); await m.c.fallAsleep() }
+  m.c.asleep = true
+  m.c.wake(reason)
+  m.pass = async (seconds) => {
+    for (let i = 0; i < seconds * 4; i++) { clock.advance(0.25); m.c.tick(); await s.runCurrent() }
+  }
+  return m
+}
+
+test('spec L-044: a message is said itself, and nothing is asked; the many ways to take note of it', () => runTest(async (s) => {
+  for (const [text, want, clip] of [['Okay.', 'heard'], ['haan', 'heard'], ['hmm', 'heard'], ['No.', 'heard'], ['ठीक है।', 'heard'], ['Show me.', 'shown'], ['Okay, open it.', 'shown'],
+    ['Not now.', 'later', 'dak_later'], ['Remind me later.', 'later', 'dak_later'], ['baad mein', 'later', 'dak_later']]) {
+    const m = spokenTo(s, 'card')
+    assert.equal(m.c.offer(message()), true, 'awake only for it')
+    await m.pass(1)
+    assert.deepEqual([m.voice.said, m.c.dak.phase, m.c.mode], [[NEWS], 'told', LiveMode.TALKING])
+    await m.c.handle(heard(text))
+    await s.runCurrent()
+    assert.deepEqual(told(m), [[want, null]], text)
+    assert.equal(last(m.voice.clips), clip, text)
+    assert.deepEqual([m.judge.calls.length, m.voice.said.length], [0, 1], 'no model call, and not a word more')
+    await m.pass(60)
+    assert.deepEqual(m.slept, [], 'he has answered: she is there for his next command')
+  }
+}))
+
+test('spec L-044: silence for 20 s: "silent", and she sleeps again; a TV holds it open for 10 s more, no longer', () => runTest(async (s) => {
+  const m = spokenTo(s, 'card')
+  m.c.offer(message())
+  await m.pass(19)
+  assert.deepEqual([told(m), m.slept], [[], []])
+  await m.pass(3)
+  assert.deepEqual([told(m), m.c.dak, m.slept], [[['silent', null]], null, []])
+  await m.pass(9)
+  assert.deepEqual(m.slept, ['card'])
+  assert.deepEqual(m.voice.clips, [], 'without a word')
+
+  const t = spokenTo(s, 'card')
+  t.c.offer(message())
+  await t.pass(1)
+  t.c.onUserTalking(true)
+  await t.pass(26)
+  assert.deepEqual(told(t), [])
+  await t.pass(5)
+  assert.deepEqual(told(t), [['silent', null]])
+  await t.pass(20)
+  assert.deepEqual(t.slept, ['card'])
+}))
+
+test('spec L-044: his next sentence for Nandi is a command, and he has heard her; one to somebody else changes nothing', () => runTest(async (s) => {
+  const cmd = 'turn off the lights', other = 'haan Rahul, I will come there in the evening for sure'
+  const m = spokenTo(s, 'card', verdictMap([[cmd, v('nandi', 'quick_command', 0.95, 'Okay.', 'Turn off the lights', 'en')], [other, v('not_nandi', 'chat', 0.9)]]))
+  m.c.offer(message())
+  await m.pass(1)
+  await m.c.handle(heard(other))
+  await m.pass(2)
+  assert.deepEqual([told(m), m.c.dak.phase], [[], 'told'], 'still waiting for a sign from him')
+  await m.c.handle(heard(cmd))
+  await m.pass(1)
+  assert.deepEqual(told(m), [['heard', null]])
+  assert.deepEqual(m.tl.openTasks().map(t => t.text), ['Turn off the lights'])
+}))
+
+test('spec L-044: "stop" while she says it: quiet, and he knows; "Nandi, so jao": heard, and asleep', () => runTest(async (s) => {
+  const m = spokenTo(s, 'urgent')
+  m.c.offer(urgent())
+  await m.pass(1)
+  m.voice.speaking = true
+  await m.c.handle(heard('stop'))
+  await s.runCurrent()
+  assert.deepEqual([told(m), m.voice.stopped], [[['heard', null]], 1])
+  const n = spokenTo(s, 'urgent')
+  n.c.offer(urgent())
+  await n.pass(1)
+  await n.c.handle(heard('Nandi, so jao'))
+  await s.runCurrent()
+  assert.deepEqual([told(n), n.slept, n.c.stay], [[['heard', null]], ['rule'], false])
+}))
+
+test('spec L-044: urgent: said after 4 s although he talks, over a long answer of hers and in "busy"; never into an open question', () => runTest(async (s) => {
+  const m = spokenTo(s, 'urgent')
+  m.c.onUserTalking(true)
+  m.c.offer(urgent())
+  await m.pass(3)
+  assert.deepEqual(m.voice.said, [])
+  await m.pass(2)
+  assert.deepEqual(m.voice.said, [NEWS])
+
+  const b = spokenTo(s, 'urgent')
+  b.c.setBusy(true)
+  b.voice.speaking = true
+  b.c.offer(urgent())
+  await b.pass(3)
+  assert.deepEqual([b.voice.stopped, b.voice.said], [0, []])
+  await b.pass(2)
+  assert.deepEqual([b.voice.stopped, b.voice.said], [1, [NEWS]])
+
+  const q = spokenTo(s, 'word')
+  q.c.cardAsked = { id: 'p1', words: 'x', from: 0, until: Infinity, listenS: 20 }
+  q.c.offer(urgent())
+  await q.pass(14)
+  assert.deepEqual([q.voice.said, told(q)], [[], []], 'his "okay" would be for the card')
+  await q.pass(2)
+  assert.deepEqual(told(q), [['no_answer', null]])
+
+  const o = spokenTo(s, 'card')                                  // an ordinary message waits for a pause
+  o.c.onUserTalking(true)
+  o.c.offer(message())
+  await o.pass(TV)
+  assert.deepEqual([o.voice.said, told(o)], [[], []])
+}))
+
+test('spec L-044: after an urgent message he answered she stays awake until he says sleep; nobody there: her quiet minutes', () => runTest(async (s) => {
+  const quiet = pack.timing.idleSleepS
+  const m = spokenTo(s, 'urgent')
+  m.c.offer(urgent())
+  await m.pass(1)
+  await m.c.handle(heard('okay'))
+  await m.pass(2 * quiet)
+  assert.deepEqual([m.slept, m.c.stay], [[], true])
+  await m.c.handle(heard('Nandi, so jao'))
+  await s.runCurrent()
+  assert.deepEqual([m.slept, m.c.stay], [['rule'], false])
+
+  const n = spokenTo(s, 'urgent')
+  n.c.offer(urgent())
+  await n.pass(33)
+  assert.deepEqual(told(n), [['silent', null]])
+  await n.pass(quiet - 5)
+  assert.deepEqual(n.slept, [])
+  await n.pass(10)
+  assert.deepEqual(n.slept, ['idle'])
+}))
+
+test('spec L-044: a question she asks by herself: yes, no and "not now" as always, silence is told apart, "Nandi?" keeps it open', () => runTest(async (s) => {
+  const ask = (extra = {}) => question({ wake: 'urgent', listen_s: 30, stay: true, ...extra })
+  for (const [text, want] of [['haan', ['action_yes', 'q']], ['nahi', ['action_no', 'q']], ['not now', ['later', null]]]) {
+    const m = spokenTo(s, 'urgent')
+    m.c.offer(ask())
+    await m.pass(1)
+    await m.c.handle(heard(text))
+    await s.runCurrent()
+    assert.deepEqual([told(m), m.c.stay], [[want], true], text)
+  }
+  const m = spokenTo(s, 'urgent')
+  m.c.offer(ask())
+  await m.pass(1)
+  await m.c.handle(heard('Nandi?'))
+  await m.pass(2)
+  assert.deepEqual([told(m), m.c.dak?.phase], [[], 'action'])
+  await m.pass(31)
+  assert.deepEqual([told(m), m.c.stay], [[['silent', null]], false])
+
+  const cmd = 'Nandi turn off the lights'
+  const c = spokenTo(s, 'urgent', verdictMap([[cmd, v('nandi', 'quick_command', 0.95, 'Okay.', 'Turn off the lights', 'en')]]))
+  c.c.offer(ask())
+  await c.pass(1)
+  await c.c.handle(heard(cmd))
+  await c.pass(1)
+  assert.deepEqual(told(c), [['later', null]], 'his own line puts it off')
+}))
+
+test('spec L-044: in a voice too short to know "okay" counts, another voice does not; asked to come closer, it stays open', () => runTest(async (s) => {
+  const said = text => new HeardLine(text, 'hi', 999, 1000, 200, new Int16Array(4000))
+  for (const [verdict, score, want] of [['short', 0.2, [['heard', null]]], ['other', 0.05, []]]) {
+    const m = spokenTo(s, 'urgent')
+    m.c.voiceGate = { async check() { return { verdict, score } } }
+    m.c.offer(urgent())
+    await m.pass(1)
+    await m.c.handle(said('okay'))
+    await s.runCurrent()
+    assert.deepEqual(told(m), want, verdict)
+  }
+  const m = spokenTo(s, 'urgent')
+  m.c.voiceGate = { async check() { return { verdict: 'short', score: 0.3 } } }
+  m.c.offer(question({ wake: 'urgent', listen_s: 30 }))
+  await m.pass(1)
+  await m.c.handle(said('haan'))
+  await s.runCurrent()
+  assert.deepEqual([last(m.voice.clips), told(m), m.c.dak?.phase], ['closer', [], 'action'])
+}))
+
+test('spec L-044: several that waited are offered together, and she wakes for them; asleep before his answer: "silent"', () => runTest(async (s) => {
+  const m = spokenTo(s, 'card')
+  assert.equal(m.c.offer(offer({ wake: 'middle', listen_s: 20 })), true)
+  await m.pass(1)
+  assert.equal(m.c.dak.phase, 'asked')
+  await m.c.handle(heard('haan'))
+  await m.pass(1)
+  assert.deepEqual(told(m), [['shown', null]])
+  assert.equal(last(m.voice.said), 'Time for the gym. The nightly backup finished.')
+
+  const n = spokenTo(s, 'urgent')
+  n.c.offer(urgent())
+  await n.pass(1)
+  await n.c.fallAsleep()                                         // a call came
+  assert.deepEqual(told(n), [['silent', null]])
+  assert.equal(n.c.offer(urgent()), false, 'asleep: the engine wakes her first')
+  n.c.wake('word')
+  n.c.inCall = true
+  assert.equal(n.c.offer(urgent()), false)
+}))
