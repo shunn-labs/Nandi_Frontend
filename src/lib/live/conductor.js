@@ -2188,16 +2188,19 @@ export class Conductor {
   }
 
   /**
-   * spec L-044: his line after a message that asked nothing. "Okay", a yes or a no: he heard it. "Show me": his Dak opens.
-   * "Not now", "later": it comes again. → false: a line of his own, and when it was for Nandi he has heard her, too (dakPassed).
+   * spec L-044: his line after a message that asked nothing. "Okay", a yes or a no: he heard it. "Show me", "read it to me":
+   * his Dak opens, and she says it once more. "Not now", "later": it comes again. → false: a line of his own, and when it
+   * was for Nandi he has heard her, too (dakPassed).
    */
   dakTold(text, rec) {
+    const d = this.dak
     const yn = this.rules.wordCount(text) > this.dakPack.answerMaxWords ? null : this.dakYesNo(text)
     if (yn == null && !this.rules.isFiller(text)) return false
     const outcome = yn === true && this.rules.hasPhrase(text, this.dakPack.show) ? 'shown' : yn === false && this.dakPutsOff(text) ? 'later' : 'heard'
     if (this.voice.speaking) this.voice.stop()
     this.endOffer(outcome)
     if (outcome === 'later') this.clip('dak_later')
+    if (outcome === 'shown') this.say(d.text)
     this.openTalk()
     this.done(rec, 'nandi', 'dak', `rule (dak message: ${outcome})`)
     return true

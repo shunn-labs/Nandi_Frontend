@@ -447,7 +447,7 @@ function spokenTo(s, reason, verdicts = () => null) {
 }
 
 test('spec L-044: a message is said itself, and nothing is asked; the many ways to take note of it', () => runTest(async (s) => {
-  for (const [text, want, clip] of [['Okay.', 'heard'], ['haan', 'heard'], ['hmm', 'heard'], ['No.', 'heard'], ['ठीक है।', 'heard'], ['Show me.', 'shown'], ['Okay, open it.', 'shown'],
+  for (const [text, want, clip] of [['Okay.', 'heard'], ['haan', 'heard'], ['hmm', 'heard'], ['No.', 'heard'], ['ठीक है।', 'heard'], ['Show me.', 'shown'], ['Okay, open it.', 'shown'], ['Read it to me.', 'shown'],
     ['Not now.', 'later', 'dak_later'], ['Remind me later.', 'later', 'dak_later'], ['baad mein', 'later', 'dak_later']]) {
     const m = spokenTo(s, 'card')
     assert.equal(m.c.offer(message()), true, 'awake only for it')
@@ -457,7 +457,8 @@ test('spec L-044: a message is said itself, and nothing is asked; the many ways 
     await s.runCurrent()
     assert.deepEqual(told(m), [[want, null]], text)
     assert.equal(last(m.voice.clips), clip, text)
-    assert.deepEqual([m.judge.calls.length, m.voice.said.length], [0, 1], 'no model call, and not a word more')
+    assert.equal(m.judge.calls.length, 0, 'no model call')
+    assert.deepEqual(m.voice.said, want === 'shown' ? [NEWS, NEWS] : [NEWS], `${text}: said once more only when he asks for it`)
     await m.pass(60)
     assert.deepEqual(m.slept, [], 'he has answered: she is there for his next command')
   }

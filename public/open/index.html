@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<!-- The link of a WhatsApp message: /open?q=14 (a question), /open?dak=<id> (one thing in his Dak). On the phone the Nandi
+     app opens it itself (../.well-known/assetlinks.json); everywhere else it goes on to the page, which reads the same
+     words (src/lib/dak.js, dakLink). -->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#070b14" />
+  <title>Nandi AI</title>
+  <link rel="icon" href="/logo.png" />
+  <script>location.replace('/' + location.search)</script>
+</head>
+<body style="background:#070b14"><a href="/" style="color:#9fb3d9">Open Nandi</a></body>
+</html>
